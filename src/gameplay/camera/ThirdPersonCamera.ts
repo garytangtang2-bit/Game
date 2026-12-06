@@ -1,0 +1,133 @@
+import { PerspectiveCamera, Vector3 } from 'three';
+import { clamp, damp } from '../../core/MathUtil';
+import data from '../../data/camera.json';
+import { CollisionGroups } from '../../physics/Groups';
+import type { PhysicsWorld } from '../../physics/PhysicsWorld';
+
+/**
+ * 第三人稱鏡頭。
+ *  - 軌道控制：滑鼠／觸控板調整 yaw、pitch（靈敏度、反轉 Y 可調）
+ *  - 阻尼跟隨：水平跟得緊（避免角色在畫面中漂移），垂直較鬆（上下台階時鏡頭不抖）
+ *  - 碰撞：從樞軸向鏡頭位置做球體掃掠（shape cast），被牆或建築擋住時拉近；
+ *          拉近要快（不可穿牆），恢復要慢（避免來回抽動）
+ *  - 震動：trauma 模型，強度 = trauma²，可在設定中調整或關閉
+ */
+export class ThirdPersonCamera {
+  readonly camera: PerspectiveCamera;
+  yaw = 0;
+  pitch = data.defaultPitch;
+  sensitivity = 1;
+  invertY = false;
+  shakeScale = 1;
+  /** 額外距離（戰鬥中依 Boss 距離拉遠，里程碑 3–4 使用） */
+  extraDistance = 0;
+
+  private readonly pivot = new Vector3();
+  private readonly pivotTarget = new Vector3();
+  private currentDistance = data.distance;
+  private trauma = 0;
+  private shakeTime = 0;
+  private readonly dir = new Vector3();
+  private initialized = false;
+  private readonly ball;
+
+  constructor(private readonly physics: PhysicsWorld) {
+    this.camera = new PerspectiveCamera(data.fov, 1, 0.2, 2000);
+    this.ball = new physics.R.Ball(data.collisionRadius);
+  }
+
+  addTrauma(amount: number): void {
+    this.trauma = clamp(this.trauma + amount, 0, 1);
+  }
+
+  /** 直接設定朝向（重新開始、過場用） */
+  reset(yaw: number, pitch = data.defaultPitch): void {
+    this.yaw = yaw;
+    this.pitch = pitch;
+    this.initialized = false;
+    this.trauma = 0;
+  }
+
+  /**
+   * @param lookDelta 本幀滑鼠位移（像素）
+   * @param target 角色腳底位置（已插值）
+   */
+  update(realDt: number, lookDelta: { x: number; y: number }, target: Vector3): void {
+    const sens = data.sensitivity * this.sensitivity;
+    this.yaw -= lookDelta.x * sens;
+    this.pitch += lookDelta.y * sens * (this.invertY ? -1 : 1);
+    this.pitch = clamp(this.pitch, data.pitchMin, data.pitchMax);
+
+    this.pivotTarget.set(target.x, target.y + data.pivotHeight, target.z);
+    if (!this.initialized) {
+      this.pivot.copy(this.pivotTarget);
+      this.currentDistance = data.distance + this.extraDistance;
+      this.initialized = true;
+    } else {
+      const kx = damp(data.followSharpnessXZ, realDt);
+      const ky = damp(data.followSharpnessY, realDt);
+      this.pivot.x += (this.pivotTarget.x - this.pivot.x) * kx;
+      this.pivot.z += (this.pivotTarget.z - this.pivot.z) * kx;
+      this.pivot.y += (this.pivotTarget.y - this.pivot.y) * ky;
+    }
+
+    // 鏡頭方向：從樞軸指向鏡頭
+    const cp = Math.cos(this.pitch);
+    this.dir.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
+    const desired = data.distance + this.extraDistance;
+    const allowed = this.probe(desired);
+    const k = allowed < this.currentDistance ? damp(data.collisionPullIn, realDt) : damp(data.collisionEaseOut, realDt);
+    this.currentDistance += (allowed - this.currentDistance) * k;
+    // 拉近時絕不超過允許距離（避免平滑造成短暫穿牆）
+    this.currentDistance = Math.min(this.currentDistance, allowed);
+
+    const cam = this.camera;
+    cam.position.copy(this.pivot).addScaledVector(this.dir, this.currentDistance);
+    // 肩膀偏移（沿鏡頭右方）
+    if (data.shoulderOffset !== 0) {
+      cam.position.x += Math.cos(this.yaw) * data.shoulderOffset;
+      cam.position.z -= Math.sin(this.yaw) * data.shoulderOffset;
+    }
+    cam.lookAt(this.pivot);
+    this.applyShake(realDt);
+  }
+
+  /** 球體掃掠：回傳鏡頭可到達的最遠距離 */
+  private probe(maxDist: number): number {
+    const hit = this.physics.world.castShape(
+      { x: this.pivot.x, y: this.pivot.y, z: this.pivot.z },
+      { x: 0, y: 0, z: 0, w: 1 },
+      { x: this.dir.x, y: this.dir.y, z: this.dir.z },
+      this.ball,
+      0,
+      maxDist,
+      true,
+      this.physics.R.QueryFilterFlags.EXCLUDE_SENSORS,
+      CollisionGroups.cameraQuery,
+    );
+    if (!hit) return maxDist;
+    return Math.max(data.minDistance, hit.time_of_impact - 0.05);
+  }
+
+  private applyShake(realDt: number): void {
+    if (this.trauma <= 0) return;
+    this.shakeTime += realDt;
+    const s = data.shake;
+    const amt = this.trauma * this.trauma * this.shakeScale;
+    const t = this.shakeTime * s.frequency;
+    // 多個不同頻率的正弦疊加，近似平滑噪聲
+    const n1 = Math.sin(t * 1.0) * 0.6 + Math.sin(t * 2.3 + 1.3) * 0.4;
+    const n2 = Math.sin(t * 1.3 + 4.1) * 0.6 + Math.sin(t * 2.9 + 0.7) * 0.4;
+    const n3 = Math.sin(t * 0.9 + 2.2) * 0.6 + Math.sin(t * 2.1 + 5.1) * 0.4;
+    this.camera.rotateX(n1 * s.maxAngle * amt);
+    this.camera.rotateY(n2 * s.maxAngle * amt);
+    this.camera.rotateZ(n3 * s.maxAngle * amt * 0.6);
+    this.camera.position.y += n2 * s.maxOffset * amt * 0.5;
+    this.trauma = Math.max(0, this.trauma - s.decay * realDt);
+  }
+
+  /** 鏡頭水平前方（供角色移動使用） */
+  get forwardYaw(): number {
+    return this.yaw;
+  }
+}

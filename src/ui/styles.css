@@ -1,0 +1,222 @@
+/*
+ * 色彩：墨 #1a1a1a、宣紙 #f2e8d5、朱紅 #b8312f、金 #c9a45c
+ * 動畫只使用 transform 與 opacity（不觸發排版重算）
+ */
+:root {
+  --ink: #1a1a1a;
+  --ink-soft: rgba(26, 26, 26, 0.78);
+  --paper: #f2e8d5;
+  --paper-dim: rgba(242, 232, 213, 0.72);
+  --vermilion: #b8312f;
+  --gold: #c9a45c;
+  --font-body: 'Noto Serif TC', 'Songti TC', 'STSong', 'PMingLiU', serif;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#game {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+}
+
+#ui {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+}
+
+/* :where() 令此規則特異度為 0，各元件的 pointer-events: none（隱藏狀態）才能生效 */
+:where(#ui) > * { pointer-events: auto; }
+
+/* ───────── 通用按鈕 ───────── */
+.ink-btn {
+  position: relative;
+  min-width: 12em;
+  padding: 0.7em 2.2em;
+  font: inherit;
+  font-size: clamp(15px, 1.15vw, 19px);
+  letter-spacing: 0.32em;
+  text-indent: 0.32em;
+  color: var(--paper);
+  background: rgba(26, 26, 26, 0.55);
+  border: 1px solid rgba(201, 164, 92, 0.55);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: transform 0.35s var(--ease-out), border-color 0.35s var(--ease-out), background-color 0.35s var(--ease-out);
+}
+.ink-btn::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border: 1px solid var(--gold);
+  opacity: 0;
+  transform: scale(1.06);
+  transition: opacity 0.35s var(--ease-out), transform 0.45s var(--ease-out);
+  pointer-events: none;
+}
+.ink-btn:hover { transform: translateY(-2px); background-color: rgba(184, 49, 47, 0.32); }
+.ink-btn:hover::after { opacity: 1; transform: scale(1); }
+.ink-btn:active { transform: translateY(0) scale(0.98); }
+.ink-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.ink-btn[disabled] { opacity: 0.5; cursor: default; transform: none; }
+
+/* ───────── 開始畫面（里程碑 1 暫用，里程碑 8 由完整簡介頁取代） ───────── */
+.title-screen {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at center, rgba(26, 26, 26, 0) 35%, rgba(26, 26, 26, 0.7) 100%);
+  transition: opacity 0.9s var(--ease-in-out);
+}
+.title-screen.hidden { opacity: 0; pointer-events: none; }
+.title-screen .inner { text-align: center; display: grid; gap: clamp(14px, 2.4vh, 28px); justify-items: center; }
+.title-screen h1 {
+  margin: 0;
+  font-size: clamp(56px, 7.5vw, 128px);
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-indent: 0.18em;
+  color: var(--paper);
+  text-shadow: 0 2px 30px rgba(0, 0, 0, 0.6);
+  animation: rise 1.4s var(--ease-out) both;
+}
+.title-screen .sub {
+  margin: 0;
+  font-size: clamp(15px, 1.4vw, 22px);
+  letter-spacing: 0.5em;
+  text-indent: 0.5em;
+  color: var(--paper-dim);
+  animation: rise 1.4s 0.15s var(--ease-out) both;
+}
+.title-screen .seal {
+  width: clamp(28px, 2.6vw, 40px);
+  height: clamp(28px, 2.6vw, 40px);
+  background: var(--vermilion);
+  border-radius: 3px;
+  display: grid;
+  place-items: center;
+  color: var(--paper);
+  font-size: clamp(14px, 1.3vw, 20px);
+  transform: rotate(-4deg);
+  animation: fadeIn 1.2s 0.3s both;
+}
+.title-screen .ink-btn { animation: rise 1.2s 0.35s var(--ease-out) both; }
+.title-screen .status { font-size: 13px; letter-spacing: 0.2em; color: var(--paper-dim); min-height: 1.4em; animation: fadeIn 1s 0.5s both; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* ───────── 暫停選單 ───────── */
+.pause {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 10, 12, 0.52);
+  backdrop-filter: blur(6px) saturate(0.8);
+  -webkit-backdrop-filter: blur(6px) saturate(0.8);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s var(--ease-out);
+}
+.pause.open { opacity: 1; pointer-events: auto; }
+.pause .panel {
+  min-width: min(420px, 90vw);
+  padding: clamp(24px, 4vh, 40px) clamp(28px, 3vw, 48px);
+  background: linear-gradient(180deg, rgba(242, 232, 213, 0.1), rgba(242, 232, 213, 0.04));
+  border: 1px solid rgba(201, 164, 92, 0.35);
+  display: grid;
+  gap: 14px;
+  justify-items: stretch;
+  transform: translateY(12px) scale(0.98);
+  transition: transform 0.45s var(--ease-out);
+}
+.pause.open .panel { transform: none; }
+.pause h2 { margin: 0 0 8px; text-align: center; font-size: clamp(28px, 2.6vw, 40px); letter-spacing: 0.5em; text-indent: 0.5em; font-weight: 700; }
+.pause .hint { text-align: center; font-size: 13px; color: var(--gold); min-height: 1.3em; letter-spacing: 0.1em; }
+.pause .ink-btn { width: 100%; }
+.pause .view { display: grid; gap: 12px; }
+.pause .view[hidden] { display: none; }
+
+.setting { display: grid; grid-template-columns: 7em 1fr 3.5em; align-items: center; gap: 12px; font-size: 15px; letter-spacing: 0.08em; }
+.setting .value { text-align: right; color: var(--paper-dim); font-variant-numeric: tabular-nums; }
+.setting input[type='range'] { width: 100%; accent-color: var(--vermilion); }
+.setting select { font: inherit; background: rgba(26, 26, 26, 0.7); color: var(--paper); border: 1px solid rgba(201, 164, 92, 0.45); padding: 4px 8px; }
+.setting input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--vermilion); justify-self: start; }
+
+/* ───────── 提示 Toast ───────── */
+.toast {
+  position: absolute;
+  left: 50%;
+  top: 24px;
+  max-width: min(560px, 90vw);
+  padding: 10px 18px;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  line-height: 1.6;
+  background: rgba(26, 26, 26, 0.82);
+  border-left: 3px solid var(--gold);
+  transform: translate(-50%, -12px);
+  opacity: 0;
+  transition: opacity 0.5s var(--ease-out), transform 0.5s var(--ease-out);
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast button { font: inherit; font-size: 13px; color: var(--gold); background: none; border: none; cursor: pointer; padding: 0; white-space: nowrap; }
+
+/* ───────── 除錯統計 ───────── */
+/* 只讀統計，不攔截點擊 */
+.debug-stats {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 8px 10px;
+  font: 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace;
+  color: #d6f5d6;
+  background: rgba(0, 0, 0, 0.62);
+  border-radius: 4px;
+  white-space: pre;
+  pointer-events: none;
+}
+.debug-stats .warn { color: #ffb36b; }
+.debug-stats .bad { color: #ff6b6b; }
+
+/* ───────── 基準測試結果 ───────── */
+.bench-result {
+  position: absolute;
+  inset: 10vh 10vw;
+  padding: 24px;
+  background: rgba(16, 16, 18, 0.94);
+  border: 1px solid var(--gold);
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 12px;
+}
+.bench-result pre { margin: 0; overflow: auto; font: 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; color: #e8e8e8; user-select: text; -webkit-user-select: text; }
+.bench-result h3 { margin: 0; letter-spacing: 0.2em; }
+.bench-progress { position: absolute; right: 12px; bottom: 12px; font: 13px ui-monospace, Menlo, monospace; background: rgba(0, 0, 0, 0.6); padding: 6px 10px; border-radius: 4px; }
+
+.lil-gui.root { z-index: 30; }

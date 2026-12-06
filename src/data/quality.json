@@ -1,0 +1,47 @@
+{
+  "low": {
+    "pixelRatioCap": 1.0,
+    "shadowMapSize": 1024,
+    "shadowCascades": 2,
+    "shadowFar": 70,
+    "antialias": "fxaa",
+    "bloom": true,
+    "bloomLevels": 5,
+    "vignette": false,
+    "lut": false,
+    "ssao": false,
+    "particleDensity": 0.5,
+    "bambooDensity": 0.6,
+    "anisotropy": 2
+  },
+  "medium": {
+    "pixelRatioCap": 1.25,
+    "shadowMapSize": 2048,
+    "shadowCascades": 2,
+    "shadowFar": 90,
+    "antialias": "smaa",
+    "bloom": true,
+    "bloomLevels": 7,
+    "vignette": true,
+    "lut": true,
+    "ssao": false,
+    "particleDensity": 1,
+    "bambooDensity": 1,
+    "anisotropy": 4
+  },
+  "high": {
+    "pixelRatioCap": 1.5,
+    "shadowMapSize": 2048,
+    "shadowCascades": 2,
+    "shadowFar": 110,
+    "antialias": "smaa",
+    "bloom": true,
+    "bloomLevels": 7,
+    "vignette": true,
+    "lut": true,
+    "ssao": true,
+    "particleDensity": 1,
+    "bambooDensity": 1,
+    "anisotropy": 8
+  }
+}

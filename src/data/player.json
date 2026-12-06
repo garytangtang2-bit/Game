@@ -1,0 +1,22 @@
+{
+  "capsule": { "halfHeight": 0.55, "radius": 0.3 },
+  "move": {
+    "runSpeed": 5.4,
+    "sprintSpeed": 8.4,
+    "accel": 42,
+    "decel": 52,
+    "reverseDecel": 80,
+    "turnRate": 16,
+    "gravity": 26,
+    "maxFallSpeed": 30
+  },
+  "stamina": {
+    "max": 100,
+    "sprintDrain": 16,
+    "regen": 34,
+    "regenDelay": 0.7,
+    "exhaustedThreshold": 25
+  },
+  "health": { "max": 1000 },
+  "qi": { "max": 100 }
+}

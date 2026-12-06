@@ -1,0 +1,17 @@
+{
+  "fov": 55,
+  "distance": 4.8,
+  "minDistance": 1.1,
+  "pivotHeight": 1.5,
+  "shoulderOffset": 0.0,
+  "sensitivity": 0.0022,
+  "pitchMin": -0.42,
+  "pitchMax": 1.15,
+  "defaultPitch": 0.22,
+  "followSharpnessXZ": 22,
+  "followSharpnessY": 9,
+  "collisionRadius": 0.24,
+  "collisionPullIn": 30,
+  "collisionEaseOut": 4,
+  "shake": { "maxAngle": 0.045, "maxOffset": 0.18, "decay": 1.7, "frequency": 22 }
+}

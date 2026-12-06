@@ -1,0 +1,157 @@
+import { HalfFloatType, NoToneMapping, PCFShadowMap, SRGBColorSpace, WebGLRenderer, type PerspectiveCamera, type Scene } from 'three';
+import {
+  BloomEffect, EffectComposer, EffectPass, FXAAEffect, LUT3DEffect, RenderPass, SMAAEffect, SMAAPreset,
+  ToneMappingEffect, ToneMappingMode, VignetteEffect, type Effect, type LookupTexture,
+} from 'postprocessing';
+import { createDuskLUT } from './ColorGrade';
+import { DynamicResolution } from './DynamicResolution';
+import { getPreset, type QualityLevel, type QualityPreset } from './Quality';
+
+export interface RenderStats {
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  /** 實際使用的像素比（含動態解析度） */
+  pixelRatio: number;
+  renderScale: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * 渲染管線：WebGL2 渲染器 ＋ postprocessing 合成器 ＋ 動態解析度。
+ *
+ * 各畫質後處理：
+ *  - 低：FXAA ＋ bloom
+ *  - 中：SMAA ＋ bloom ＋ 暗角 ＋ LUT 調色
+ *  - 高：同中（SSAO 於里程碑 7 加入）
+ * 色調映射（ACES Filmic）在後處理鏈中進行，渲染器本身輸出線性 HDR 到半浮點緩衝。
+ */
+export class RenderPipeline {
+  readonly renderer: WebGLRenderer;
+  readonly dynamicRes: DynamicResolution;
+  readonly stats: RenderStats = {
+    drawCalls: 0, triangles: 0, geometries: 0, textures: 0, pixelRatio: 1, renderScale: 1, width: 0, height: 0,
+  };
+  level: QualityLevel = 'medium';
+  preset: QualityPreset = getPreset('medium');
+
+  private composer: EffectComposer;
+  private lut: LookupTexture | null = null;
+  private readonly effects: Effect[] = [];
+  /** 每幀額外的渲染（例如簡介頁低畫質模式）可覆寫像素比上限 */
+  private pixelRatioOverride: number | null = null;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    private readonly scene: Scene,
+    private readonly camera: PerspectiveCamera,
+  ) {
+    this.renderer = new WebGLRenderer({
+      canvas,
+      antialias: false, // 抗鋸齒由後處理負責
+      powerPreference: 'high-performance',
+      stencil: false,
+      depth: true,
+      alpha: false,
+    });
+    this.renderer.outputColorSpace = SRGBColorSpace;
+    this.renderer.toneMapping = NoToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFShadowMap;
+    // 一幀內可能有多次 render（陰影、後處理），手動重置統計才能得到整幀總數
+    this.renderer.info.autoReset = false;
+
+    this.composer = new EffectComposer(this.renderer, { frameBufferType: HalfFloatType });
+    this.dynamicRes = new DynamicResolution(() => this.resize());
+    window.addEventListener('resize', this.resize);
+  }
+
+  get pixelRatio(): number {
+    const cap = this.pixelRatioOverride ?? this.preset.pixelRatioCap;
+    return Math.min(window.devicePixelRatio || 1, cap) * this.dynamicRes.scale;
+  }
+
+  /** 簡介頁背景用：強制低像素比，避免機器發熱 */
+  setPixelRatioOverride(v: number | null): void {
+    this.pixelRatioOverride = v;
+    this.resize();
+  }
+
+  applyQuality(level: QualityLevel): void {
+    this.level = level;
+    this.preset = getPreset(level);
+    this.buildComposer();
+    this.dynamicRes.reset();
+    this.resize();
+  }
+
+  private buildComposer(): void {
+    const q = this.preset;
+    this.composer.removeAllPasses();
+    for (const e of this.effects) e.dispose();
+    this.effects.length = 0;
+
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+
+    const grade: Effect[] = [];
+    if (q.bloom) {
+      grade.push(new BloomEffect({
+        mipmapBlur: true,
+        intensity: 0.85,
+        luminanceThreshold: 0.9,
+        luminanceSmoothing: 0.3,
+        radius: 0.72,
+        levels: q.bloomLevels,
+      }));
+    }
+    grade.push(new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }));
+    if (q.lut) {
+      this.lut ??= createDuskLUT(32);
+      grade.push(new LUT3DEffect(this.lut, { tetrahedralInterpolation: false }));
+    }
+    if (q.vignette) grade.push(new VignetteEffect({ offset: 0.32, darkness: 0.55 }));
+    this.composer.addPass(new EffectPass(this.camera, ...grade));
+
+    // 抗鋸齒屬卷積效果，須在色調映射後的獨立 pass
+    const aa: Effect = q.antialias === 'smaa' ? new SMAAEffect({ preset: SMAAPreset.MEDIUM }) : new FXAAEffect();
+    this.composer.addPass(new EffectPass(this.camera, aa));
+    this.effects.push(...grade, aa);
+  }
+
+  readonly resize = (): void => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const pr = this.pixelRatio;
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(w, h, true);
+    this.composer.setSize(w, h, true);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.stats.pixelRatio = pr;
+    this.stats.renderScale = this.dynamicRes.scale;
+    this.stats.width = Math.round(w * pr);
+    this.stats.height = Math.round(h * pr);
+    this.onResize?.();
+  };
+
+  /** resize 後的回呼（例如更新 CSM 視錐） */
+  onResize: (() => void) | null = null;
+
+  render(realDelta: number): void {
+    this.renderer.info.reset();
+    this.composer.render(realDelta);
+    const info = this.renderer.info;
+    this.stats.drawCalls = info.render.calls;
+    this.stats.triangles = info.render.triangles;
+    this.stats.geometries = info.memory.geometries;
+    this.stats.textures = info.memory.textures;
+  }
+
+  dispose(): void {
+    window.removeEventListener('resize', this.resize);
+    this.composer.dispose();
+    this.renderer.dispose();
+  }
+}

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log
+# 原始素材（Mixamo FBX、AI 生成原檔等）不可公開散布，只提交處理後的遊戲用檔案
+assets-src/

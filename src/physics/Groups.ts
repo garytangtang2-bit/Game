@@ -1,0 +1,23 @@
+/**
+ * Rapier 碰撞群組：高 16 位 = 所屬群組，低 16 位 = 會與哪些群組碰撞。
+ */
+export const Group = {
+  ENV: 1 << 0, // 地面、山壁、不可破壞建築
+  STRUCTURE: 1 << 1, // 可破壞建築部件
+  PLAYER: 1 << 2,
+  BOSS: 1 << 3,
+  DEBRIS: 1 << 4,
+} as const;
+
+export const groups = (member: number, filter: number): number => ((member & 0xffff) << 16) | (filter & 0xffff);
+
+const ALL = 0xffff;
+export const CollisionGroups = {
+  env: groups(Group.ENV, ALL),
+  structure: groups(Group.STRUCTURE, ALL),
+  player: groups(Group.PLAYER, Group.ENV | Group.STRUCTURE | Group.BOSS),
+  boss: groups(Group.BOSS, Group.ENV | Group.STRUCTURE | Group.PLAYER | Group.DEBRIS),
+  debris: groups(Group.DEBRIS, Group.ENV | Group.STRUCTURE | Group.DEBRIS | Group.BOSS),
+  /** 鏡頭碰撞查詢：只被環境與建築擋住，不被角色、Boss、碎片擋住 */
+  cameraQuery: groups(0xffff, Group.ENV | Group.STRUCTURE),
+} as const;
