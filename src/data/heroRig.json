@@ -275,27 +275,27 @@
   "thigh_l": {
    "from": "thigh_l",
    "to": "calf_l",
-   "radius": 0.0562
+   "radius": 0.0603
   },
   "thigh_r": {
    "from": "thigh_r",
    "to": "calf_r",
-   "radius": 0.0575
+   "radius": 0.059
   },
   "calf_l": {
    "from": "calf_l",
    "to": "foot_l",
-   "radius": 0.045
+   "radius": 0.0481
   },
   "calf_r": {
    "from": "calf_r",
    "to": "foot_r",
-   "radius": 0.0461
+   "radius": 0.0481
   }
  },
  "locomotion": {
-  "walk": 0.924,
-  "run": 5.459,
-  "sprint": 8.372
+  "walk": 0.917,
+  "run": 5.432,
+  "sprint": 8.154
  }
 }

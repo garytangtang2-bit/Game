@@ -27,16 +27,16 @@ from skin import lash_grid, lin
 
 EYE_TEX = 1024
 LASH_W, LASH_H = 1024, 1024
-IRIS = 0.42            # 虹膜角半徑（rad）：眼球半徑 14.4 mm → 虹膜直徑約 11.7 mm
+IRIS = 0.50            # 虹膜角半徑（rad）：與上眼瞼微壓配合，令虹膜頂約 15% 被上眼瞼自然遮住
 PUPIL = 0.34           # 瞳孔半徑／虹膜半徑
 
 SCLERA = lin((222, 214, 206))
 SCLERA_PINK = lin((214, 160, 152))
 VEIN = lin((170, 60, 58))
-IRIS_IN = lin((100, 62, 32))      # 瞳孔側：琥珀棕
-IRIS_OUT = lin((56, 33, 20))      # 外圈：深棕
-COLLARETTE = lin((132, 88, 46))
-LIMBUS = lin((22, 15, 12))
+IRIS_IN = lin((82, 46, 26))       # 瞳孔側：暖栗棕
+IRIS_OUT = lin((44, 24, 15))      # 外圈：暖深棕（柔和過渡，唔一刀切）
+COLLARETTE = lin((104, 62, 32))   # 領狀柔暈：暖琥珀棕
+LIMBUS = lin((18, 11, 9))         # 角膜緣柔環：深炭棕
 LASH = lin((14, 11, 10))
 
 
@@ -97,28 +97,37 @@ def paint_eye(size: int = EYE_TEX, seed: int = 5) -> tuple[np.ndarray, np.ndarra
     col = col * (1 - 0.35 * veins[..., None]) + VEIN * 0.35 * veins[..., None]
     col *= (1 - 0.35 * smoothstep(1.6, 2.2, alpha))[..., None]          # 背面變暗（看不到，免得穿幫時發亮）
 
-    # 虹膜
-    wav = 0.05 * vnoise3(cx * 7, cy * 7, zero, seed + 1) + 0.02 * vnoise3(cx * 25, cy * 25, zero, seed + 6)
-    collar = PUPIL + 0.22 + wav
-    fib = fbm3(cx * 2, cy * 2, zero + 0.5, 2, seed + 2)
-    fibers = 0.5 + 0.5 * vnoise3(phi * 0 + cx * 40, cy * 40, r * 3 + fib, seed + 3)   # 放射紋（沿 r 拉長）
-    fibers2 = 0.5 + 0.5 * vnoise3(cx * 90, cy * 90, r * 6, seed + 4)
-    t = smoothstep(collar - 0.05, collar + 0.12, r)
+    # 虹膜：寬幅連續暖棕漸變＋多頻放射狀纖維絲＋柔和領狀暈與羽化角膜緣（去貼紙一刀切感）
+    wav = 0.04 * vnoise3(cx * 7, cy * 7, zero, seed + 1) + 0.018 * vnoise3(cx * 23, cy * 23, zero, seed + 6)
+    collar = PUPIL + 0.24 + wav
+    fib = fbm3(cx * 2.5, cy * 2.5, zero + 0.5, 2, seed + 2)
+    # 沿半徑拉長的放射狀纖維（r 頻率低、角度頻率高，呈現自然虹膜絲線）
+    f1 = 0.5 + 0.5 * vnoise3(cx * 36, cy * 36, r * 0.7 + 0.4 * fib, seed + 3)
+    f2 = 0.5 + 0.5 * vnoise3(cx * 84, cy * 84, r * 1.1, seed + 4)
+    f3 = 0.5 + 0.5 * vnoise3(cx * 160, cy * 160, r * 1.6, seed + 7)
+    radial = 0.48 * f1 + 0.34 * f2 + 0.18 * f3
+    # 寬幅柔和內外過渡（取代尖銳齒環跳階）
+    t = smoothstep(PUPIL + 0.04, 0.88, r + 0.07 * wav)
     ic = IRIS_IN * (1 - t[..., None]) + IRIS_OUT * t[..., None]
-    ic = ic * (0.62 + 0.75 * fibers[..., None] * (0.55 + 0.45 * fibers2[..., None]))
-    ring = np.exp(-((r - collar) / 0.05) ** 2) * (0.6 + 0.4 * fibers)
-    ic = ic * (1 - 0.3 * ring[..., None]) + COLLARETTE * 0.3 * ring[..., None]
-    crypt = smoothstep(0.62, 0.8, 0.5 + 0.5 * vnoise3(cx * 14, cy * 14, r * 4, seed + 5)) * smoothstep(PUPIL + 0.1, 0.6, r) * (1 - smoothstep(0.75, 0.9, r))
-    ic *= (1 - 0.45 * crypt)[..., None]
-    ruff = np.exp(-((r - PUPIL - 0.025) / 0.02) ** 2)
-    ic *= (1 - 0.5 * ruff)[..., None]
-    limb = smoothstep(0.80, 1.0, r)
-    ic = ic * (1 - 0.85 * limb[..., None]) + LIMBUS * 0.85 * limb[..., None]
-    a_iris = 1 - smoothstep(0.98, 1.08, r)
+    ic = ic * (0.56 + 0.92 * radial[..., None])
+    ring = np.exp(-((r - collar) / 0.11) ** 2) * (0.45 + 0.55 * radial)
+    ic = ic * (1 - 0.24 * ring[..., None]) + COLLARETTE * 0.24 * ring[..., None]
+    crypt = smoothstep(0.60, 0.82, 0.5 + 0.5 * vnoise3(cx * 16, cy * 16, r * 2.5, seed + 5)) * smoothstep(PUPIL + 0.08, 0.55, r) * (1 - smoothstep(0.72, 0.92, r))
+    ic *= (1 - 0.35 * crypt)[..., None]
+    ruff = np.exp(-((r - PUPIL - 0.025) / 0.03) ** 2)
+    ic *= (1 - 0.35 * ruff)[..., None]
+    # 柔和羽化的角膜緣深環
+    limb = smoothstep(0.68, 1.02, r)
+    ic = ic * (1 - 0.68 * limb[..., None]) + LIMBUS * 0.68 * limb[..., None]
+    a_iris = 1 - smoothstep(0.94, 1.08, r)
     col = col * (1 - a_iris[..., None]) + ic * a_iris[..., None]
-    pupil = 1 - smoothstep(PUPIL - 0.012, PUPIL + 0.012, r)
+    pupil = 1 - smoothstep(PUPIL - 0.018, PUPIL + 0.018, r)
     col = col * (1 - pupil[..., None]) + 0.004 * pupil[..., None]
-    rough = np.where(r < 1.05, 0.04, 0.10) + 0.0 * r
+    # 上眼瞼在眼球頂部投下的柔和陰影（增強立體層次與眼神深邃感，同時保留下半虹膜溫潤通透）
+    up_dir = np.where(rho > 1e-6, vv / np.maximum(rho, 1e-6), 0.0)
+    top_sh = smoothstep(-0.08, 0.62, up_dir) * smoothstep(0.06, 0.32, rho) * (1 - smoothstep(1.3, 2.0, alpha))
+    col *= (1 - 0.36 * top_sh)[..., None]
+    rough = np.where(r < 1.05, 0.02, 0.08) + 0.0 * r
     return np.clip(col, 0, 1), rough
 
 

@@ -48,19 +48,18 @@ SKIN = lin((224, 186, 166))          # 白皙偏暖的膚底
 HEMO = np.array([0.04, 0.95, 0.78])  # 血色吸收（吃掉綠、藍 → 偏紅）
 MELA = np.array([0.55, 0.80, 1.15])  # 黑色素吸收（整體變暗、偏黃）
 HAIR = lin((24, 18, 16))             # 髮色（頭皮、髮際）
-BROW = lin((40, 28, 22))             # 眉毛：深棕黑
-BROW_POWDER = lin((92, 66, 54))      # 眉粉
-LINER = lin((26, 16, 14))            # 眼線：深棕
+BROW = lin((12, 9, 9))               # 眉毛：深墨黑（偏黑不灰棕）
+BROW_POWDER = lin((28, 22, 20))      # 眉粉：深炭黑棕
+LINER = lin((18, 12, 12))            # 眼線：細緻深墨棕
 SHADOW_TINT = np.array([0.97, 0.70, 0.68])   # 桃花眼影（乘色）
-BLUSH_TINT = np.array([1.0, 0.70, 0.70])     # 腮紅（乘色）
-LIP_IN = lin((128, 12, 30))          # 咬唇：內側正紅偏莓
-LIP_MID = lin((178, 46, 60))
-LIP_OUT = lin((208, 118, 114))       # 唇緣：淡豆沙粉
+BLUSH_TINT = np.array([1.0, 0.56, 0.60])     # 腮紅（淡粉柔乘色，移至顴骨蘋果肌中心）
+LIP_IN = lin((128, 18, 28))          # 咬唇：深珊瑚緋紅（內深暈染）
+LIP_MID = lin((188, 52, 52))         # 中段：溫潤偏紅珊瑚色
+LIP_OUT = lin((214, 118, 112))       # 唇緣：淺柔珊瑚粉（形成清晰內深外淺漸變）
 HUADIAN = lin((176, 26, 30))         # 花鈿：朱紅
 GOLD = lin((214, 160, 70))
-MOLE = lin((96, 62, 50))
 NAIL = lin((236, 186, 178))
-MOUTH_IN = lin((96, 34, 34))
+MOUTH_IN = lin((96, 20, 26))
 WET = lin((196, 120, 116))           # 眼瞼內緣（淚線、結膜）
 
 
@@ -284,19 +283,19 @@ class Canvas:
 
 
 def brow_curve(e: EyeMarks) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """柳葉眉中線：眉頭在內眼角上方、眉峰在眼長約 2/3 處、眉尾略過外眼角而稍降"""
+    """平直微揚眉中線：貼近眼眶、平直柔順、眉尾延長至外眼角對上再出約 4–5 mm"""
     s_in, s_out = e.inner[0], e.outer[0]
-    head = (s_in - 0.0025, e.top + 0.0102)
-    peak = (s_in + 0.66 * (s_out - s_in) + 0.0035, e.top + 0.0133)
-    tail = (s_out + 0.0105, e.outer[1] + 0.0108)
+    head = (s_in - 0.0008, e.top + 0.0068)
+    peak = (s_in + 0.72 * (s_out - s_in) + 0.0022, e.top + 0.0096)
+    tail = (s_out + 0.0115, e.top + 0.0084)
     t = np.linspace(0, 1, 200)
-    # 過三點的二次 Bézier（以 peak 為 t=0.62 的通過點反求控制點）
-    tp = 0.62
+    # 過三點的二次 Bézier（以 peak 為 t=0.68 的通過點反求控制點）
+    tp = 0.68
     P0, P2, Pp = np.array(head), np.array(tail), np.array(peak)
     P1 = (Pp - (1 - tp) ** 2 * P0 - tp ** 2 * P2) / (2 * tp * (1 - tp))
     C = (1 - t)[:, None] ** 2 * P0 + 2 * ((1 - t) * t)[:, None] * P1 + (t ** 2)[:, None] * P2
-    # 半寬：前段約 2 mm → 眉尾 0.3 mm（柳葉：前段最寬、尾端收尖）
-    half = 0.0003 + 0.0018 * (1 - t) ** 0.8 * smoothstep(-0.3, 0.15, t)
+    # 半寬：眉頭柔收避免方塊感，中後段飽滿、眉尾延長並俐落收尖
+    half = 0.00042 + 0.00222 * (1 - t ** 1.65) ** 0.78 * smoothstep(-0.08, 0.22, t)
     return t, C, half
 
 
@@ -306,54 +305,54 @@ def paint_brows(cv_hair: Canvas, cv_powder: Canvas, marks: dict[str, EyeMarks], 
         tang = np.gradient(C, axis=0)
         tang /= np.linalg.norm(tang, axis=1, keepdims=True)
         nrm = np.stack([-tang[:, 1], tang[:, 0]], -1)          # 指向上方
-        # 眉粉：沿中線的實心形狀，眉頭淡、往後漸實
+        # 眉粉：沿中線的實心形狀，眉頭柔和淡入、中後段飽滿
         upper = C + nrm * half[:, None]
         lower = C - nrm * half[:, None]
         poly = np.vstack([upper, lower[::-1]])
         cv_powder.draw.polygon([cv_powder.px(sign * s, z) for s, z in poly], fill=255)
-        # 毛流：下半往上斜、上半往下斜（在中線交會成人字紋）；眉頭的毛直立
-        n = 1100
+        # 毛流：下半往上斜、上半往下斜（在中線交會成人字紋）；眉頭斜向自然過渡，不生硬直豎
+        n = 1650
         dens = half / half.sum()
         idx = rng.choice(len(t), n, p=dens)
         for i in idx:
             ti = t[i]
-            off = rng.uniform(-1, 1) * half[i] * 1.05
+            off = rng.uniform(-1, 1) * half[i] * 0.95
             root = C[i] + nrm[i] * off
             ang_t = math.atan2(tang[i, 1], tang[i, 0])
             if ti < 0.16:
-                ang = math.radians(78) + rng.normal(0, 0.12)
+                ang = ang_t + math.radians(32) * (1 - ti / 0.16) + rng.normal(0, 0.10)
             else:
-                lean = -0.45 * (off / (half[i] + 1e-9))       # 上半向下、下半向上
-                ang = ang_t + 0.32 * (1 - ti) + lean * 0.6 + rng.normal(0, 0.08)
-            length = rng.uniform(0.0022, 0.0042) * (0.75 if ti > 0.8 else 1.0)
-            bend = rng.normal(0, 0.25)
+                lean = -0.42 * (off / (half[i] + 1e-9))       # 上半向下、下半向上
+                ang = ang_t + 0.24 * (1 - ti) + lean * 0.50 + rng.normal(0, 0.08)
+            length = rng.uniform(0.0021, 0.0040) * (0.65 if ti < 0.14 else (0.75 if ti > 0.8 else 1.0))
+            bend = rng.normal(0, 0.18)
             pts = [root]
             for k in range(1, 5):
-                a = ang + bend * k / 4 * 0.6
+                a = ang + bend * k / 4 * 0.5
                 pts.append(pts[-1] + length / 4 * np.array([math.cos(a), math.sin(a)]))
-            val = int(rng.uniform(200, 255))
+            val = int(rng.uniform(140, 200) if ti < 0.14 else rng.uniform(205, 255))
             for k in range(4):
-                w = max(1, int(round(2.6 - 0.5 * k)))
+                w = max(1, int(round(3.0 - 0.5 * k)))
                 p0, p1 = pts[k], pts[k + 1]
                 cv_hair.draw.line([cv_hair.px(sign * p0[0], p0[1]), cv_hair.px(sign * p1[0], p1[1])], fill=val, width=w)
 
 
 def paint_liner(cv: Canvas, cv_low: Canvas, marks: dict[str, EyeMarks]) -> None:
-    """上眼線貼着睫根線：內眼角 0.25 mm → 外側 0.9 mm，眼尾順勢微微下垂收尖；下眼線只畫外側 40%、很淡"""
+    """細緻上眼線貼緊睫根：內眼角 0.45 mm → 外側 1.40 mm，眼尾順勢微揚收尖；下眼線只畫外側 40%、極淡"""
     for side, sign in (('l', 1.0), ('r', -1.0)):
         e = marks[side]
         U = e.upper
         t = np.linspace(0, 1, len(U))
-        w = 0.00025 + 0.00065 * t ** 1.4
+        w = 0.00045 + 0.00095 * t ** 1.15
         tang = np.gradient(U, axis=0)
         tang /= np.linalg.norm(tang, axis=1, keepdims=True)
         nrm = np.stack([-tang[:, 1], tang[:, 0]], -1)
         top = U + nrm * w[:, None]
-        bot = U - nrm * 0.00015
-        # 眼尾：沿上緣末端切線再往下轉 12°，長 2.6 mm，收成尖
+        bot = U - nrm * 0.00035
+        # 眼尾：沿上緣末端切線微微上揚 8°，長 3.2 mm，收成細尖（呼應眼尾微挑）
         d = tang[-1]
-        a = math.atan2(d[1], d[0]) - math.radians(12)
-        tip = U[-1] + 0.0026 * np.array([math.cos(a), math.sin(a)])
+        a = math.atan2(d[1], d[0]) + math.radians(8)
+        tip = U[-1] + 0.0032 * np.array([math.cos(a), math.sin(a)])
         poly = np.vstack([bot, [tip], top[::-1]])
         cv.draw.polygon([cv.px(sign * s, z) for s, z in poly], fill=255)
         L = e.lower
@@ -363,15 +362,15 @@ def paint_liner(cv: Canvas, cv_low: Canvas, marks: dict[str, EyeMarks]) -> None:
         tang = np.gradient(seg, axis=0)
         tang /= np.linalg.norm(tang, axis=1, keepdims=True)
         nrm = np.stack([-tang[:, 1], tang[:, 0]], -1)
-        wl = 0.0007 * np.sin(np.pi * np.clip(tl * 0.9 + 0.1, 0, 1)) ** 0.7
+        wl = 0.00065 * np.sin(np.pi * np.clip(tl * 0.9 + 0.1, 0, 1)) ** 0.7
         poly = np.vstack([seg + nrm * 0.0001, (seg - nrm * wl[:, None])[::-1]])
         cv_low.draw.polygon([cv_low.px(sign * s, z) for s, z in poly], fill=255)
 
 
 def paint_huadian(cv: Canvas, cv_gold: Canvas, marks: dict[str, EyeMarks]) -> tuple[float, float]:
-    """眉心花鈿：五瓣梅（一瓣朝上），花心一點金"""
+    """眉心花鈿：五瓣梅（一瓣朝上），花心一點金（維持原本額心高度，不隨眼睛放大或眉位移動）"""
     zb = float(np.mean([brow_curve(m)[1][0, 1] for m in marks.values()]))
-    cz = zb + 0.0050
+    cz = zb + 0.0072
     for k in range(5):
         a = math.pi / 2 + k * 2 * math.pi / 5
         cs, czp = 0.00165 * math.cos(a), cz + 0.00165 * math.sin(a)
@@ -443,7 +442,7 @@ def paint(tx: Texels, base: mhdata.BaseMesh, verts: np.ndarray, body: bpy.types.
     ears = mpfb_mask('ears', tx)
     hemo += 0.22 * ears
     mela += 0.025 * blob(0.0, ez + 0.05, 0.035, 0.02)                # 額頭略黃
-    hemo -= 0.04 * blob(0.022, ez - 0.012, 0.012, 0.005)             # 眼下略淡
+    hemo -= 0.08 * blob(0.024, ez - 0.009, 0.016, 0.007)             # 眼下提亮消除陰影溝
     # 手：指節、指尖血色，掌心偏粉
     bones = bone_points(arm)
     fingers = {k: v for k, v in bones.items() if k.startswith(('index', 'middle', 'ring', 'pinky', 'thumb'))}
@@ -494,19 +493,19 @@ def paint(tx: Texels, base: mhdata.BaseMesh, verts: np.ndarray, body: bpy.types.
         zl = np.interp(ax, e.lower[:, 0], e.lower[:, 1], left=np.nan, right=np.nan)
         zl = np.nan_to_num(zl, nan=e.lower[-1, 1])
         dl = zl - zz
-        a_low = 0.40 * smoothstep(0.45, 1.0, tt) * (1 - smoothstep(1.0, 1.25, tt)) * np.exp(-np.clip(dl, 0, None) / 0.0018) \
+        a_low = 0.05 * smoothstep(0.60, 1.0, tt) * (1 - smoothstep(1.0, 1.20, tt)) * np.exp(-np.clip(dl, 0, None) / 0.0015) \
             * smoothstep(-0.0008, 0.0002, dl) * side_m
         a_sh = np.clip(a_sh + a_low, 0, 0.85)
         col *= (1 - a_sh[:, None]) + SHADOW_TINT * a_sh[:, None]
-        # 臥蠶：下睫根下 1–3 mm 提亮帶 + 高度隆起
-        band = np.exp(-((dl - 0.0019) / 0.0011) ** 2) * smoothstep(0.05, 0.25, tt) * (1 - smoothstep(0.75, 0.98, tt)) * side_m
-        col = col * (1 + 0.06 * band[:, None]) + 0.015 * band[:, None]
-        height += 0.00028 * np.exp(-((dl - 0.0018) / 0.0012) ** 2) * smoothstep(0.0, 0.2, tt) * (1 - smoothstep(0.8, 1.0, tt)) * side_m
-        # 雙眼皮摺線：上睫根上方 4.6 mm（內）→ 5.8 mm（外）的細凹槽，內眼角處併入（開扇型）
-        crease = 0.0046 + 0.0012 * np.clip(tt, 0, 1)
-        g = np.exp(-((dz - crease) / 0.00045) ** 2) * smoothstep(0.05, 0.3, tt) * (1 - smoothstep(0.95, 1.12, tt)) * side_m
-        height -= 0.00022 * g
-        col *= (1 - 0.03 * g)[:, None]
+        # 下眼瞼平滑柔亮（不加高度隆起，避免頂光下法線投出連續眼袋深溝）
+        band = np.exp(-((dl - 0.0020) / 0.0013) ** 2) * smoothstep(0.08, 0.28, tt) * (1 - smoothstep(0.75, 0.96, tt)) * side_m
+        col = col * (1 + 0.035 * band[:, None]) + 0.008 * band[:, None]
+        # 雙眼皮摺線：幼而淡嘅開扇型自然摺線（由內眼角 1.8 mm 漸闊至 3.6 mm，眼尾自然收淡，左右對稱無分叉）
+        crease = 0.0018 + 0.0018 * smoothstep(0.05, 0.82, tt)
+        mask_c = smoothstep(0.06, 0.25, tt) * (1 - smoothstep(0.86, 1.04, tt)) * side_m
+        g = np.exp(-((dz - crease) / 0.00048) ** 2) * mask_c
+        height -= 0.00014 * g
+        col *= (1 - 0.10 * g)[:, None]
     # 眼瞼內緣（面向眼球的皮膚）：濕潤、粉紅
     eyes = [verts[base.group_verts(f'helper-{sd}-eye')].mean(0) for sd in ('l', 'r')]
     for ec in eyes:
@@ -517,8 +516,8 @@ def paint(tx: Texels, base: mhdata.BaseMesh, verts: np.ndarray, body: bpy.types.
         col = col * (1 - a_wet[:, None]) + WET * a_wet[:, None]
         rough = rough * (1 - a_wet) + 0.15 * a_wet
 
-    # ── 腮紅 ──
-    a_bl = 0.42 * blob(0.035, ez - 0.020, 0.021, 0.012) + 0.10 * np.exp(-(dn / 0.009) ** 2)
+    # ── 腮紅：移低至顴骨與蘋果肌中心（眼下留白約 1.3–1.5 cm，唔貼下眼瞼），範圍略收、保持淡粉強度 ──
+    a_bl = 0.72 * blob(0.036, ez - 0.028, 0.019, 0.010) + 0.10 * np.exp(-(dn / 0.009) ** 2)
     col *= (1 - a_bl[:, None]) + BLUSH_TINT * a_bl[:, None]
 
     # ── 唇：MakeHuman 唇遮罩銳化定形；咬唇漸層由 UV 中縫（上下唇相接處）往外淡出 ──
@@ -529,8 +528,8 @@ def paint(tx: Texels, base: mhdata.BaseMesh, verts: np.ndarray, body: bpy.types.
     t_in = np.ones(n)
     if sel.any():
         Limg = tx.image(lips[:, None])[..., 0]
-        Limg = ndimage.gaussian_filter(Limg, 1.2 * SS)
-        L = smoothstep(0.30, 0.62, Limg[tx.iy, tx.ix])
+        Limg = ndimage.gaussian_filter(Limg, 0.7 * SS)
+        L = smoothstep(0.38, 0.56, Limg[tx.iy, tx.ix])
         # 每一列（UV 的 v，即沿嘴寬方向）中，唇遮罩內最深（y 最大）的像素 = 上下唇相接的中縫
         idx = np.nonzero(sel)[0]
         order = np.lexsort((tx.ix[idx], tx.iy[idx]))
@@ -562,18 +561,25 @@ def paint(tx: Texels, base: mhdata.BaseMesh, verts: np.ndarray, body: bpy.types.
             t_sel[a:b] = np.where(d < 0, -d / max(c0 - r[1], 1), d / max(r[2] - c0, 1))
         t_in[idx] = np.clip(t_sel, 0, 1.5)
     t_in = t_in + 0.08 * fbm3(x * 600, y * 600, z * 600, 2, seed + 8)
-    lc = np.where((t_in < 0.55)[:, None],
-                  LIP_IN + (LIP_MID - LIP_IN) * smoothstep(0.05, 0.55, t_in)[:, None],
-                  LIP_MID + (LIP_OUT - LIP_MID) * smoothstep(0.55, 1.0, t_in)[:, None])
-    # 唇緣的妝感：外側一圈半透，透出膚色
-    a_lip = L * (1 - 0.35 * smoothstep(0.75, 1.05, t_in))
+    # 咬唇內深外淺明顯暈染（內唇縫深珊瑚紅 → 中段紅珊瑚 → 外唇緣柔和淡粉），避免均勻平塗
+    lc = np.where((t_in < 0.45)[:, None],
+                  LIP_IN + (LIP_MID - LIP_IN) * smoothstep(0.05, 0.45, t_in)[:, None],
+                  LIP_MID + (LIP_OUT - LIP_MID) * smoothstep(0.45, 0.95, t_in)[:, None])
+    # 唇緣清晰定形（保留上唇 M 形唇峰邊界），低至中自然柔潤光澤
+    a_lip = L * (0.98 - 0.16 * smoothstep(0.82, 1.05, t_in))
     col = col * (1 - a_lip[:, None]) + lc * a_lip[:, None]
-    rough = rough * (1 - L) + (0.24 + 0.12 * smoothstep(0.2, 1.0, t_in)) * L
+    rough = rough * (1 - L) + (0.35 + 0.12 * smoothstep(0.2, 1.0, t_in)) * L
+    # 唇峰 M 形邊線＋中央唇珠立體感（法線高度微隆＋柔和提亮）
+    lip_mid_z = float(zz[sel].mean()) if sel.any() else ez - 0.065
+    cupid_ridge = np.exp(-((t_in - 0.86) / 0.14) ** 2) * smoothstep(lip_mid_z + 0.001, lip_mid_z + 0.004, zz) * (1 - smoothstep(0.008, 0.015, ax)) * L
+    lip_bead = np.exp(-((ax / 0.0042) ** 2)) * np.exp(-(((t_in - 0.30) / 0.24) ** 2)) * smoothstep(lip_mid_z - 0.001, lip_mid_z + 0.002, zz) * L
+    height += 0.00022 * cupid_ridge + 0.00024 * lip_bead
+    col = col * (1 + 0.035 * cupid_ridge[:, None]) + 0.010 * cupid_ridge[:, None]
     # 唇紋：垂直於唇縫的細紋（UV 中縫兩側的列方向 = 唇的寬度方向）
     lipline = np.abs(np.sin(np.pi * (ax / 0.0011 + 0.6 * vnoise3(ax * 300, zz * 900, np.zeros(n), seed + 9))))
     height -= 0.00005 * (1 - lipline) ** 3 * L
     col = col * (1 - inside[:, None]) + MOUTH_IN * inside[:, None]
-    rough = rough * (1 - inside) + 0.2 * inside
+    rough = rough * (1 - inside) + 0.42 * inside
 
     # ── 畫布：眉、眼線、花鈿、淚痣 ──
     cv_hair, cv_powder, cv_liner, cv_low, cv_hd, cv_gold = (Canvas() for _ in range(6))
@@ -594,13 +600,13 @@ def paint(tx: Texels, base: mhdata.BaseMesh, verts: np.ndarray, body: bpy.types.
     head_fade = np.ones(n)
     for e in marks.values():
         tb = (ax - e.inner[0]) / (e.outer[0] - e.inner[0])
-        head_fade = np.minimum(head_fade, 0.35 + 0.65 * smoothstep(-0.35, 0.15, tb))
-    a_brow = 1 - (1 - 0.55 * powder_a * head_fade) * (1 - 0.95 * hair_a * (0.5 + 0.5 * head_fade))
+        head_fade = np.minimum(head_fade, 0.28 + 0.72 * smoothstep(-0.15, 0.24, tb))
+    a_brow = 1 - (1 - 0.84 * powder_a * head_fade) * (1 - 0.99 * hair_a * (0.62 + 0.38 * head_fade))
     col = col * (1 - a_brow[:, None]) + (BROW * hair_a[:, None] + BROW_POWDER * (1 - hair_a[:, None])) * a_brow[:, None]
     rough = rough * (1 - hair_a) + 0.72 * hair_a
     height += 0.00004 * hair_a
-    a_liner = 0.95 * put(cv_liner)
-    a_low = 0.35 * put(cv_low, blur + 3)
+    a_liner = 0.98 * put(cv_liner)
+    a_low = 0.05 * put(cv_low, blur + 3)
     col = col * (1 - a_liner[:, None]) + LINER * a_liner[:, None]
     col = col * (1 - a_low[:, None]) + LINER * a_low[:, None]
     a_hd = put(cv_hd)
@@ -611,11 +617,6 @@ def paint(tx: Texels, base: mhdata.BaseMesh, verts: np.ndarray, body: bpy.types.
     rough = rough * (1 - a_gold) + 0.3 * a_gold
     metal = np.maximum(metal, 0.85 * a_gold)
     height += 0.00003 * np.maximum(a_hd, a_gold)
-    # 淚痣：角色左眼外眼角下方
-    mole_s, mole_z = eL.outer[0] - 0.0035, eL.outer[1] - 0.0085
-    dm = np.hypot(s - mole_s, zz - mole_z)
-    a_m = 0.8 * (1 - smoothstep(0.00035, 0.0006, dm)) * face_front
-    col = col * (1 - a_m[:, None]) + MOLE * a_m[:, None]
 
     # ── 指甲：MakeHuman 指甲遮罩 → 甲面略亮、光滑、微隆起，邊緣一圈細凹 ──
     nails = np.maximum(mpfb_mask('fingernails', tx), mpfb_mask('toenails', tx))

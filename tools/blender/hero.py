@@ -47,26 +47,33 @@ BODY = dict(gender=0.0, age=0.5, muscle=0.42, weight=0.4, proportions=0.85, heig
             race={'asian': 1.0})
 STATURE = 1.63  # 目標身高（公尺）
 
-# 臉部：甜美型（圓潤臉形、大而微下垂的眼、小巧上翹的鼻、豐潤小嘴、窄小下巴、飽滿蘋果肌、細長頸）。
+# 臉部：飽滿柔潤鵝蛋小臉、順滑無凹影面頰、細巧微圓鼻、精緻小嘴清晰唇峰合嘴內收（第三輪微調）。
 # (目標, 權重)；含 {s} 者左右各套一次。
 FACE: list[tuple[str, float]] = [
-    ('head/head-round', 0.45), ('head/head-oval', 0.3), ('head/head-scale-vert-decr', 0.15),
-    ('eyes/{s}-eye-scale-incr', 0.55), ('eyes/{s}-eye-height2-incr', 0.35), ('eyes/{s}-eye-trans-down', 0.15),
-    ('eyes/{s}-eye-bag-decr', 0.4),
-    ('nose/nose-scale-horiz-decr', 0.3), ('nose/nose-scale-vert-decr', 0.35), ('nose/nose-point-up', 0.35),
-    ('nose/nose-volume-decr', 0.3), ('nose/nose-hump-decr', 0.4), ('nose/nose-point-width-decr', 0.3),
-    ('mouth/mouth-scale-horiz-decr', 0.25), ('mouth/mouth-lowerlip-volume-incr', 0.35), ('mouth/mouth-upperlip-volume-incr', 0.25),
-    ('mouth/mouth-cupidsbow-incr', 0.35), ('mouth/mouth-angles-up', 0.25),
-    ('chin/chin-width-decr', 0.35), ('chin/chin-height-decr', 0.2), ('chin/chin-bones-decr', 0.3), ('chin/chin-prominent-decr', 0.15),
-    ('cheek/{s}-cheek-volume-incr', 0.35), ('cheek/{s}-cheek-bones-decr', 0.25),
+    ('head/head-oval', 0.62), ('head/head-invertedtriangular', 0.10),
+    ('head/head-scale-horiz-decr', 0.14),
+    ('chin/chin-triangle', 0.10), ('chin/chin-width-decr', 0.48), ('chin/chin-bones-decr', 0.46),
+    ('chin/chin-height-decr', 0.45),
+    ('cheek/{s}-cheek-bones-decr', 0.18), ('cheek/{s}-cheek-volume-incr', 0.22),
+    ('nose/nose-scale-horiz-decr', 0.46), ('nose/nose-scale-vert-decr', 0.24), ('nose/nose-scale-depth-incr', 0.50),
+    ('nose/nose-greek-incr', 0.10), ('nose/nose-point-up', 0.04), ('nose/nose-volume-decr', 0.26),
+    ('nose/nose-hump-decr', 0.20), ('nose/nose-point-width-incr', 0.20), ('nose/nose-flaring-decr', 0.44),
+    ('nose/nose-nostrils-width-decr', 0.48), ('nose/nose-width1-decr', 0.20), ('nose/nose-width2-decr', 0.30),
+    ('nose/nose-width3-decr', 0.38),
+    ('mouth/mouth-scale-horiz-decr', 0.64), ('mouth/mouth-scale-vert-decr', 0.61),
+    ('mouth/mouth-upperlip-height-decr', 0.14), ('mouth/mouth-lowerlip-height-decr', 0.30),
+    ('mouth/mouth-upperlip-volume-decr', 0.14), ('mouth/mouth-lowerlip-volume-decr', 0.18),
+    ('mouth/mouth-trans-backward', 0.52), ('mouth/mouth-scale-depth-decr', 0.40),
+    ('mouth/mouth-cupidsbow-incr', 0.65), ('mouth/mouth-angles-up', 0.20),
+    ('eyebrows/eyebrows-trans-down', 0.38), ('eyebrows/eyebrows-angle-up', 0.22),
     ('neck/neck-scale-horiz-decr', 0.2), ('neck/measure-neck-height-incr', 0.25),
 ]
 
-# 眼形細修：上眼瞼抬高、眼裂加高、外眼角略垂、內眼角略低（圓而微垂的甜美眼型）。
+# 眼形細修：修長杏眼（上眼瞼微壓遮住虹膜頂約 15%、下眼瞼平順無眼袋、外眼角略上揚，移除內眥摺避免分叉痕）。
 # 只動眼周頂點、碰不到外袍，所以不計入外袍模擬的快取鍵（改這裡不必重跑布料）。
 EYE_SHAPE: list[tuple[str, float]] = [
-    ('eyes/{s}-eye-height1-incr', 0.6), ('eyes/{s}-eye-height3-incr', 0.4),
-    ('eyes/{s}-eye-corner2-down', 0.4), ('eyes/{s}-eye-corner1-down', 0.2),
+    ('eyes/{s}-eye-scale-incr', 1.00), ('eyes/{s}-eye-height2-incr', 0.56), ('eyes/{s}-eye-height1-incr', 0.72),
+    ('eyes/{s}-eye-corner2-up', 0.32), ('eyes/{s}-eye-bag-decr', 0.60), ('eyes/{s}-eye-eyefold-concave', 0.12),
 ]
 
 # 要轉接的動畫（UAL 名稱 → 遊戲內名稱）
@@ -93,6 +100,140 @@ def face_targets() -> list[tuple[str, float]]:
     return out
 
 
+def close_lips(base: mhdata.BaseMesh, vb: np.ndarray, body_v: np.ndarray) -> None:
+    """
+    MakeHuman 基礎網格在靜止姿勢下雙唇微張（約 2–3 mm 唇縫，正面會露出黑口腔）。
+    以 MakeHuman CC0 唇／口腔 UV 遮罩定位唇縫中線，將上下唇內緣平滑收合至輕觸，保留唇峰與嘴角自然輪廓。
+    """
+    from PIL import Image
+
+    vuv = np.zeros((len(vb), 2), dtype=np.float64)
+    for fi in base.group_faces('body'):
+        for vi, ti in zip(base.faces[fi], base.face_uvs[fi]):
+            if ti >= 0:
+                vuv[vi] = base.uvs[ti]
+
+    def sample_mask(name: str) -> np.ndarray:
+        im = np.asarray(Image.open(mhdata.MH / 'textures' / f'mpfb_{name}.jpg').convert('L'), np.float64) / 255.0
+        h, w = im.shape
+        u = np.clip((vuv[body_v, 0] * w).astype(int), 0, w - 1)
+        v = np.clip(((1.0 - vuv[body_v, 1]) * h).astype(int), 0, h - 1)
+        return im[v, u]
+
+    lips = sample_mask('lips')
+    inside = sample_mask('inside-mouth')
+    P = vb[body_v]
+    lip_m = (lips > 0.45) & (P[:, 2] > 1.35)
+    in_m = (inside > 0.25) & (P[:, 2] > 1.35)
+    if not lip_m.any() or not in_m.any():
+        return
+
+    L = P[lip_m]
+    hw = float(np.abs(L[:, 0]).max())
+    y_front = float(L[:, 1].min())
+    # 嘴角處上下唇本已相接：取外側 20% 的平均高度作為嘴角 z_corner
+    corners = L[np.abs(L[:, 0]) >= 0.80 * hw]
+    z_corner = float(corners[:, 2].mean()) if len(corners) else float(L[:, 2].mean())
+    # 唇中央：排除最上唇峰與最下唇底（避開頦唇溝），在中段找向內凹入（y 最大）的唇縫中心高度 z_center
+    mid_L = L[np.abs(L[:, 0]) < 0.006]
+    z_lo, z_hi = float(mid_L[:, 2].min()), float(mid_L[:, 2].max())
+    H_lip = z_hi - z_lo
+    band = mid_L[(mid_L[:, 2] > z_lo + 0.25 * H_lip) & (mid_L[:, 2] < z_hi - 0.20 * H_lip)]
+    deep = band[band[:, 1] >= np.percentile(band[:, 1], 70)] if len(band) else mid_L
+    z_center = float(deep[:, 2].mean())
+
+    def z_mid(xs: np.ndarray) -> np.ndarray:
+        return z_center + (z_corner - z_center) * np.clip(xs / max(hw, 1e-4), -1.0, 1.0) ** 2
+
+    # 依唇縫中線把嘴唇周邊（含口腔入口）平滑拉向中線合攏，水平以 cos 衰減至嘴角為 0
+    zm = z_mid(P[:, 0])
+    dz = P[:, 2] - zm
+    # 量測中央（|x|<6mm）最靠前可見唇面的上下緣間隙
+    vis = lip_m & (inside < 0.25) & (np.abs(P[:, 0]) < 0.006) & (P[:, 1] < y_front + 0.008)
+    vis_dz = dz[vis]
+    gap_u = float(vis_dz[vis_dz > 0].min()) if (vis_dz > 0).any() else 0.0015
+    gap_l = float((-vis_dz[vis_dz < 0]).min()) if (vis_dz < 0).any() else 0.0015
+
+    roi = (P[:, 2] > 1.35) & (np.abs(P[:, 0]) < hw * 1.15) & (np.abs(dz) < 0.018) & (P[:, 1] < y_front + 0.028)
+    if not roi.any():
+        return
+    u = np.clip(np.abs(P[roi, 0]) / max(hw, 1e-4), 0.0, 1.0)
+    wx = np.cos(0.5 * math.pi * u) ** 0.75
+    wz = np.exp(-((dz[roi] / 0.0075) ** 2))
+    shift_u = min(gap_u + 0.0028, 0.0055)
+    shift_l = min(gap_l + 0.0028, 0.0055)
+    z_new = P[roi, 2].copy()
+    is_up = dz[roi] > 0
+    z_new[is_up] = np.maximum(z_new[is_up] - shift_u * wx[is_up] * wz[is_up], zm[roi][is_up] - 0.0004)
+    z_new[~is_up] = np.minimum(z_new[~is_up] + shift_l * wx[~is_up] * wz[~is_up], zm[roi][~is_up] + 0.0004)
+    vb[body_v[roi], 2] = z_new
+    print(f'  合嘴：z_center={z_center:.4f} z_corner={z_corner:.4f} gap=({gap_u*1000:.2f}, {gap_l*1000:.2f})mm shift=({shift_u*1000:.2f}, {shift_l*1000:.2f})mm')
+
+
+def enlarge_eyes(base: mhdata.BaseMesh, vb: np.ndarray, body_v: np.ndarray,
+                 sx: float = 1.15, sy: float = 1.12, sz: float = 1.06, s_ball: float = 1.15,
+                 dx_out: float = 0.0014, r_core: float = 0.0165, r_outer: float = 0.036) -> None:
+    """
+    眼區非等比修長放大：橫向拉長（sx=1.15）並略向外偏（dx_out=1.4 mm），
+    避免內眼角往鼻樑方向擠壓產生分叉摺痕；縱向僅微放（sz=1.02），
+    避免下眼瞼向下擠出眼袋溝，同時讓放大後的眼球（s_ball=1.12）上緣自然被上眼瞼遮住約 12–18%。
+    睫毛輔助幾何套用與眼瞼完全一致的變換，確保眼球無縫、睫毛貼合。
+    """
+    centers = {s: vb[base.group_verts(f'helper-{s}-eye')].mean(0).copy() for s in ('l', 'r')}
+    scale_vec = np.array([sx - 1.0, sy - 1.0, sz - 1.0], dtype=np.float64)
+    for side, sign in (('l', 1.0), ('r', -1.0)):
+        c = centers[side]
+        rel = vb[body_v] - c
+        d = np.linalg.norm(rel, axis=1)
+        t = np.clip((d - r_core) / max(r_outer - r_core, 1e-6), 0.0, 1.0)
+        w = np.cos(0.5 * math.pi * t) ** 1.5
+        # 鼻樑中線保護：|x|<=2 mm 為 0，|x|>=10 mm 為 1
+        xm = np.clip((vb[body_v, 0] * sign - 0.002) / 0.008, 0.0, 1.0)
+        w *= xm * xm * (3.0 - 2.0 * xm)
+        # 外眼角微微向上拉長（只作用於眼球中心外側）
+        outer = np.clip((rel[:, 0] * sign) / 0.015, 0.0, 1.0)
+        disp = rel * scale_vec[None, :]
+        disp[:, 0] += dx_out * sign
+        disp[:, 2] += 0.0009 * outer
+        vb[body_v] += disp * w[:, None]
+
+        # 眼球：以新中心等比放大（球體維持正圓），中心微抬 0.5 mm 令虹膜頂自然被上眼瞼遮住約 15%
+        eye_v = base.group_verts(f'helper-{side}-eye')
+        c_new = c + np.array([dx_out * sign, 0.0, 0.0005])
+        vb[eye_v] = c_new + (vb[eye_v] - c) * s_ball
+
+        # 上下睫毛輔助幾何：套用與眼瞼緣一致的變換，確保根部緊貼眼瞼
+        lash_v = np.unique(np.concatenate([
+            base.group_verts(f'helper-{side}-eyelashes-1'),
+            base.group_verts(f'helper-{side}-eyelashes-2'),
+        ]))
+        rel_l = vb[lash_v] - c
+        outer_l = np.clip((rel_l[:, 0] * sign) / 0.015, 0.0, 1.0)
+        disp_l = rel_l * scale_vec[None, :]
+        disp_l[:, 0] += dx_out * sign
+        disp_l[:, 2] += 0.0009 * outer_l
+        vb[lash_v] += disp_l
+
+
+def soften_nose_tip(vb: np.ndarray, body_v: np.ndarray) -> None:
+    """
+    柔化側面鼻尖：MakeHuman 鼻樑拉高後鼻尖最前頂點易呈尖三角，
+    將最前尖端微收 1.4 mm、同時把鼻尖上下 4 mm 處微推飽滿 0.7 mm，令側面鼻尖圓潤細巧。
+    """
+    P = vb[body_v]
+    roi = (P[:, 2] > 1.46) & (P[:, 2] < 1.52) & (np.abs(P[:, 0]) < 0.025)
+    if not roi.any():
+        return
+    idx_roi = np.nonzero(roi)[0]
+    tip = P[idx_roi[int(np.argmin(P[idx_roi, 1]))]].copy()
+    rel = P - tip
+    d = np.linalg.norm(rel, axis=1)
+    # 尖端核心（r≈4.2 mm）略後收 1.1 mm，上下圓弧環（dz≈±4.2 mm）略前推 0.9 mm，形成柔和圓角
+    apex = np.exp(-((d / 0.0042) ** 2))
+    shoulder = np.exp(-(((np.abs(rel[:, 2]) - 0.0042) / 0.0028) ** 2)) * np.exp(-((rel[:, 0] / 0.0065) ** 2)) * np.exp(-((np.clip(rel[:, 1], 0, None) / 0.008) ** 2))
+    vb[body_v, 1] += 0.0011 * apex - 0.0009 * shoulder
+
+
 # ───────────────────────── 身體 ─────────────────────────
 
 def build_body() -> tuple[bpy.types.Object, bpy.types.Object, dict]:
@@ -115,6 +256,9 @@ def build_body() -> tuple[bpy.types.Object, bpy.types.Object, dict]:
             hi = mid
     vb, targets = shape((lo + hi) / 2)
     vb[:, 2] -= vb[body_v, 2].min()  # 腳底 = 0
+    close_lips(base, vb, body_v)
+    enlarge_eyes(base, vb, body_v)
+    soften_nose_tip(vb, body_v)
     print(f'  變形目標 {len(targets)} 個；height 參數 {(lo + hi) / 2:.3f}；身高 {vb[body_v, 2].max():.3f} m')
 
     # 網格（只取 body 群組；頂點重新編號）
@@ -521,7 +665,8 @@ def textured_material(obj: bpy.types.Object | list[bpy.types.Object], name: str,
 def face_textures(body: bpy.types.Object, arm: bpy.types.Object, info: dict, eyes: list[bpy.types.Object],
                   occluders: list[bpy.types.Object]) -> tuple[dict[str, Path], dict[str, Path], Path]:
     """皮膚（含妝容）、眼球、睫毛貼圖；快取鍵 = 身形 + 外袍（AO）+ skin.py／eyes.py 原始碼"""
-    src = inspect.getsource(skin) + inspect.getsource(eyemod) + repr(EYE_SHAPE)
+    src = (inspect.getsource(skin) + inspect.getsource(eyemod) + inspect.getsource(close_lips)
+           + inspect.getsource(enlarge_eyes) + inspect.getsource(soften_nose_tip) + repr(EYE_SHAPE))
     key = hashlib.sha1((robe_key() + src).encode()).hexdigest()[:12]
     d = OUT / 'tex' / f'face_{key}'
     sk = {k: d / f'skin_{k}.png' for k in ('albedo', 'normal', 'arm')}

@@ -1,4 +1,4 @@
-import { AnimationAction, AnimationClip, AnimationMixer, Bone, Color, DoubleSide, Group, Mesh, MeshStandardMaterial, Object3D, ShaderChunk, SkinnedMesh, Vector3 } from 'three';
+import { AnimationAction, AnimationClip, AnimationMixer, Bone, Color, DoubleSide, Group, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, ShaderChunk, SkinnedMesh, Vector3 } from 'three';
 import type { WebGLRenderer } from 'three';
 import { damp } from '../../core/MathUtil';
 import rig from '../../data/heroRig.json';
@@ -58,15 +58,18 @@ export class HeroAvatar {
   async load(renderer: WebGLRenderer): Promise<void> {
     const gltf = await getGltfLoader(renderer).loadAsync('./assets/models/hero.glb');
     const scene = gltf.scene;
+    // 眼球共用的材質升級表（避免左右眼重複建立或提早釋放原材質）
+    const eyeUpgraded = new Map<MeshStandardMaterial, MeshPhysicalMaterial>();
     scene.traverse((o) => {
       if (o instanceof Mesh) {
         o.castShadow = true;
         o.receiveShadow = true;
         // 蒙皮網格的包圍球取自綁定姿勢，翻滾、出招時會被誤裁：角色永遠在畫面中，直接關閉裁切
         if (o instanceof SkinnedMesh) o.frustumCulled = false;
-        if (o.material instanceof MeshStandardMaterial) tuneMaterial(o, o.material);
+        if (o.material instanceof MeshStandardMaterial) tuneMaterial(o, o.material, eyeUpgraded);
       }
     });
+    for (const oldMat of eyeUpgraded.keys()) oldMat.dispose();
     this.model.add(scene);
     const mixer = new AnimationMixer(scene);
     const clip = (name: string): AnimationClip => {
@@ -199,7 +202,11 @@ export class HeroAvatar {
 }
 
 /** 依材質名稱做遊戲端的修補（glTF 表達不了的部分） */
-function tuneMaterial(mesh: Mesh, m: MeshStandardMaterial): void {
+function tuneMaterial(
+  mesh: Mesh,
+  m: MeshStandardMaterial,
+  eyeUpgraded: Map<MeshStandardMaterial, MeshPhysicalMaterial>,
+): void {
   if (m.name.startsWith('Robe')) liningPatch(m);
   else if (m.name === 'Skin') skinPatch(m);
   else if (m.name === 'Lash') {
@@ -211,8 +218,32 @@ function tuneMaterial(mesh: Mesh, m: MeshStandardMaterial): void {
     mesh.castShadow = false;
     mesh.renderOrder = 2;
   } else if (m.name === 'Eye') {
-    // 眼球濕潤：環境反射略強，眼神光才明顯
-    m.envMapIntensity = 1.6;
+    // 眼球角膜高光（眼神光）：升級為 MeshPhysicalMaterial，加清漆層模擬淚膜與角膜折射高光
+    let phys = eyeUpgraded.get(m);
+    if (!phys) {
+      phys = new MeshPhysicalMaterial({
+        name: m.name,
+        color: m.color.clone(),
+        map: m.map,
+        roughnessMap: m.roughnessMap,
+        metalnessMap: m.metalnessMap,
+        aoMap: m.aoMap,
+        aoMapIntensity: m.aoMapIntensity,
+        normalMap: m.normalMap,
+        normalScale: m.normalScale.clone(),
+        side: m.side,
+        metalness: m.metalness,
+        // 保留貼圖內虹膜／鞏膜粗糙度差異，再額外壓低整體粗糙度令鏡面高光更集中
+        roughness: 0.55,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.03,
+        ior: 1.42,
+        specularIntensity: 1.0,
+        envMapIntensity: 2.2,
+      });
+      eyeUpgraded.set(m, phys);
+    }
+    mesh.material = phys;
   }
 }
 
