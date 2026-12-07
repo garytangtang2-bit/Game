@@ -3,13 +3,15 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
-/** 與 tools/assets/manifest.mjs 的 MODELS[].name 對應 */
+/** 與 tools/assets/manifest.mjs 的 MODELS[].name、BLENDER_MODELS[].name 對應 */
 export const PROP_NAMES = [
   'teaTable', 'stool', 'teaSet', 'armchair', 'cabinet', 'commode', 'consoleTable', 'screen',
   'vase1', 'vase2', 'vase3', 'vase4', 'vaseAntique', 'pot', 'clayPot', 'displayShelf',
   'stallTable', 'basket1', 'basket2', 'crate1', 'crate2', 'pear', 'lychee', 'pomegranate', 'sweetPotato', 'onion', 'bowl',
   'bucket1', 'bucket2', 'broom', 'ladder', 'stoolWood',
   'fern', 'fernSmall',
+  // 自製（Blender 烘焙）：雕花木構件
+  'corbel', 'queti',
 ] as const;
 export type PropName = (typeof PROP_NAMES)[number];
 
@@ -30,7 +32,7 @@ export interface PropDef {
 export type PropLibrary = Record<PropName, PropDef>;
 
 /**
- * 載入 Poly Haven 道具（CC0）。
+ * 載入道具：Poly Haven（CC0）與自製的 Blender 烘焙模型。
  * GLB 已由 tools/assets/build-models.mjs 簡化、貼圖轉 KTX2、幾何以 meshopt 壓縮量化；
  * 幾何維持量化屬性（GPU 記憶體約為 float 的一半），反量化的縮放位移留在節點矩陣裡，
  * 所以這裡不把矩陣烘進頂點，而是存成 part.matrix，由實例矩陣相乘。

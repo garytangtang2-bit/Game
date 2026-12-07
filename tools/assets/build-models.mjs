@@ -1,4 +1,5 @@
-// 把 assets-src/polyhaven/models 的 glTF 轉成遊戲用 GLB（public/assets/models/）：
+// 把 assets-src/polyhaven/models 的 glTF 與 assets-src/blender 的自製模型轉成遊戲用 GLB（public/assets/models/）：
+//  0. 自製模型：Blender 匯出的 glb 只有幾何（含切線），這裡讀入三張烘焙貼圖組成 PBR 材質
 //  1. dedup / weld / prune：合併重複資料
 //  2. 三角形數超過 maxTris 時用 meshoptimizer 簡化（廣場上會重複擺放，掃描原檔面數偏高）
 //  3. 貼圖轉 KTX2（Basis Universal）：顏色貼圖 ETC1S、法線 UASTC，與場景貼圖同一套設定
@@ -13,10 +14,11 @@ import { dedup, meshopt, prune, simplify, weld } from '@gltf-transform/functions
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 import { encodeToKTX2 } from 'ktx2-encoder';
-import { MODELS } from './manifest.mjs';
+import { BLENDER_MODELS, MODELS } from './manifest.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SRC = join(ROOT, 'assets-src', 'polyhaven', 'models');
+const BLENDER = join(ROOT, 'assets-src', 'blender');
 const OUT = join(ROOT, 'public', 'assets', 'models');
 const FORCE = process.argv.includes('--force');
 
@@ -118,9 +120,42 @@ async function buildModel(mdl, io) {
   return { name: mdl.name, triangles: after };
 }
 
+/**
+ * 自製模型：幾何 + 烘焙貼圖 → 材質。arm 貼圖同時當遮蔽（R）與粗糙度／金屬度（G、B）。
+ * 匯出時已帶切線（MikkTSpace，與 Blender 烘焙法線時用的一致），three.js 會直接使用，法線綠色通道不需翻轉。
+ */
+async function buildBlenderModel(mdl, io) {
+  const dir = join(BLENDER, mdl.name);
+  const src = join(dir, `${mdl.name}.glb`);
+  const dst = join(OUT, `${mdl.name}.glb`);
+  const srcTime = Math.max(...(await Promise.all(['.glb', '_albedo.png', '_normal.png', '_arm.png'].map((e) => mtime(join(dir, `${mdl.name}${e}`))))));
+  if (!FORCE && (await mtime(dst)) > srcTime) return null;
+  const t0 = Date.now();
+  const doc = await io.read(src);
+  const basisu = doc.createExtension(KHRTextureBasisu).setRequired(true);
+  void basisu;
+  const tex = async (role) => {
+    const png = await readFile(join(dir, `${mdl.name}_${role}.png`));
+    const ktx = await encodeToKTX2(new Uint8Array(png), { imageDecoder, generateMipmap: true, ...PROFILES[role] });
+    return doc.createTexture(`${mdl.name}_${role}`).setImage(ktx).setMimeType('image/ktx2').setURI(`${mdl.name}_${role}.ktx2`);
+  };
+  const [albedo, normal, arm] = [await tex('albedo'), await tex('normal'), await tex('arm')];
+  const mat = doc.createMaterial(mdl.name).setBaseColorTexture(albedo).setNormalTexture(normal)
+    .setMetallicRoughnessTexture(arm).setOcclusionTexture(arm).setMetallicFactor(1).setRoughnessFactor(1);
+  for (const mesh of doc.getRoot().listMeshes()) for (const prim of mesh.listPrimitives()) prim.setMaterial(mat);
+  const tris = countTriangles(doc);
+  await doc.transform(prune(), meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
+  const glb = await io.writeBinary(doc);
+  await writeFile(dst, glb);
+  const kb = (n) => `${(n / 1024).toFixed(0)}KB`;
+  console.log(`${mdl.name.padEnd(13)} 三角形 ${String(tris).padStart(6)}（自製）  GLB ${kb(glb.length).padStart(6)}  ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  return { name: mdl.name, triangles: tris };
+}
+
 await MeshoptEncoder.ready;
 await MeshoptSimplifier.ready;
 await mkdir(OUT, { recursive: true });
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder });
 for (const mdl of MODELS) await buildModel(mdl, io);
+for (const mdl of BLENDER_MODELS) await buildBlenderModel(mdl, io);
 console.log('完成');

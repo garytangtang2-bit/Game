@@ -93,6 +93,8 @@
 | meshoptimizer | MIT | 模型簡化與壓縮（執行期解碼器隨 three.js 附帶） |
 | sharp（開發工具） | Apache-2.0 | 離線影像處理 |
 | @napi-rs/canvas（開發工具） | MIT | 離線繪製招牌與布料貼圖 |
+| Blender（bpy 5.3.0，PyPI；開發工具） | GPL-3.0-or-later | 無頭模式建高模、烘焙法線／AO／底色／粗糙度。GPL 只約束 Blender 程式本身，用它產出的模型與貼圖不受其授權限制；遊戲不包含任何 Blender 程式碼 |
+| NumPy、SciPy、Shapely、Pillow（開發工具） | BSD-3-Clause、BSD-3-Clause、BSD-3-Clause、MIT-CMU | 離線產生輪廓、浮雕高度圖 |
 
 ## 概念圖
 
@@ -102,4 +104,6 @@
 
 場景建築與道具的幾何、以及部分貼圖（窗格、紙窗、瓦片細節等）由本專案程式碼生成，不使用外部素材；陸續加入時於此補充說明。
 
+- 雕花木構件模型（`public/assets/models/corbel.glb` 牛腿、`queti.glb` 雀替）：`tools/blender/ornaments.py` 以程序生成輪廓與卷草紋浮雕（`tools/blender/carving.py`），在 Blender 中建高模（約 30–55 萬面），烘焙到 200–260 三角形的低模；木紋、積塵、磨損由程序材質產生，不使用外部素材。
+- 青石板路面（`public/assets/tex/paving_*.ktx2`）：`tools/assets/build-paving.mjs` 以程序生成錯縫石板、接縫苔蘚與積水，石材顆粒取自上列 Poly Haven `granite_tile`（CC0）單塊石板內部。
 - 招牌與布料圖集（`public/assets/tex/signs_*.ktx2`、`cloth_albedo.ktx2`）：`tools/assets/build-signs.mjs` 依 `src/data/signage.json` 以程序生成木紋、漆面龜裂、金箔剝落、石材、布紋、藍印花布等質感，文字以上列 OFL 字型書寫。店號、對聯均為虛構或傳統吉祥語，不指涉任何真實商號。

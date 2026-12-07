@@ -9,7 +9,7 @@ import { buildBridge, type OrientedBox } from './kit/Bridge';
 import { addMooringStone, buildEmbankment, buildPaving, buildRailing, buildWaterSteps } from './kit/Canal';
 import { buildGateWall } from './kit/Gate';
 import { chamferBox, GeoBatch, ShadowProxyBatch, TeeSink, trs, type GeoSink } from './kit/Geo';
-import { buildHouse, type HouseSpec } from './kit/House';
+import { buildHouse, type HouseSpec, type Ornament } from './kit/House';
 import { createKitMaterials, KIT_TILES, WATER_LEVEL, type KitMatKey } from './kit/KitMaterials';
 import { loadTextureLibrary } from './kit/TextureLibrary';
 import { buildWillow } from './kit/Willow';
@@ -90,6 +90,8 @@ export class JiangnanLevel {
   private readonly plazaFronts: PlazaFront[] = [];
   /** 所有精細區房屋的正面（招牌、對聯、晾衣竿） */
   private readonly keyedFronts: { region: RegionName; front: KeyedFront }[] = [];
+  /** 房屋近景的雕花木構件（牛腿、雀替），由 buildProps 以道具實例擺放 */
+  private readonly ornaments: Ornament[] = [];
   /** triangles：主相機可見；reflectTriangles：反射低模；shadowTriangles：陰影投影體 */
   readonly stats = { triangles: 0, reflectTriangles: 0, shadowTriangles: 0, meshes: 0, houses: 0, propTriangles: 0, propMeshes: 0 };
 
@@ -399,6 +401,7 @@ export class JiangnanLevel {
     if (!this.props) throw new Error('JiangnanLevel.buildProps 前必須先 load()');
     const set = new PropSet();
     dressPlaza(this.props, this.plazaFronts, set);
+    for (const o of this.ornaments) set.addMatrix(o.name, o.matrix);
     const r = set.build(this.props);
     this.root.add(r.group);
     for (const c of r.colliders) this.orientedBox(c);
@@ -426,6 +429,7 @@ export class JiangnanLevel {
     const k = key ?? (plaza ? `${plaza.row}${plaza.index}` : null);
     if (k) this.keyedFronts.push({ region, front: { ...r.front, key: k } });
     this.lanternPositions.push(...r.lights);
+    this.ornaments.push(...r.ornaments);
     this.stats.houses++;
     const c = r.collider;
     this.fixedBox(c.center, c.half, new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), c.rotY));

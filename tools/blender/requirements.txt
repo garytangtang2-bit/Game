@@ -1,0 +1,9 @@
+# Blender 無頭烘焙腳本的 Python 相依套件（需 Python 3.13，bpy 只提供對應版本的輪子）
+#   python3.13 -m venv ~/venvs/blender
+#   ~/venvs/blender/bin/pip install -r tools/blender/requirements.txt
+#   BLENDER_PY=~/venvs/blender/bin/python npm run assets:blender
+bpy==5.3.0
+numpy
+scipy
+shapely
+pillow

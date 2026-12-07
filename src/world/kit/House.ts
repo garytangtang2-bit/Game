@@ -35,6 +35,19 @@ export interface HouseResult {
   eaveHeight: number;
   /** 正面（世界座標）：供佈景擺放 */
   front: HouseFront;
+  /** 雕花木構件（Blender 烘焙模型）的擺放矩陣（世界座標）；只有近景（detail = geo）才有 */
+  ornaments: Ornament[];
+}
+
+/**
+ * 雕花木構件（public/assets/models/ 的自製模型，道具座標：x 為伸出方向、y 向上、z 為厚度）：
+ *  corbel = 牛腿：原點在柱面、構件底部，頂面（y = 0.6）托挑簷檁
+ *  queti  = 雀替：原點在柱面、額枋底面，向下 0.36m、沿 +x 伸出 0.64m
+ */
+export type OrnamentName = 'corbel' | 'queti';
+export interface Ornament {
+  name: OrnamentName;
+  matrix: Matrix4;
 }
 
 /** 房屋正面：origin 為正面牆線中點（地面）、out 朝外、along 沿立面（由左到右，面向房屋時） */
@@ -99,6 +112,8 @@ interface Ctx {
   propInteriors: boolean;
   /** 卸下門板、露出店內的開間（區域座標）：x0..x1 開口、xa..xb 房間、floorY 店內地面、top 天花 */
   openBays: { x0: number; x1: number; xa: number; xb: number; zOpen: number; depth: number; floorY: number; top: number; counter: [number, number, number, number] | null }[];
+  /** 近景才擺雕花構件模型（遠景、倒影、陰影用簡化的木方） */
+  ornament: ((name: OrnamentName, local: Matrix4) => void) | null;
 }
 
 /** 窗紙透光強度寫進 aux.x（亮窗 1、暗窗只剩一點反光），亮暗窗共用同一個材質 */
@@ -180,7 +195,11 @@ export function buildHouse(target: GeoSink, spec: HouseSpec, m: Matrix4): HouseR
   const sink = new TransformedSink(target, m);
   const add: AddFn = (key, g, local, opts) => sink.add(key, g, local, opts);
   const cb: BoxFn = spec.detail === 'geo' ? chamferBox : (sx, sy, sz) => box(sx, sy, sz);
-  const ctx: Ctx = { sink, add, cb, rnd, propInteriors: spec.detail === 'geo', openBays: [] };
+  const ornaments: Ornament[] = [];
+  const ornament = spec.detail === 'geo' ? (name: OrnamentName, local: Matrix4): void => {
+    ornaments.push({ name, matrix: m.clone().multiply(local) });
+  } : null;
+  const ctx: Ctx = { sink, add, cb, rnd, propInteriors: spec.detail === 'geo', openBays: [], ornament };
   const W = spec.width;
   const D = spec.depth;
   const eaveH = spec.storeys === 2 ? H1 + H2 : H1 + 0.5;
@@ -255,9 +274,18 @@ export function buildHouse(target: GeoSink, spec: HouseSpec, m: Matrix4): HouseR
       ridge: false, gableOverhang: 0, ridgeCurl: false, trim: true,
     };
     buildRoof(sink, waist, new Matrix4().makeTranslation(0, H1 + 0.22, zFront - 0.05));
-    // 撐拱：柱頭斜撐到簷下
+    // 挑簷檁：沿立面的圓檁，頂住椽子下緣（腰簷離牆 0.61m 處椽底約 H1+0.125），由柱頭牛腿承托
+    const purlinZ = zFront + 0.56;
+    const purlinY = H1 + 0.06;
+    add('woodDark', cylinder(0.065, 0.065, innerW + 0.1, spec.detail === 'geo' ? 14 : 8), new Matrix4().makeTranslation(-(innerW + 0.1) / 2, purlinY, purlinZ).multiply(new Matrix4().makeRotationZ(-Math.PI / 2)), { tint: COL_TINT });
     for (const x of colXs) {
-      add('woodDark', cb(0.08, 0.08, 0.95, 0.015), new Matrix4().makeTranslation(x, H1 - 0.05, zFront + 0.38).multiply(new Matrix4().makeRotationX(-0.75)), { tint: COL_TINT });
+      if (ctx.ornament) {
+        // 牛腿：背貼柱／牆（正面線前 0.1m），頂面托檁底；道具 +x（伸出方向）轉到房屋 +z
+        ctx.ornament('corbel', new Matrix4().makeTranslation(x, purlinY - 0.065 - 0.6, zFront + 0.1).multiply(new Matrix4().makeRotationY(-Math.PI / 2)));
+      } else {
+        // 遠景、倒影、陰影：一塊與牛腿外框相近的木方
+        add('woodDark', box(0.12, 0.55, 0.42), new Matrix4().makeTranslation(x, purlinY - 0.065 - 0.3, zFront + 0.33), { tint: COL_TINT });
+      }
     }
   }
 
@@ -317,7 +345,7 @@ export function buildHouse(target: GeoSink, spec: HouseSpec, m: Matrix4): HouseR
       return { x: cx, sill: H1 + 0.8, v: 0 };
     }),
   };
-  return { lights, collider: { center, half: new Vector3(W / 2, eaveH / 2, D / 2 + 0.25), rotY }, eaveHeight: eaveH, front };
+  return { lights, collider: { center, half: new Vector3(W / 2, eaveH / 2, D / 2 + 0.25), rotY }, eaveHeight: eaveH, front, ornaments };
 }
 
 /** 馬頭牆：五段階梯（中間最高），每段牆頂有墨線、雙坡瓦帽，往下一階處有座頭與上翹鵲尾 */
@@ -435,6 +463,13 @@ function buildShopfront(ctx: Ctx, colXs: number[], zFront: number, groundShade: 
   }
   add('woodDark', cb(totalW + 0.3, 0.3, 0.2, 0.025), new Matrix4().makeTranslation(0, H1 - 0.2, zFront), { tint: COL_TINT });
   add('woodDark', cb(totalW + 0.3, 0.12, 0.16, 0.02), new Matrix4().makeTranslation(0, H1 - 0.85, zFront), { tint: COL_TINT });
+  // 雀替：額枋底面（H1 − 0.35）、柱兩側各一（端柱只朝內），厚度置中於額枋前半；背面埋入柱 2cm
+  if (ctx.ornament) {
+    colXs.forEach((x, i) => {
+      if (i < colXs.length - 1) ctx.ornament?.('queti', new Matrix4().makeTranslation(x + 0.08, H1 - 0.35, zFront + 0.02));
+      if (i > 0) ctx.ornament?.('queti', new Matrix4().makeTranslation(x - 0.08, H1 - 0.35, zFront + 0.02).multiply(new Matrix4().makeRotationY(Math.PI)));
+    });
+  }
 
   const doorTop = H1 - 0.91;
   const panelZ = zFront - 0.06;

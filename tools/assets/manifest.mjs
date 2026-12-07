@@ -69,3 +69,15 @@ export const MODELS = [
   { name: 'fern', id: 'fern_02', res: '1k', maxTris: 2000, keep: ['fern_02_b'], use: '牆腳蕨叢' },
   { name: 'fernSmall', id: 'fern_02', res: '1k', maxTris: 1200, keep: ['fern_02_a'], use: '盆栽蕨' },
 ];
+
+/**
+ * 自製模型（Blender 無頭烘焙，tools/blender/）：高模雕刻細節烘焙成低模的法線、AO、底色、粗糙度。
+ * 來源：assets-src/blender/<name>/<name>.glb（只有幾何）+ <name>_albedo/normal/arm.png；
+ * build-models.mjs 組成材質並轉 KTX2。script：產生它的 Blender 腳本。
+ * @typedef {{ name: string, script: string, use: string }} BlenderModelEntry
+ */
+/** @type {BlenderModelEntry[]} */
+export const BLENDER_MODELS = [
+  { name: 'corbel', script: 'tools/blender/ornaments.py', use: '腰簷挑簷檁下的雕花牛腿' },
+  { name: 'queti', script: 'tools/blender/ornaments.py', use: '店面額枋下、柱兩側的雕花雀替' },
+];
