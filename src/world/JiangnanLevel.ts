@@ -233,7 +233,7 @@ export class JiangnanLevel {
 
     // 路面：廣場、橋西小巷
     buildPaving(near, ARENA.x0, ARENA.x1 + 1, ARENA.z0 - 0.5, ARENA.z1 + 0.5);
-    buildPaving(near, -40, CANAL_W - 0.58, BRIDGE_Z - 3.4, BRIDGE_Z + 3.4);
+    buildPaving(near, -40, CANAL_W - 0.58, BRIDGE_Z - 3.4, BRIDGE_Z + 3.4, 'z');
   }
 
   // ───────────────────────── 廣場三面房屋 ─────────────────────────

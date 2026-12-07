@@ -8,7 +8,7 @@ import type { SignageTextures, TextureLibrary } from './TextureLibrary';
 
 /** 江南場景材質鍵 */
 export type KitMatKey =
-  | 'plaster' | 'bluestone' | 'stone' | 'woodDark' | 'woodWeathered' | 'bark'
+  | 'plaster' | 'bluestone' | 'paving' | 'stone' | 'woodDark' | 'woodWeathered' | 'bark'
   | 'roof' | 'roofFlat' | 'ridge'
   | 'lattice' | 'glow' | 'iron' | 'ceramic'
   | 'willow' | 'mat' | 'boatWood' | 'interior'
@@ -18,6 +18,7 @@ export type KitMatKey =
 export const KIT_TILES: Record<KitMatKey, number> = {
   plaster: 2.2,
   bluestone: 2.3,
+  paving: 8,
   stone: 1.9,
   woodDark: 1.4,
   woodWeathered: 1.6,
@@ -598,9 +599,41 @@ uniform vec3 kSunCol;`)
   };
 }
 
+/**
+ * 雨後積水（石板街）：以世界座標雜訊決定低窪處，縫與邊緣（AO 貼圖暗處）先濕。
+ *  - 濕潤區：顏色變深、粗糙度降低（濕石的光澤）
+ *  - 積水區：再更暗、近乎鏡面，法線拉回幾何法線（水面是平的），映出黃昏天空
+ * 積水不受陰影遮擋的環境反射影響，即使在屋簷陰影裏仍會反映天光，與真實雨後街道一致。
+ */
+function puddlePatch(shader: WebGLProgramParametersWithUniforms): void {
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <map_fragment>', `#include <map_fragment>
+float kPud = 0.0;
+float kDamp = 0.0;
+{
+  vec2 pw = vKitW.xz;
+  float pn = kNoise(pw * 0.11 + 3.7) * 0.6 + kNoise(pw * 0.37 + 9.1) * 0.3 + kNoise(pw * 1.7) * 0.1;
+  float cav = 1.0 - texture2D(aoMap, vMapUv).r;
+  float wet = pn + cav * 0.3;
+  kPud = smoothstep(0.68, 0.73, wet);
+  kDamp = smoothstep(0.58, 0.7, wet);
+  diffuseColor.rgb *= mix(1.0, 0.62, kDamp) * mix(1.0, 0.7, kPud);
+}`)
+    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.55, kDamp);
+roughnessFactor = mix(roughnessFactor, 0.03, kPud);`)
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+normal = normalize(mix(normal, nonPerturbedNormal, kPud * 0.95));`);
+}
+
 // ───────────────────────── 建立材質 ─────────────────────────
 
-function pbr(set: TextureLibrary[keyof TextureLibrary], opts: { color?: Color; roughness?: number; normalScale?: number } = {}): MeshStandardMaterial {
+/**
+ * opengl：法線貼圖為 OpenGL 慣例（綠色朝圖的上方，Poly Haven 皆是）。KTX2 貼圖 flipY = false、
+ * 幾何沒有切線屬性時，three.js 以 UV 導數建立切線空間，綠色會被當成 +v（圖的下方），
+ * 必須把 normalScale.y 取負（GLTFLoader 遇到同樣情況也是這樣處理），否則凹凸在 v 方向是反的。
+ */
+function pbr(set: TextureLibrary[keyof TextureLibrary], opts: { color?: Color; roughness?: number; normalScale?: number; opengl?: boolean } = {}): MeshStandardMaterial {
   const m = new MeshStandardMaterial({
     map: set.albedo,
     normalMap: set.normal,
@@ -613,7 +646,7 @@ function pbr(set: TextureLibrary[keyof TextureLibrary], opts: { color?: Color; r
     color: opts.color ?? new Color(1, 1, 1),
   });
   const ns = opts.normalScale ?? 1;
-  m.normalScale.set(ns, ns);
+  m.normalScale.set(ns, (opts.opengl ?? true) ? -ns : ns);
   return m;
 }
 
@@ -632,6 +665,13 @@ export function createKitMaterials(lib: TextureLibrary, signage: SignageTextures
   // 青石板：花崗岩石板帶藍灰，稍降飽和
   const bluestone = pbr(lib.bluestone, { color: new Color(0.8, 0.82, 0.86), normalScale: 1.2 });
   addShaderPatch(bluestone, macroVariation(false, 0.55), 'kit-macro-bluestone');
+
+  // 街面石板：自製貼圖（已是想要的青灰色），只加大尺度色差與雨後積水
+  const paving = pbr(lib.paving, { opengl: false });
+  addShaderPatch(paving, (sh) => {
+    macroVariation(false, 0.9)(sh);
+    puddlePatch(sh);
+  }, 'kit-paving');
 
   // 條石：原貼圖偏暖褐，大幅降飽和後偏冷，接近江南常見的青灰花崗岩
   const stone = pbr(lib.stoneWall, { color: new Color(0.78, 0.8, 0.82) });
@@ -737,6 +777,7 @@ diffuseColor.rgb *= 0.12;`,
   return {
     plaster,
     bluestone,
+    paving,
     stone,
     woodDark,
     woodWeathered,

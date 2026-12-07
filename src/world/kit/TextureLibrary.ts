@@ -1,14 +1,14 @@
 import { ClampToEdgeWrapping, RepeatWrapping, type Texture, type WebGLRenderer, type Wrapping } from 'three';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 
-/** 與 tools/assets/manifest.mjs 的 name 對應 */
-export const TEXTURE_SET_NAMES = ['plaster', 'plasterWorn', 'bluestone', 'stoneWall', 'woodDark', 'woodWeathered', 'bark'] as const;
+/** 與 tools/assets/manifest.mjs 的 name 對應；paving 由 tools/assets/build-paving.mjs 生成 */
+export const TEXTURE_SET_NAMES = ['plaster', 'plasterWorn', 'bluestone', 'stoneWall', 'woodDark', 'woodWeathered', 'bark', 'paving'] as const;
 export type TexSetName = (typeof TEXTURE_SET_NAMES)[number];
 
 export interface TexSet {
   /** 顏色（sRGB，KTX2 內已標示傳遞函數） */
   albedo: Texture;
-  /** 法線（OpenGL 綠色向上） */
+  /** 法線（Poly Haven 為 OpenGL 慣例：綠色朝圖的上方；自製的 paving 為綠色朝 +v） */
   normal: Texture;
   /** R = AO、G = 粗糙度、B = 金屬度 */
   arm: Texture;

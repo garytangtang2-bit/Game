@@ -147,12 +147,14 @@ export function buildRailing(sink: GeoSink, spec: RailingSpec): { center: Vector
  * 青石板路面：矩形區域，UV 以公尺計（材質貼圖本身是石板拼縫）。
  * 邊緣（靠牆、靠水）略暗，模擬積塵與濕氣。
  */
-export function buildPaving(sink: GeoSink, x0: number, x1: number, z0: number, z1: number): void {
+export function buildPaving(sink: GeoSink, x0: number, x1: number, z0: number, z1: number, slabAlong: 'x' | 'z' = 'x'): void {
   const g = new GeoData();
-  const a = g.vertex(x0, 0, z1, 0, 1, 0, x0, -z1);
-  const b = g.vertex(x1, 0, z1, 0, 1, 0, x1, -z1);
-  const c = g.vertex(x1, 0, z0, 0, 1, 0, x1, -z0);
-  const d = g.vertex(x0, 0, z0, 0, 1, 0, x0, -z0);
+  // 石板貼圖的長邊沿 u；巷道的石板橫鋪（長邊垂直於行走方向）
+  const uv = (x: number, z: number): [number, number] => (slabAlong === 'x' ? [x, -z] : [z, x]);
+  const a = g.vertex(x0, 0, z1, 0, 1, 0, ...uv(x0, z1));
+  const b = g.vertex(x1, 0, z1, 0, 1, 0, ...uv(x1, z1));
+  const c = g.vertex(x1, 0, z0, 0, 1, 0, ...uv(x1, z0));
+  const d = g.vertex(x0, 0, z0, 0, 1, 0, ...uv(x0, z0));
   g.quad(a, b, c, d);
-  sink.add('bluestone', g, null);
+  sink.add('paving', g, null);
 }
