@@ -1,7 +1,5 @@
 import { Box3, Matrix4, Mesh, MeshStandardMaterial, type BufferGeometry, type Material, type WebGLRenderer } from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
-import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { getGltfLoader } from '../../render/Loaders';
 
 /** 與 tools/assets/manifest.mjs 的 MODELS[].name、BLENDER_MODELS[].name 對應 */
 export const PROP_NAMES = [
@@ -42,8 +40,7 @@ export async function loadPropLibrary(
   anisotropy: number,
   onProgress: (done: number, total: number) => void,
 ): Promise<PropLibrary> {
-  const ktx2 = new KTX2Loader().setTranscoderPath('./basis/').detectSupport(renderer);
-  const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
+  const loader = getGltfLoader(renderer);
   let done = 0;
   const entries = await Promise.all(
     PROP_NAMES.map(async (name): Promise<[PropName, PropDef]> => {
@@ -74,6 +71,5 @@ export async function loadPropLibrary(
       return [name, { parts, bounds }];
     }),
   );
-  ktx2.dispose();
   return Object.fromEntries(entries) as PropLibrary;
 }

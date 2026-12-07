@@ -1,5 +1,5 @@
 import { ClampToEdgeWrapping, RepeatWrapping, type Texture, type WebGLRenderer, type Wrapping } from 'three';
-import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { getKtx2Loader } from '../../render/Loaders';
 
 /** 與 tools/assets/manifest.mjs 的 name 對應；paving 由 tools/assets/build-paving.mjs 生成 */
 export const TEXTURE_SET_NAMES = ['plaster', 'plasterWorn', 'bluestone', 'stoneWall', 'woodDark', 'woodWeathered', 'bark', 'paving'] as const;
@@ -32,7 +32,7 @@ export async function loadTextureLibrary(
   anisotropy: number,
   onProgress: (done: number, total: number) => void,
 ): Promise<{ sets: TextureLibrary; signage: SignageTextures }> {
-  const loader = new KTX2Loader().setTranscoderPath('./basis/').detectSupport(renderer);
+  const loader = getKtx2Loader(renderer);
   const total = TEXTURE_SET_NAMES.length * 3 + 4;
   let done = 0;
   const load = async (file: string, wrap: Wrapping = RepeatWrapping): Promise<Texture> => {
@@ -54,7 +54,6 @@ export async function loadTextureLibrary(
   const [signAlbedo, signNormal, signArm, cloth] = await Promise.all(
     ['signs_albedo', 'signs_normal', 'signs_arm', 'cloth_albedo'].map((f) => load(f, ClampToEdgeWrapping)),
   );
-  loader.dispose();
   if (!signAlbedo || !signNormal || !signArm || !cloth) throw new Error('招牌圖集載入失敗');
   const sets = Object.fromEntries(entries) as TextureLibrary;
   return { sets, signage: { sign: { albedo: signAlbedo, normal: signNormal, arm: signArm }, cloth } };

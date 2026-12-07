@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getBounds, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, KHRTextureBasisu } from '@gltf-transform/extensions';
-import { dedup, meshopt, prune, simplify, weld } from '@gltf-transform/functions';
+import { dedup, meshopt, prune, resample, simplify, weld } from '@gltf-transform/functions';
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 import { encodeToKTX2 } from 'ktx2-encoder';
@@ -152,10 +152,39 @@ async function buildBlenderModel(mdl, io) {
   return { name: mdl.name, triangles: tris };
 }
 
+/**
+ * 骨架角色（tools/blender/hero.py 匯出）：網格 + 骨架 + 動畫 + 材質（嵌入 PNG）。
+ * 貼圖依材質插槽轉 KTX2；動畫 resample 去掉多餘關鍵格；meshopt 壓縮量化
+ * （gltf-transform 對蒙皮網格會把量化縮放寫進反綁定矩陣，蒙皮結果不變）。
+ */
+async function buildCharacter(name, io) {
+  const dir = join(BLENDER, name);
+  const src = join(dir, `${name}.glb`);
+  const dst = join(OUT, `${name}.glb`);
+  if (!FORCE && (await mtime(dst)) > (await mtime(src))) return null;
+  const t0 = Date.now();
+  const doc = await io.read(src);
+  const roles = textureRoles(doc);
+  if (roles.size) doc.createExtension(KHRTextureBasisu).setRequired(true);
+  for (const [tex, role] of roles) {
+    const ktx = await encodeToKTX2(tex.getImage(), { imageDecoder, generateMipmap: true, ...PROFILES[role] });
+    tex.setImage(ktx).setMimeType('image/ktx2').setURI(`${tex.getName() || role}.ktx2`);
+  }
+  const tris = countTriangles(doc);
+  const anims = doc.getRoot().listAnimations().length;
+  await doc.transform(dedup(), resample(), prune(), meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
+  const glb = await io.writeBinary(doc);
+  await writeFile(dst, glb);
+  const kb = (n) => `${(n / 1024).toFixed(0)}KB`;
+  console.log(`${name.padEnd(13)} 三角形 ${String(tris).padStart(6)}（角色，動畫 ${anims}）  GLB ${kb(glb.length).padStart(6)}  ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  return { name, triangles: tris };
+}
+
 await MeshoptEncoder.ready;
 await MeshoptSimplifier.ready;
 await mkdir(OUT, { recursive: true });
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder });
 for (const mdl of MODELS) await buildModel(mdl, io);
 for (const mdl of BLENDER_MODELS) await buildBlenderModel(mdl, io);
+await buildCharacter('hero', io);
 console.log('完成');

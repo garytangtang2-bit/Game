@@ -13,6 +13,9 @@
 """
 from __future__ import annotations
 
+import hashlib
+import inspect
+import json
 import math
 import sys
 import time
@@ -24,8 +27,11 @@ import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 from mathutils import Matrix, Quaternion, Vector  # noqa: E402
 
+import attire  # noqa: E402
+import garment  # noqa: E402
 import kit  # noqa: E402
 import mhdata  # noqa: E402
+import rigging  # noqa: E402
 
 UAL = kit.ROOT / 'assets-src' / 'ual' / 'UAL1_Standard.glb'
 OUT = kit.OUT / 'hero'
@@ -183,6 +189,28 @@ def build_eyes(arm: bpy.types.Object, info: dict) -> list[bpy.types.Object]:
     return out
 
 
+# ───────────────────────── 外袍（布料模擬，結果快取） ─────────────────────────
+
+ROBE = garment.RobeSpec()
+
+
+def robe(body: bpy.types.Object, arm: bpy.types.Object) -> garment.SimResult:
+    """快取鍵 = 模擬相關程式碼 + 尺寸 + 身形參數；任何一項改動都會重跑模擬"""
+    src = ''.join(inspect.getsource(f) for f in (
+        garment.build_robe, garment.robe_segments, garment.triangulate, garment.catmull, garment.cloth_modifier,
+        garment.pin_to_arms, garment.tpose_keys, garment.relax, garment.push_out, garment.simulate))
+    key = hashlib.sha1((src + repr(ROBE) + repr(BODY) + repr(FACE) + repr(STATURE)).encode()).hexdigest()[:12]
+    path = OUT / 'cache' / f'robe_{key}.npz'
+    if path.exists():
+        print(f'  外袍：讀快取 {path.name}')
+        return garment.load_result(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    print('  外袍：布料模擬')
+    res = garment.build_robe(body, arm, ROBE)
+    garment.save_result(res, path)
+    return res
+
+
 # ───────────────────────── 動畫轉接 ─────────────────────────
 
 def hierarchy(arm: bpy.types.Object) -> list[str]:
@@ -280,6 +308,32 @@ def retarget(tgt: bpy.types.Object) -> None:
     bpy.data.objects.remove(src)
 
 
+def stride_speed(arm: bpy.types.Object, act_name: str) -> float:
+    """
+    原地循環動畫的「等效前進速度」：著地那隻腳（較低者）的腳掌往後滑的速度中位數。
+    遊戲以實際移動速度 ÷ 這個值當播放倍率，腳步就不會滑。
+    """
+    act = bpy.data.actions[act_name]
+    arm.animation_data.action = act
+    if act.slots:
+        arm.animation_data.action_slot = act.slots[0]
+    f0, f1 = int(act.frame_range[0]), int(act.frame_range[1])
+    fps = bpy.context.scene.render.fps
+    pos = []
+    for f in range(f0, f1 + 1):
+        bpy.context.scene.frame_set(f)
+        pos.append([np.array(arm.matrix_world @ arm.pose.bones[f'ball_{s}'].head) for s in ('l', 'r')])
+    pos = np.array(pos)  # (frames, 2, 3)
+    zmin = pos[:, :, 2].min()
+    v = []
+    for k in range(len(pos) - 1):
+        for s in range(2):
+            if pos[k, s, 2] < zmin + 0.015 and pos[k + 1, s, 2] < zmin + 0.015:
+                v.append((pos[k + 1, s, 1] - pos[k, s, 1]) * fps)  # 著地腳往 +y（後方）移動
+    arm.animation_data.action = None
+    return float(np.median(v)) if v else 0.0
+
+
 # ───────────────────────── 匯出與驗收 ─────────────────────────
 
 def export(arm: bpy.types.Object, meshes: list[bpy.types.Object], path: Path) -> None:
@@ -293,7 +347,7 @@ def export(arm: bpy.types.Object, meshes: list[bpy.types.Object], path: Path) ->
         filepath=str(path), export_format='GLB', use_selection=True,
         export_skins=True, export_animations=True, export_animation_mode='ACTIONS',
         export_force_sampling=True, export_frame_step=1, export_anim_slide_to_zero=True,
-        export_materials='NONE', export_yup=True, export_tangents=False, export_morph=False,
+        export_materials='EXPORT', export_yup=True, export_tangents=False, export_morph=False,
     )
 
 
@@ -314,13 +368,6 @@ def render_poses(arm: bpy.types.Object, meshes: list[bpy.types.Object], shots: l
     sun = kit.link(bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN')))
     sun.data.energy = 3.0
     sun.rotation_euler = (math.radians(50), 0, math.radians(30))
-    skin = bpy.data.materials.new('skin_check')
-    skin.diffuse_color = (0.8, 0.62, 0.52, 1)
-    skin.use_nodes = True
-    skin.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (0.8, 0.62, 0.52, 1)
-    for m in meshes:
-        m.data.materials.clear()
-        m.data.materials.append(skin)
     cam = kit.link(bpy.data.objects.new('cam', bpy.data.cameras.new('cam')))
     cam.data.type = 'ORTHO'
     cam.data.ortho_scale = 2.1
@@ -348,16 +395,113 @@ def render_poses(arm: bpy.types.Object, meshes: list[bpy.types.Object], shots: l
     arm.animation_data.action = None
 
 
+# ───────────────────────── 組裝 ─────────────────────────
+
+# 暫用的材質底色（線性）；正式貼圖在後續步驟烘焙
+COLORS = {
+    'Skin': (0.80, 0.60, 0.50), 'Eye': (0.9, 0.9, 0.9), 'Robe': (0.78, 0.80, 0.82), 'Collar': (0.05, 0.09, 0.2),
+    'Sash': (0.42, 0.05, 0.04), 'Trousers': (0.55, 0.56, 0.55), 'Boots': (0.04, 0.035, 0.03),
+}
+
+
+def material(obj: bpy.types.Object, name: str) -> None:
+    m = bpy.data.materials.get(name)
+    if m is None:
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        bsdf = m.node_tree.nodes['Principled BSDF']
+        bsdf.inputs['Base Color'].default_value = (*COLORS[name], 1)
+        bsdf.inputs['Roughness'].default_value = 0.7
+    obj.data.materials.clear()
+    obj.data.materials.append(m)
+    for p in obj.data.polygons:
+        p.use_smooth = True
+
+
+# 衣服遮住就刪掉的身體面（減少穿模與無用像素）；頭、頸、手臂、手一律保留
+KEEP_BONES = ('Head', 'neck_01', 'upperarm', 'lowerarm', 'hand', 'thumb', 'index', 'middle', 'ring', 'pinky')
+
+
+def cull_body(body: bpy.types.Object, covers: list[bpy.types.Object]) -> int:
+    import bmesh
+    from mathutils.bvhtree import BVHTree
+    dg = bpy.context.evaluated_depsgraph_get()
+    verts, tris = [], []
+    for o in covers:
+        ev = o.evaluated_get(dg)
+        me = ev.to_mesh()
+        me.calc_loop_triangles()
+        off = len(verts)
+        verts += [tuple(o.matrix_world @ v.co) for v in me.vertices]
+        tris += [tuple(i + off for i in lt.vertices) for lt in me.loop_triangles]
+        ev.to_mesh_clear()
+    tree = BVHTree.FromPolygons(verts, tris)
+    names = {g.index: g.name for g in body.vertex_groups}
+    covered = []
+    for v in body.data.vertices:
+        keep = sum(g.weight for g in v.groups if names[g.group].startswith(KEEP_BONES))
+        hit = tree.ray_cast(v.co + v.normal * 0.001, v.normal, 0.15)[0]
+        covered.append(keep < 0.3 and hit is not None)
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    dead = [f for f in bm.faces if all(covered[v.index] for v in f.verts)]
+    bmesh.ops.delete(bm, geom=dead, context='FACES_ONLY')
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+    bm.to_mesh(body.data)
+    bm.free()
+    return len(dead)
+
+
+def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
+    body, arm, info = build_body()
+    eyes = build_eyes(arm, info)
+    res = robe(body, arm)
+    rb = res.obj
+    for p in rb.data.polygons:
+        p.use_smooth = True
+    surf = garment.Surface(rb)
+    collar = attire.collar(surf, ROBE)
+    sash = attire.sash(rb)
+    trousers, tr_idx = attire.trousers(body)
+    boots = attire.boots(body)
+    print('  衣飾：交領、腰封、褲、靴')
+
+    bw = rigging.body_weights(body)
+    chains = rigging.add_chains(arm, rb, res.pattern)
+    W_robe = rigging.robe_weights(rb, res.pattern, res.panel, body, bw, arm, chains)
+    rigging.apply(rb, W_robe)
+    P_robe = np.array([v.co for v in rb.data.vertices])
+    pts = lambda o: np.array([v.co for v in o.data.vertices])  # noqa: E731
+    rigging.apply(collar, rigging.nearest_weights(P_robe, W_robe, pts(collar)))
+    rigging.apply(sash, rigging.transfer(pts(sash), body, bw))
+    rigging.apply(trousers, [bw[i] for i in tr_idx])
+    rigging.apply(boots, rigging.transfer(pts(boots), body, bw))
+    garments = [rb, collar, sash, trousers, boots]
+    for o in garments:
+        rigging.bind(o, arm)
+    n = cull_body(body, garments)
+    print(f'  權重完成；鏈骨 {sum(len(c["bones"]) for c in chains.values())} 根；刪去被遮住的身體面 {n} 個')
+    for o, m in ((body, 'Skin'), (rb, 'Robe'), (collar, 'Collar'), (sash, 'Sash'), (trousers, 'Trousers'), (boots, 'Boots'),
+                 *((e, 'Eye') for e in eyes)):
+        o.name = m if m != 'Eye' else o.name
+        material(o, m)
+    return arm, [body, *eyes, *garments], rigging.spring_config(chains)
+
+
 def main() -> None:
     t0 = time.time()
     kit.reset_scene()
-    print('主角階段一：身體、骨架、動畫')
-    body, arm, info = build_body()
-    eyes = build_eyes(arm, info)
+    print('主角：身體、衣飾、骨架、動畫')
+    arm, meshes, springs = assemble()
     retarget(arm)
     OUT.mkdir(parents=True, exist_ok=True)
-    export(arm, [body, *eyes], OUT / 'hero_body.glb')
-    render_poses(arm, [body, *eyes], [('', 0), ('idle', 20), ('run', 8), ('swordAttack', 14), ('roll', 10)], OUT / 'hero_poses.png')
+    export(arm, meshes, OUT / 'hero.glb')
+    springs['locomotion'] = {k: round(stride_speed(arm, k), 3) for k in ('walk', 'run', 'sprint')}
+    print(f"  步態速度 {springs['locomotion']}")
+    (kit.ROOT / 'src' / 'data' / 'heroRig.json').write_text(json.dumps(springs, ensure_ascii=False, indent=1), encoding='utf-8')
+    tris = sum(sum(len(p.vertices) - 2 for p in m.data.polygons) for m in meshes)
+    print(f'  三角形合計 {tris}')
+    render_poses(arm, meshes, [('', 0), ('idle', 20), ('run', 8), ('swordAttack', 14), ('roll', 10)], OUT / 'hero_poses.png')
     print(f'完成 {time.time() - t0:.1f}s')
 
 

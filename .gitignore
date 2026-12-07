@@ -9,3 +9,5 @@ dist/
 assets-src/
 # KTX2 轉碼器（postinstall 由 node_modules/three 複製）
 public/basis/
+__pycache__/
+*.pyc
