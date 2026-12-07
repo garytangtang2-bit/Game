@@ -143,12 +143,12 @@ class RobeSpec:
     cuff_x: float = 0.70           # 袖口位置（略過手腕）
     cuff_open: float = 0.20        # 袖口開口高（半周長）
     sleeve_depth: float = 0.50     # 圓袂最深處（由袖頂量）
-    armpit: tuple[float, float] = (0.27, 1.15)
-    waist_x: float = 0.27
-    hip: tuple[float, float] = (0.295, 0.86)
-    slit: tuple[float, float] = (0.31, 0.78)   # 開衩起點
-    hem_x: float = 0.52
-    hem_z: float = -0.17           # 收腰＋袖子回落把整件袍拉高約 15–20cm（實測紙樣 Z 1.0 落在世界 1.135）；下襬要到腳踝
+    armpit: tuple[float, float] = (0.26, 1.15)
+    waist_x: float = 0.215                     # 貼合身形的腰身半寬，避免腰下多餘布周長撐成大肚圓筒
+    hip: tuple[float, float] = (0.22, 0.86)
+    slit: tuple[float, float] = (0.23, 0.62)   # 開衩起點（重映射後約在臀峰下方 z≈0.83，兼顧後片自然垂直落與臀部貼合）
+    hem_x: float = 0.32                        # 前片溫和 A 字展開，自然垂落唔前撐
+    hem_z: float = -0.165                      # 配合紙樣收腰重映射，令前後片下襬穩定落喺腳踝（z ≈ 0.05–0.06）
     v_apex: tuple[float, float] = (-0.012, 1.215)  # 交領交叉點（略偏穿者右方 = 右衽）
 
 
@@ -158,6 +158,13 @@ def robe_segments(sp: RobeSpec, front: bool) -> list[Segment]:
     d = top - sp.sleeve_depth
     cx = sp.cuff_x
     ax, az = sp.armpit
+    # 後片開衩以下略寬 3cm（配合臀部外凸），令後裙垂直垂落、遮好側衩並平衡前後重心
+    hx = sp.hem_x if front else sp.hem_x + 0.03
+    slit_ctrl = (
+        [sp.slit, (sp.slit[0] + 0.01, 0.36), (hx - 0.02, 0.06), (hx, sp.hem_z)]
+        if front else
+        [sp.slit, (sp.slit[0] + 0.035, 0.40), (hx - 0.015, 0.08), (hx, sp.hem_z)]
+    )
     L = [
         Segment('top_L', [(sp.neck_x, sp.neck_z), *sp.shoulder, (cx, top)], True),
         Segment('cuffO_L', [(cx, top), (cx, cz)], False),
@@ -165,9 +172,9 @@ def robe_segments(sp: RobeSpec, front: bool) -> list[Segment]:
         Segment('bag_L', [(cx, d + 0.13), (cx - 0.015, d + 0.05), (cx - 0.06, d + 0.012), (cx - 0.14, d),
                           (cx - 0.23, d + 0.015), (cx - 0.31, d + 0.07), (ax + 0.05, az - 0.12), (ax + 0.01, az - 0.03), (ax, az)], True),
         Segment('side_L', [(ax, az), (sp.waist_x, 1.0), sp.hip, sp.slit], True),
-        Segment('slit_L', [sp.slit, (sp.slit[0] + 0.05, 0.55), (sp.hem_x - 0.06, 0.25), (sp.hem_x, sp.hem_z)], False),
+        Segment('slit_L', slit_ctrl, False),
     ]
-    hem = Segment('hem', [(sp.hem_x, sp.hem_z), (-sp.hem_x, sp.hem_z)], False)
+    hem = Segment('hem', [(hx, sp.hem_z), (-hx, sp.hem_z)], False)
     R = [mirror(s, s.name.replace('_L', '_R')) for s in reversed(L)]
     nx, nz = sp.neck_x, sp.neck_z
     if front:
@@ -216,21 +223,23 @@ class SimResult:
 
 
 def cloth_modifier(obj: bpy.types.Object, f_end: int, shrink_group: str | None = None,
-                   compression: float = 18.0, bending: float = 0.25) -> bpy.types.ClothModifier:
+                   compression: float = 18.0, bending: float = 0.25, shear: float = 8.0,
+                   mass: float = 0.02, air_damping: float = 1.5, damping: float = 6.0,
+                   friction: float = 6.0, self_friction: float = 4.0) -> bpy.types.ClothModifier:
     cl = obj.modifiers.new('cloth', 'CLOTH')
     s = cl.settings
     s.quality = 10
     # 質量是「每頂點」：8000 頂點 × 0.2kg 會重到把衣服拉長滑落；0.02 約等於整件 1.5kg 的真絲外袍
-    s.mass = 0.02
-    s.air_damping = 1.5
+    s.mass = mass
+    s.air_damping = air_damping
     s.tension_stiffness = 18
     s.compression_stiffness = compression
-    s.shear_stiffness = 8
+    s.shear_stiffness = shear
     s.bending_stiffness = bending
     s.bending_model = 'ANGULAR'
-    s.tension_damping = 6
-    s.compression_damping = 6
-    s.shear_damping = 6
+    s.tension_damping = damping
+    s.compression_damping = damping
+    s.shear_damping = damping
     if shrink_group:
         s.vertex_group_shrink = shrink_group
     c = cl.collision_settings
@@ -238,8 +247,8 @@ def cloth_modifier(obj: bpy.types.Object, f_end: int, shrink_group: str | None =
     c.collision_quality = 6
     c.use_self_collision = True
     c.self_distance_min = 0.003
-    c.self_friction = 4
-    c.friction = 6
+    c.self_friction = self_friction
+    c.friction = friction
     cl.point_cache.frame_start = 1
     cl.point_cache.frame_end = f_end
     return cl
@@ -334,15 +343,15 @@ def pin_to_arms(obj: bpy.types.Object, arm: bpy.types.Object) -> None:
 
 
 
-def cinch_waist(obj: bpy.types.Object, body: bpy.types.Object, z0: float = 0.945, z1: float = 1.095,
-                waist_px: float = 0.285, gap: float = 0.007, f_pull: int = 30, f_end: int = 120) -> None:
+def cinch_waist(obj: bpy.types.Object, body: bpy.types.Object,
+                pz0: float = 0.74, pz1: float = 0.88, z0: float = 0.95, z1: float = 1.08,
+                waist_px: float = 0.26, gap: float = 0.006, f_pull: int = 30, f_end: int = 160) -> None:
     """
     第三段：收腰。只靠布料「縮短彈簧」收不到腰（前片由胸口帳篷式垂落，腰封離肚皮 14cm，側面像大肚）。
-    做法：腰封範圍的布（身片，不含袖）以形狀鍵逐格拉到「身體表面 + gap」並釘住；
-    領口、肩線同時釘在原位；其餘布在重力與身體碰撞下重新垂落——裙擺改由收緊的腰自然散開。
-    前兩段用硬的抗壓（縫合時布片要保持形狀），但真布受壓會「起摺」而不是撐住：
-    前片下襬寬 1.04m 要塞進約 0.5m 的環，抗壓 18 令前片撐成向前斜出的平板（側面像大肚）。
-    所以這一段抗壓、抗彎都調到絲綢級，讓多出的布塌成直向的摺。
+    做法：改用紙樣座標 pz 揀腰帶範圍（身片、不含袖），目標高度按 pz 線性重映射到腰封高度 [z0, z1]
+    （pz0 → z0、pz1 → z1），再由軀幹中軸向外射線投影到「身體表面 + gap」，以形狀鍵逐格拉緊並釘住；
+    領口、肩線同時釘在原位；其餘布在較低阻尼與低摩擦的絲綢參數下垂直垂落並充分靜置，
+    避免腰下橫向摺疊堆積，亦避免前片停留在向前斜出的未靜止狀態。
     """
     from mathutils.bvhtree import BVHTree
     me = obj.data
@@ -352,17 +361,23 @@ def cinch_waist(obj: bpy.types.Object, body: bpy.types.Object, z0: float = 0.945
     pz = np.zeros(n, np.float32)
     me.attributes['px'].data.foreach_get('value', px)
     me.attributes['pz'].data.foreach_get('value', pz)
-    # 身片才收：袖袋在紙樣上 |X| > 腋下 0.27 且 Z > 袋底曲線，用紙樣座標排除（世界座標下垂袖會落在腰高）
-    band = (P[:, 2] > z0) & (P[:, 2] < z1) & (np.abs(px) < waist_px) & (pz < 1.10) & (pz > 0.80)
+    # 改用紙樣座標選腰帶點：下緣微延 1.5cm（pz0 - 0.015 → z≈0.936）確保 z=0.95±0.015 切面完全貼身；
+    # 上界 pz1=0.88 低於袖袋最低點（0.885），加上 |px| < waist_px 嚴格排除袖子
+    band = (pz >= pz0 - 0.015) & (pz <= pz1) & (np.abs(px) < waist_px)
     B = np.array([v.co for v in body.data.vertices])
     tree = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
     T = P.copy()
+    scale_z = (z1 - z0) / (pz1 - pz0)
     for i in np.nonzero(band)[0]:
-        z = P[i, 2]
+        # 目標高度按紙樣 pz 線性重映射到腰封高度（pz0 → z0，pz1 → z1），避免縱向擠壓
+        z = float(z0 + (pz[i] - pz0) * scale_z)
         sl = B[(np.abs(B[:, 2] - z) < 0.01) & (np.abs(B[:, 0]) < 0.05)]
         cy = 0.5 * (sl[:, 1].min() + sl[:, 1].max())
         o = Vector((0.0, cy, z))
-        d = Vector((P[i, 0], P[i, 1] - cy, 0.0)).normalized()
+        d = Vector((P[i, 0], P[i, 1] - cy, 0.0))
+        if d.length < 1e-6:
+            continue
+        d.normalize()
         hit = tree.ray_cast(o, d, 0.5)[0]
         if hit is not None:
             T[i] = np.array(hit + d * gap)
@@ -383,10 +398,12 @@ def cinch_waist(obj: bpy.types.Object, body: bpy.types.Object, z0: float = 0.945
     body.modifiers.new('collision', 'COLLISION')
     body.collision.thickness_outer = 0.005
     body.collision.thickness_inner = 0.02
-    body.collision.cloth_friction = 4.0
-    cl = cloth_modifier(obj, f_end, compression=1.0, bending=0.06)
+    body.collision.cloth_friction = 1.5
+    # 第三段改用較低空氣阻尼、低內部阻尼與低摩擦的絲綢參數，讓裙擺在重力下順暢滑過臀腿並垂直靜置
+    cl = cloth_modifier(obj, f_end, compression=1.5, bending=0.04, shear=2.0,
+                        mass=0.03, air_damping=0.5, damping=2.0, friction=2.0, self_friction=1.5)
     cl.settings.vertex_group_mass = 'pin'
-    cl.settings.pin_stiffness = 8.0
+    cl.settings.pin_stiffness = 15.0
     out = simulate(obj, f_end, '布料第三段（收腰）')
     body.modifiers.remove(body.modifiers['collision'])
     obj.shape_key_clear()
@@ -441,7 +458,7 @@ def push_out(obj: bpy.types.Object, body: bpy.types.Object, gap: float) -> int:
 
 
 def build_robe(body: bpy.types.Object, arm: bpy.types.Object, sp: RobeSpec, h: float = 0.02,
-               y_front: float = -0.25, y_back: float = 0.17, shrink: float = 0.34, on_frame=None) -> SimResult:
+               y_front: float = -0.20, y_back: float = 0.16, shrink: float = 0.34, on_frame=None) -> SimResult:
     """
     第一段（T 字）：1–30 格縫合（無重力）→ 30–42 格開重力、收腰 → 靜置到 55 格。
     焊接：縫合彈簧有力度上限，放低手臂時會被扯開，所以縫好後把對應頂點真正合併。
@@ -488,7 +505,7 @@ def build_robe(body: bpy.types.Object, arm: bpy.types.Object, sp: RobeSpec, h: f
             vg.add([i], float(w), 'REPLACE')
 
     body.modifiers.new('collision', 'COLLISION')
-    body.collision.thickness_outer = 0.009
+    body.collision.thickness_outer = 0.006
     body.collision.thickness_inner = 0.02
     body.collision.cloth_friction = 8.0
     body.collision.damping = 0.6
@@ -538,7 +555,8 @@ def build_robe(body: bpy.types.Object, arm: bpy.types.Object, sp: RobeSpec, h: f
     arm.animation_data_clear()
     tpose_keys(arm, 1, f_down0, f_down1)
     pin_to_arms(obj, arm)
-    cl = cloth_modifier(obj, f2_end)
+    # 第二段適度放軟抗壓與抗彎，減少裙前片在收腰前先僵硬前撐
+    cl = cloth_modifier(obj, f2_end, compression=6.0, bending=0.12, shear=4.0)
     cl.settings.vertex_group_mass = 'pin'
     cl.settings.pin_stiffness = 6.0
     P = simulate(obj, f2_end, '布料第二段（放下手臂）', on_frame)
@@ -551,7 +569,7 @@ def build_robe(body: bpy.types.Object, arm: bpy.types.Object, sp: RobeSpec, h: f
     bpy.context.scene.frame_set(1)
     cinch_waist(obj, body)
     relax(obj, iters=4, lam=0.45)
-    push_out(obj, body, 0.004)
+    push_out(obj, body, 0.006)
     me = obj.data
     n = len(me.vertices)
     px, pz, pn = np.zeros(n, np.float32), np.zeros(n, np.float32), np.zeros(n, np.float32)
