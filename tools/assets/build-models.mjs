@@ -157,6 +157,9 @@ async function buildBlenderModel(mdl, io) {
  * 貼圖依材質插槽轉 KTX2；動畫 resample 去掉多餘關鍵格；meshopt 壓縮量化
  * （gltf-transform 對蒙皮網格會把量化縮放寫進反綁定矩陣，蒙皮結果不變）。
  */
+/** 由執行期彈簧骨驅動的骨頭名稱 */
+const SPRING_BONE = /^(skirt|sleeve)_/;
+
 async function buildCharacter(name, io) {
   const dir = join(BLENDER, name);
   const src = join(dir, `${name}.glb`);
@@ -172,6 +175,12 @@ async function buildCharacter(name, io) {
   }
   const tris = countTriangles(doc);
   const anims = doc.getRoot().listAnimations().length;
+  // 彈簧骨（裙擺、袖）由遊戲端模擬：動畫裡它們只是靜止的綁定姿勢，留著既浪費又會蓋掉模擬結果
+  for (const anim of doc.getRoot().listAnimations()) {
+    for (const ch of anim.listChannels()) {
+      if (SPRING_BONE.test(ch.getTargetNode()?.getName() ?? '')) ch.dispose();
+    }
+  }
   await doc.transform(dedup(), resample(), prune(), meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
   const glb = await io.writeBinary(doc);
   await writeFile(dst, glb);

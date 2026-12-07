@@ -7,10 +7,10 @@
     "skirt_0_03",
     "skirt_0_04"
    ],
-   "stiffness": 0.55,
+   "stiffness": 0.75,
    "drag": 0.45,
-   "gravity": 0.35,
-   "radius": 0.025,
+   "gravity": 0.3,
+   "radius": 0.03,
    "colliders": [
     "pelvis",
     "thigh_l",
@@ -26,10 +26,10 @@
     "skirt_1_03",
     "skirt_1_04"
    ],
-   "stiffness": 0.55,
+   "stiffness": 0.75,
    "drag": 0.45,
-   "gravity": 0.35,
-   "radius": 0.025,
+   "gravity": 0.3,
+   "radius": 0.03,
    "colliders": [
     "pelvis",
     "thigh_l",
@@ -45,10 +45,10 @@
     "skirt_2_03",
     "skirt_2_04"
    ],
-   "stiffness": 0.55,
+   "stiffness": 0.75,
    "drag": 0.45,
-   "gravity": 0.35,
-   "radius": 0.025,
+   "gravity": 0.3,
+   "radius": 0.03,
    "colliders": [
     "pelvis",
     "thigh_l",
@@ -64,10 +64,10 @@
     "skirt_3_03",
     "skirt_3_04"
    ],
-   "stiffness": 0.55,
+   "stiffness": 0.75,
    "drag": 0.45,
-   "gravity": 0.35,
-   "radius": 0.025,
+   "gravity": 0.3,
+   "radius": 0.03,
    "colliders": [
     "pelvis",
     "thigh_l",
@@ -83,10 +83,10 @@
     "skirt_4_03",
     "skirt_4_04"
    ],
-   "stiffness": 0.55,
+   "stiffness": 0.75,
    "drag": 0.45,
-   "gravity": 0.35,
-   "radius": 0.025,
+   "gravity": 0.3,
+   "radius": 0.03,
    "colliders": [
     "pelvis",
     "thigh_l",
@@ -102,10 +102,10 @@
     "skirt_5_03",
     "skirt_5_04"
    ],
-   "stiffness": 0.55,
+   "stiffness": 0.75,
    "drag": 0.45,
-   "gravity": 0.35,
-   "radius": 0.025,
+   "gravity": 0.3,
+   "radius": 0.03,
    "colliders": [
     "pelvis",
     "thigh_l",
@@ -121,10 +121,10 @@
     "skirt_6_03",
     "skirt_6_04"
    ],
-   "stiffness": 0.55,
+   "stiffness": 0.75,
    "drag": 0.45,
-   "gravity": 0.35,
-   "radius": 0.025,
+   "gravity": 0.3,
+   "radius": 0.03,
    "colliders": [
     "pelvis",
     "thigh_l",
@@ -140,10 +140,10 @@
     "skirt_7_03",
     "skirt_7_04"
    ],
-   "stiffness": 0.55,
+   "stiffness": 0.75,
    "drag": 0.45,
-   "gravity": 0.35,
-   "radius": 0.025,
+   "gravity": 0.3,
+   "radius": 0.03,
    "colliders": [
     "pelvis",
     "thigh_l",
@@ -189,7 +189,7 @@
   "pelvis": {
    "from": "pelvis",
    "to": "spine_01",
-   "radius": 0.15
+   "radius": 0.16
   },
   "spine": {
    "from": "spine_02",
@@ -199,22 +199,22 @@
   "thigh_l": {
    "from": "thigh_l",
    "to": "calf_l",
-   "radius": 0.085
+   "radius": 0.115
   },
   "thigh_r": {
    "from": "thigh_r",
    "to": "calf_r",
-   "radius": 0.085
+   "radius": 0.115
   },
   "calf_l": {
    "from": "calf_l",
    "to": "foot_l",
-   "radius": 0.06
+   "radius": 0.085
   },
   "calf_r": {
    "from": "calf_r",
    "to": "foot_r",
-   "radius": 0.06
+   "radius": 0.085
   }
  },
  "locomotion": {

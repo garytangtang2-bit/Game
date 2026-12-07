@@ -226,6 +226,10 @@ def hierarchy(arm: bpy.types.Object) -> list[str]:
     return order
 
 
+#: 轉接時不做擺盪對齊的骨頭（只套用世界空間旋轉差）
+NO_SWING = {'pelvis'}
+
+
 def retarget(tgt: bpy.types.Object) -> None:
     bpy.ops.import_scene.gltf(filepath=str(UAL))
     src = next(o for o in bpy.context.scene.objects if o.type == 'ARMATURE' and o != tgt)
@@ -240,11 +244,13 @@ def retarget(tgt: bpy.types.Object) -> None:
     Mt = {b: tb[b].matrix_local.copy() for b in names}
     Ms = {b: (src.matrix_world @ sb[b].matrix_local) for b in names}
     # 擺盪對齊：把目標骨的靜止方向（骨 Y 軸）轉到來源骨的靜止方向
+    # 盆骨例外：它的骨方向只是綁骨慣例（MPFB 向上偏後、UAL 向上偏前，相差 47°），
+    # 不代表姿勢；若照樣對齊，整個臀部與掛在盆骨上的裙擺都會前傾 47°。
     R_aligned = {}
     for b in names:
         yt = Mt[b].to_3x3().col[1].normalized()
         ys = Ms[b].to_3x3().col[1].normalized()
-        A = yt.rotation_difference(ys)
+        A = Quaternion() if b in NO_SWING else yt.rotation_difference(ys)
         R_aligned[b] = A.to_matrix() @ Mt[b].to_3x3()
     Rs_rest_inv = {b: Ms[b].to_3x3().inverted() for b in names}
     hip_ratio = Mt['pelvis'].translation.z / Ms['pelvis'].translation.z

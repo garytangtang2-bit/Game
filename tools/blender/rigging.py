@@ -253,19 +253,21 @@ def spring_config(chains: dict[str, dict]) -> dict:
     out_chains = []
     for name, c in chains.items():
         if name.startswith('skirt'):
-            out_chains.append({'bones': c['bones'], 'stiffness': 0.55, 'drag': 0.45, 'gravity': 0.35, 'radius': 0.025,
+            out_chains.append({'bones': c['bones'], 'stiffness': 0.75, 'drag': 0.45, 'gravity': 0.3, 'radius': 0.03,
                                'colliders': ['pelvis', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r']})
         else:
             side = name[-1]
             out_chains.append({'bones': c['bones'], 'stiffness': 0.35, 'drag': 0.35, 'gravity': 0.6, 'radius': 0.04,
                                'colliders': ['spine', 'pelvis', f'thigh_{side}']})
-    # 碰撞膠囊：兩個骨頭原點之間的線段 + 半徑（不依賴骨頭局部軸向）
+    # 碰撞膠囊：兩個骨頭原點之間的線段 + 半徑（不依賴骨頭局部軸向）。
+    # 半徑刻意比腿粗 2–3 cm：裙擺只有 8 條鏈，鏈與鏈之間的網格是線性內插，
+    # 弦的中點會比鏈內縮，留不夠餘量時腿會從兩鏈之間穿出。
     colliders = {
-        'pelvis': {'from': 'pelvis', 'to': 'spine_01', 'radius': 0.15},
+        'pelvis': {'from': 'pelvis', 'to': 'spine_01', 'radius': 0.16},
         'spine': {'from': 'spine_02', 'to': 'spine_03', 'radius': 0.13},
-        'thigh_l': {'from': 'thigh_l', 'to': 'calf_l', 'radius': 0.085},
-        'thigh_r': {'from': 'thigh_r', 'to': 'calf_r', 'radius': 0.085},
-        'calf_l': {'from': 'calf_l', 'to': 'foot_l', 'radius': 0.06},
-        'calf_r': {'from': 'calf_r', 'to': 'foot_r', 'radius': 0.06},
+        'thigh_l': {'from': 'thigh_l', 'to': 'calf_l', 'radius': 0.115},
+        'thigh_r': {'from': 'thigh_r', 'to': 'calf_r', 'radius': 0.115},
+        'calf_l': {'from': 'calf_l', 'to': 'foot_l', 'radius': 0.085},
+        'calf_r': {'from': 'calf_r', 'to': 'foot_r', 'radius': 0.085},
     }
     return {'chains': out_chains, 'colliders': colliders}

@@ -1,12 +1,12 @@
 import { Scene, TextureLoader } from 'three';
 import type { GameBus } from './core/Events';
 import { Input } from './core/Input';
-import { damp } from './core/MathUtil';
 import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
 import { LAYER_DETAIL, LAYER_PROP } from './render/Layers';
-import { PlaceholderAvatar } from './gameplay/player/PlaceholderAvatar';
+import { disposeLoaders } from './render/Loaders';
+import { HeroAvatar } from './gameplay/player/HeroAvatar';
 import { PlayerController } from './gameplay/player/PlayerController';
 import type { PhysicsWorld } from './physics/PhysicsWorld';
 import { Atmosphere } from './render/Atmosphere';
@@ -45,7 +45,7 @@ export class Game {
   readonly atmosphere: Atmosphere;
   readonly level: JiangnanLevel;
   readonly player: PlayerController;
-  readonly avatar: PlaceholderAvatar;
+  readonly avatar: HeroAvatar;
   readonly debug: DebugPanel;
   readonly pause: PauseMenu;
   readonly title: TitleScreen;
@@ -61,7 +61,6 @@ export class Game {
   private frameMsAvg = 16.7;
   private frameMsPeak = 16.7;
   private frameWindow = 0;
-  private bobPhase = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -86,7 +85,7 @@ export class Game {
     };
 
     this.level = new JiangnanLevel(this.scene, physics);
-    this.avatar = new PlaceholderAvatar();
+    this.avatar = new HeroAvatar();
     this.scene.add(this.avatar.root);
     this.player = new PlayerController(physics, this.level.playerStart, this.level.playerStartYaw);
     physics.bind(this.player.body, this.avatar.root);
@@ -103,7 +102,10 @@ export class Game {
     const [skyTex] = await Promise.all([
       new TextureLoader().loadAsync(`./assets/sky/${sky.background}`),
       this.level.load(renderer, this.pipeline.preset.anisotropy, this.atmosphere.sunDirection, this.atmosphere.sunColor, (p) => progress(0.3 + p * 0.3, '載入貼圖')),
+      this.avatar.load(renderer),
     ]);
+    // 所有 GLB / KTX2 已載入：關掉 Basis 轉碼 worker，釋放記憶體
+    disposeLoaders();
     progress(0.62, '暮色天光');
     await nextFrame();
     this.atmosphere.setSkyTexture(skyTex);
@@ -117,6 +119,7 @@ export class Game {
     await nextFrame();
     this.physics.step(); // 讓碰撞資料結構就緒（鏡頭查詢需要）
     this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
+    this.avatar.reset();
     this.camera.reset(this.level.playerStartYaw);
     // 支援平行編譯時用 compileAsync（不阻塞主執行緒），否則同步編譯
     const r = this.pipeline.renderer;
@@ -137,6 +140,7 @@ export class Game {
     this.title.hide();
     this.pipeline.setPixelRatioOverride(null);
     this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
+    this.avatar.reset();
     this.camera.reset(this.level.playerStartYaw);
     this.enterPlaying();
     const ok = await this.input.requestPointerLock();
@@ -175,6 +179,7 @@ export class Game {
   private restart(): void {
     this.level.reset();
     this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
+    this.avatar.reset();
     this.camera.reset(this.level.playerStartYaw);
     if (this.state === 'paused') void this.resume();
   }
@@ -242,7 +247,8 @@ export class Game {
       }
     }
     this.physics.interpolate(this.time.alpha);
-    this.updateAvatarFeel(realDt);
+    // 暫停時動畫與衣擺一併凍結
+    this.avatar.update(simulating ? realDt : 0, this.player.velocity, this.player.grounded);
 
     if (simulating) {
       this.input.consumeLook(this.look);
@@ -260,16 +266,6 @@ export class Game {
     this.updateDebugStats(realDt);
     this.input.endFrame();
   };
-
-  /** 佔位角色的手感表現：依速度前傾、跑步起伏（正式模型改由動畫負責） */
-  private updateAvatarFeel(dt: number): void {
-    const speed = this.player.horizontalSpeed;
-    const lean = Math.min(1, speed / 8.4) * 0.12;
-    const b = this.avatar.body;
-    b.rotation.x += (-lean - b.rotation.x) * damp(10, dt);
-    this.bobPhase += dt * speed * 2.2;
-    b.position.y = speed > 0.3 ? Math.abs(Math.sin(this.bobPhase)) * 0.035 : b.position.y * (1 - damp(12, dt));
-  }
 
   /** 標題畫面：鏡頭懸在運河上方緩緩飄移，望向石拱橋與暮色（只在水面上方移動，不會穿進房屋） */
   private updateTitleCamera(dt: number): void {
