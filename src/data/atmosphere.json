@@ -29,6 +29,7 @@
     "heightDensity": 0.012,
     "heightFalloff": 0.12,
     "heightBase": -6.0,
-    "maxLuminance": 2.2
+    "maxLuminance": 1.4,
+    "start": 14
   }
 }

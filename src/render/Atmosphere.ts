@@ -40,6 +40,7 @@ export function installAtmosphereShaders(): void {
     horizon: sky.horizon.map((c) => scaled(c, k)),
     upper: scaled(sky.upper, k) as RGB,
     maxLuminance: data.fog.maxLuminance,
+    start: data.fog.start,
   });
 }
 

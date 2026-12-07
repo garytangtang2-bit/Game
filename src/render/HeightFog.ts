@@ -17,6 +17,11 @@ export interface HeightFogParams {
   upper: readonly [number, number, number];
   /** 霧色亮度上限：太陽方向的地平線極亮，全數加到遠景會把剪影洗白 */
   maxLuminance: number;
+  /**
+   * 無霧距離（公尺）：此距離內空氣視為透明，之後才開始累積光學深度（連續、無分界線）。
+   * 霧的密度是為百米外的遠景調的；若從鏡頭就開始累積，逆光時十幾公尺外的對岸也會蒙上一層亮橘色。
+   */
+  start: number;
 }
 
 const f = (n: number): string => (Number.isInteger(n) ? n.toFixed(1) : n.toPrecision(6));
@@ -60,6 +65,7 @@ export function installHeightFog(p: HeightFogParams): void {
   const float HF_BASE = ${f(p.heightBase)};
   const float FOG_SUN_AZ = ${f(p.sunAzimuth)};
   const float FOG_MAX_LUM = ${f(p.maxLuminance)};
+  const float FOG_START = ${f(p.start)};
   const vec3 FOG_UPPER = ${v3(p.upper)};
   const vec3 FOG_HZ[${n}] = vec3[${n}](
     ${p.horizon.map(v3).join(',\n    ')}
@@ -80,16 +86,19 @@ export function installHeightFog(p: HeightFogParams): void {
   vec3 fogRay = vFogWorldPos - cameraPosition;
   float fogDist = length(fogRay);
   vec3 fogDir = fogRay / max(fogDist, 1e-4);
+  // 只計算無霧距離之後那一段視線
+  float fogStart = min(FOG_START, fogDist);
+  float fogD = fogDist - fogStart;
   #ifdef FOG_EXP2
-    float fogOptical = fogDensity * fogDensity * fogDist * fogDist;
+    float fogOptical = fogDensity * fogDensity * fogD * fogD;
   #else
     float fogOptical = -log(1.0 - clamp(smoothstep(fogNear, fogFar, fogDist), 0.0, 0.999));
   #endif
-  // 高度霧解析積分：∫ a·e^(-b(y0 + t·dy - base)) dt，dy→0 時取極限避免除以零
-  float fogDy = fogDir.y * fogDist;
-  float fogH = HF_A * exp(-HF_B * (cameraPosition.y - HF_BASE));
+  // 高度霧解析積分（由該段起點 y0 起）：∫ a·e^(-b(y0 + t·dy - base)) dt，dy→0 時取極限避免除以零
+  float fogDy = fogDir.y * fogD;
+  float fogH = HF_A * exp(-HF_B * (cameraPosition.y + fogDir.y * fogStart - HF_BASE));
   float fogInt = abs(fogDy) > 1e-3 ? (1.0 - exp(-HF_B * fogDy)) / (HF_B * fogDy) : 1.0;
-  fogOptical += fogH * fogInt * fogDist;
+  fogOptical += fogH * fogInt * fogD;
   float fogFactor = 1.0 - exp(-fogOptical);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogHorizon(fogDir), fogFactor);
 #endif`;
