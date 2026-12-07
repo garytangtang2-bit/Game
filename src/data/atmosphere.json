@@ -2,13 +2,25 @@
   "sun": {
     "elevationDeg": 14,
     "azimuthDeg": 285,
-    "color": [1.0, 0.68, 0.44],
-    "intensity": 3.3
+    "color": [
+      1.0,
+      0.68,
+      0.44
+    ],
+    "intensity": 24
   },
   "sky": {
     "intensity": 0.4,
-    "ground": [0.15, 0.125, 0.1],
-    "backgroundBelow": [0.11, 0.095, 0.1]
+    "ground": [
+      0.15,
+      0.125,
+      0.1
+    ],
+    "backgroundBelow": [
+      0.11,
+      0.095,
+      0.1
+    ]
   },
   "environmentIntensity": 1.0,
   "exposure": 0.82,

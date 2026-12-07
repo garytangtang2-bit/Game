@@ -3,6 +3,8 @@ import {
   BloomEffect, EffectComposer, EffectPass, FXAAEffect, LUT3DEffect, RenderPass, SMAAEffect, SMAAPreset,
   ToneMappingEffect, ToneMappingMode, VignetteEffect, type Effect, type LookupTexture,
 } from 'postprocessing';
+import { N8AOPostPass } from 'n8ao';
+import { Color } from 'three';
 import { createDuskLUT } from './ColorGrade';
 import { DynamicResolution } from './DynamicResolution';
 import { getPreset, type QualityLevel, type QualityPreset } from './Quality';
@@ -25,7 +27,8 @@ export interface RenderStats {
  * 各畫質後處理：
  *  - 低：FXAA ＋ bloom
  *  - 中：SMAA ＋ bloom ＋ 暗角 ＋ LUT 調色
- *  - 高：同中（SSAO 於里程碑 7 加入）
+ *  - 中：另加半解析度 N8AO 環境光遮蔽
+ *  - 高：全解析度 N8AO
  * 色調映射（ACES Filmic）在後處理鏈中進行，渲染器本身輸出線性 HDR 到半浮點緩衝。
  */
 export class RenderPipeline {
@@ -38,6 +41,8 @@ export class RenderPipeline {
   preset: QualityPreset = getPreset('medium');
 
   private composer: EffectComposer;
+  /** 環境光遮蔽（除錯面板調參用） */
+  aoPass: N8AOPostPass | null = null;
   private lut: LookupTexture | null = null;
   private readonly effects: Effect[] = [];
   /** 每幀額外的渲染（例如簡介頁低畫質模式）可覆寫像素比上限 */
@@ -90,10 +95,30 @@ export class RenderPipeline {
   private buildComposer(): void {
     const q = this.preset;
     this.composer.removeAllPasses();
+    // removeAllPasses 不會釋放 pass 的 GPU 資源；AO 有自己的多張 render target，要手動釋放
+    this.aoPass?.dispose();
+    this.aoPass = null;
     for (const e of this.effects) e.dispose();
     this.effects.length = 0;
 
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+
+    // 環境光遮蔽：牆腳、屋簷下、物件與地面接觸處變暗，是「物件真的放在地上」的關鍵線索。
+    // 放在色調映射前（線性 HDR），所以不做 gamma。
+    if (q.ssao !== 'off') {
+      const ao = new N8AOPostPass(this.scene, this.camera, 1, 1);
+      const c = ao.configuration;
+      c.aoRadius = 1.6; // 公尺：約半層樓高的接觸陰影
+      c.distanceFalloff = 1;
+      c.intensity = 2.6;
+      // 黃昏的反彈光偏暗紫藍（天頂色），比純黑自然
+      c.color = new Color(0.06, 0.05, 0.09);
+      c.gammaCorrection = false;
+      c.halfRes = q.ssao === 'half';
+      ao.setQualityMode(q.ssao === 'half' ? 'Medium' : 'High');
+      this.composer.addPass(ao);
+      this.aoPass = ao;
+    }
 
     const grade: Effect[] = [];
     if (q.bloom) {

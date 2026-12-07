@@ -31,6 +31,7 @@
 | three.js（含 examples：CSM、KTX2Loader、HDRLoader、Basis 轉碼器） | MIT（Basis Universal：Apache-2.0） | 3D 渲染 |
 | @dimforge/rapier3d-compat | Apache-2.0 | 物理 |
 | postprocessing | Zlib | 後處理 |
+| n8ao（N8python） | ISC | 螢幕空間環境光遮蔽 |
 | howler.js | MIT | 音效 |
 | lil-gui | MIT | 除錯面板 |
 | ktx2-encoder（開發工具） | MIT | 離線轉 KTX2 |

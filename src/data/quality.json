@@ -9,7 +9,7 @@
     "bloomLevels": 5,
     "vignette": false,
     "lut": false,
-    "ssao": false,
+    "ssao": "off",
     "particleDensity": 0.5,
     "anisotropy": 2,
     "waterReflection": false
@@ -24,7 +24,7 @@
     "bloomLevels": 7,
     "vignette": true,
     "lut": true,
-    "ssao": false,
+    "ssao": "half",
     "particleDensity": 1,
     "anisotropy": 4,
     "waterReflection": true
@@ -39,7 +39,7 @@
     "bloomLevels": 7,
     "vignette": true,
     "lut": true,
-    "ssao": true,
+    "ssao": "full",
     "particleDensity": 1,
     "anisotropy": 8,
     "waterReflection": true

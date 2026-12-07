@@ -17,7 +17,8 @@ export interface QualityPreset {
   bloomLevels: number;
   vignette: boolean;
   lut: boolean;
-  ssao: boolean;
+  /** 螢幕空間環境光遮蔽（N8AO）：off / half（半解析度計算再依深度升採樣）/ full */
+  ssao: 'off' | 'half' | 'full';
   particleDensity: number;
   /** 水面平面反射（多渲染一次場景，低畫質關閉） */
   waterReflection: boolean;
