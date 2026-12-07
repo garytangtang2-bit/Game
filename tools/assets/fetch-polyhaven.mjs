@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TEXTURES, SKY } from './manifest.mjs';
+import { MODELS, TEXTURES, SKY } from './manifest.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = join(ROOT, 'assets-src', 'polyhaven');
@@ -78,9 +78,24 @@ async function fetchSky() {
   return { id: SKY.id, name: info.name, authors: Object.keys(info.authors ?? {}), url: `https://polyhaven.com/a/${SKY.id}` };
 }
 
+/** 模型：glTF 主檔 + include（.bin 與貼圖），保留相對路徑 */
+async function fetchModel(mdl) {
+  const files = await getJson(`https://api.polyhaven.com/files/${mdl.id}`);
+  const info = await getJson(`https://api.polyhaven.com/info/${mdl.id}`);
+  const entry = files.gltf?.[mdl.res]?.gltf;
+  if (!entry) throw new Error(`${mdl.id} 缺少 ${mdl.res} gltf`);
+  const dir = join(OUT, 'models', mdl.id);
+  const results = [await download(entry, join(dir, `${mdl.id}.gltf`))];
+  for (const [rel, f] of Object.entries(entry.include ?? {})) results.push(await download(f, join(dir, rel)));
+  const fresh = results.filter((r) => r !== 'cached').length;
+  console.log(`${mdl.name.padEnd(14)} ${mdl.id.padEnd(26)} ${fresh ? `${fresh} 個檔案已下載` : 'cached'}`);
+  return { id: mdl.id, name: info.name, authors: Object.keys(info.authors ?? {}), url: `https://polyhaven.com/a/${mdl.id}`, kind: 'model' };
+}
+
 const credits = [];
 for (const t of TEXTURES) credits.push(await fetchTexture(t));
 credits.push(await fetchSky());
+for (const mdl of MODELS) credits.push(await fetchModel(mdl));
 // 作者資料寫入 credits.json，供核對 CREDITS.md
 await writeFile(join(OUT, 'credits.json'), JSON.stringify(credits, null, 2));
 console.log(`完成，作者資料：${join(OUT, 'credits.json')}`);

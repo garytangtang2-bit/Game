@@ -3,7 +3,7 @@ import { mulberry32 } from '../Noise';
 import { GeoData, type GeoSink } from './Geo';
 
 /**
- * 垂柳：彎曲樹幹、數條上揚後下垂的主枝，主枝外段掛滿長短不一的柳條。
+ * 垂柳：粗短樹幹分出主幹與細枝，撐起半球形樹冠，整個樹冠垂下長短不一的柳條。
  * 柳條是窄長的帶狀面（alphaTest 貼圖），隨機朝向，從遠處看形成一片垂簾；
  * 每條柳條的頂點帶 aux（距掛點距離、相位），由材質 shader 做風動。
  */
@@ -86,62 +86,73 @@ export function buildWillow(sink: GeoSink, spec: WillowSpec): WillowResult {
   const rnd = mulberry32(spec.seed);
   const B = spec.base;
   const lean = new Vector3(Math.cos(spec.leanAngle), 0, Math.sin(spec.leanAngle));
-  const crownH = spec.height * 0.55;
+  // 垂柳的樹形：粗短樹幹在約 2/5 樹高處分成數條主幹，主幹再分出許多細枝，
+  // 細枝上揚撐出一個半球形樹冠，柳條從整個樹冠（不只枝梢）垂下，形成一整片垂簾。
+  const trunkH = spec.height * 0.38;
 
   // ─── 樹幹：略呈 S 形，向水面傾斜 ───
-  const top = B.clone().add(new Vector3(0, crownH, 0)).addScaledVector(lean, spec.lean);
-  const mid = B.clone().add(new Vector3(0, crownH * 0.5, 0)).addScaledVector(lean, spec.lean * 0.15);
-  const trunkPts = bezier(B.clone().add(new Vector3(0, -0.3, 0)), mid, top, 9);
-  const r0 = 0.3;
+  const top = B.clone().add(new Vector3(0, trunkH, 0)).addScaledVector(lean, spec.lean * 0.55);
+  const mid = B.clone().add(new Vector3(0, trunkH * 0.5, 0)).addScaledVector(lean, spec.lean * 0.1);
+  const trunkPts = bezier(B.clone().add(new Vector3(0, -0.3, 0)), mid, top, 8);
+  const r0 = 0.34;
   const trunkR = trunkPts.map((_, i) => {
     const t = i / (trunkPts.length - 1);
     // 根部外擴、往上漸細
-    return r0 * (1 - 0.45 * t) * (1 + 0.5 * Math.max(0, 0.15 - t) / 0.15);
+    return r0 * (1 - 0.35 * t) * (1 + 0.55 * Math.max(0, 0.15 - t) / 0.15);
   });
   sink.add('bark', tube(trunkPts, trunkR, 10), null, { shade: (_x, y) => 0.55 + 0.45 * Math.min(1, Math.max(0, (y - B.y) / 2)) });
 
-  // ─── 主枝：自樹頂放射，上揚後向外下彎 ───
-  const branches: Vector3[][] = [];
-  const nb = 6;
-  for (let i = 0; i < nb; i++) {
-    const a = spec.leanAngle + (i / nb) * Math.PI * 2 + (rnd() - 0.5) * 0.6;
-    const out = new Vector3(Math.cos(a), 0, Math.sin(a));
-    // 偏向傾斜方向的主枝較長（樹冠向水面伸展）
-    const reach = (2.2 + rnd() * 1.4) * (1 + 0.35 * Math.max(0, out.dot(lean)));
-    const start = top.clone().addScaledVector(out, 0.12).add(new Vector3(0, (rnd() - 0.5) * 0.4, 0));
-    const ctrl = start.clone().addScaledVector(out, reach * 0.45).add(new Vector3(0, spec.height * 0.38, 0));
-    const end = start.clone().addScaledVector(out, reach).add(new Vector3(0, spec.height * 0.22 + rnd() * 0.5, 0));
-    const pts = bezier(start, ctrl, end, 7);
-    branches.push(pts);
-    const radii = pts.map((_, k) => 0.14 * (1 - (k / (pts.length - 1)) * 0.75));
-    sink.add('bark', tube(pts, radii, 7), null);
+  // 樹冠：中心偏向水面，水平半徑大、垂直半徑小的半橢球
+  const crown = top.clone().add(new Vector3(0, spec.height * 0.3, 0)).addScaledVector(lean, spec.lean * 0.45);
+  const RH = spec.height * 0.46;
+  const RV = spec.height * 0.3;
+  const domePoint = (az: number, el: number): Vector3 =>
+    crown.clone().add(new Vector3(Math.cos(az) * Math.cos(el) * RH, Math.sin(el) * RV, Math.sin(az) * Math.cos(el) * RH));
+
+  // ─── 主幹（3–4 條）與細枝（每條主幹 4–5 條）───
+  const twigs: Vector3[][] = [];
+  const nLimb = 3 + Math.floor(rnd() * 2);
+  for (let i = 0; i < nLimb; i++) {
+    const az = spec.leanAngle + (i / nLimb) * Math.PI * 2 + (rnd() - 0.5) * 0.7;
+    const out = new Vector3(Math.cos(az), 0, Math.sin(az));
+    const limbEnd = top.clone().addScaledVector(out, RH * (0.32 + rnd() * 0.12)).add(new Vector3(0, spec.height * (0.2 + rnd() * 0.06), 0));
+    const limbCtrl = top.clone().addScaledVector(out, RH * 0.08).add(new Vector3(0, spec.height * 0.14, 0));
+    const limb = bezier(top.clone().addScaledVector(out, 0.06), limbCtrl, limbEnd, 5);
+    sink.add('bark', tube(limb, limb.map((_, k) => 0.2 * (1 - (k / (limb.length - 1)) * 0.5)), 8), null);
+    const nTwig = 4 + Math.floor(rnd() * 2);
+    for (let j = 0; j < nTwig; j++) {
+      // 細枝末端落在樹冠表面上（上半球），方位圍繞主幹方向散開
+      const taz = az + (j / (nTwig - 1) - 0.5) * 1.9 + (rnd() - 0.5) * 0.3;
+      const tel = 0.15 + rnd() * 0.75;
+      const tip = domePoint(taz, tel);
+      const from = limb[Math.max(2, limb.length - 1 - Math.floor(rnd() * 2))] ?? limbEnd;
+      // 控制點抬高：細枝先上揚，再向外彎到樹冠表面
+      const ctrl = from.clone().lerp(tip, 0.4).add(new Vector3(0, RV * 0.45, 0));
+      const twig = bezier(from, ctrl, tip, 5);
+      twigs.push(twig);
+      sink.add('bark', tube(twig, twig.map((_, k) => 0.075 * (1 - (k / (twig.length - 1)) * 0.75)), 5), null);
+    }
   }
 
-  // ─── 柳條 ───
-  for (let i = 0; i < spec.strands; i++) {
-    const br = branches[Math.floor(rnd() * branches.length)] ?? [];
-    // 掛點：主枝外側 60%（越外側越多）
-    const t = 0.4 + Math.sqrt(rnd()) * 0.6;
-    const fi = t * (br.length - 1);
-    const i0 = Math.floor(fi);
-    const pa = br[i0] ?? top;
-    const pb = br[Math.min(br.length - 1, i0 + 1)] ?? pa;
-    const attach = pa.clone().lerp(pb, fi - i0).add(new Vector3((rnd() - 0.5) * 0.5, (rnd() - 0.5) * 0.3, (rnd() - 0.5) * 0.5));
-    const maxLen = Math.max(0.8, attach.y - spec.minY);
-    const len = Math.min(maxLen, 1.8 + rnd() * 4.2);
+  // ─── 柳條：沿每條細枝全長掛（越外側越密），加上散佈在樹冠表面的掛點 ───
+  const strand = (attach: Vector3, len: number): void => {
     const phi = rnd() * Math.PI;
     const side = new Vector3(Math.cos(phi), 0, Math.sin(phi));
-    const outward = attach.clone().sub(top).setY(0).normalize();
-    const w = 0.2 + rnd() * 0.08;
+    const outward = attach.clone().sub(crown).setY(0);
+    if (outward.lengthSq() < 1e-4) outward.copy(lean);
+    outward.normalize();
+    const w = 0.24 + rnd() * 0.14;
     const segs = 6;
     const g = new GeoData();
-    // 帶狀面：寬方向為 side，往下垂並微微外張
+    // 帶狀面：寬方向為 side；先向外拱出一點再垂直落下（柳條的弧線）
     const nrm = side.clone().cross(new Vector3(0, -1, 0)).normalize();
     for (let k = 0; k <= segs; k++) {
-      const s = (k / segs) * len;
-      const c = attach.clone().add(new Vector3(0, -s, 0)).addScaledVector(outward, 0.12 * s * (1 - s / (len * 2)));
+      const f = k / segs;
+      const s = f * len;
+      const bulge = 0.35 * Math.sin(Math.min(1, f * 2.2) * Math.PI * 0.5) * (1 - f * 0.4);
+      const c = attach.clone().add(new Vector3(0, -s, 0)).addScaledVector(outward, bulge);
       for (const sw of [-0.5, 0.5]) {
-        const p = c.clone().addScaledVector(side, sw * w);
+        const p = c.clone().addScaledVector(side, sw * w * (1 - f * 0.35));
         g.vertex(p.x, p.y, p.z, nrm.x, nrm.y, nrm.z, sw + 0.5, s);
       }
     }
@@ -155,13 +166,37 @@ export function buildWillow(sink: GeoSink, spec: WillowSpec): WillowResult {
     const ay = attach.y;
     sink.add('willow', g, null, {
       tint,
-      // 樹冠內側的柳條較暗（互相遮蔽）
-      shade: (x, _y, z) => {
-        const d = Math.hypot(x - top.x, z - top.z);
-        return 0.6 + 0.4 * Math.min(1, d / 3);
+      // 樹冠內側、下半部的柳條較暗（互相遮蔽）
+      shade: (x, y, z) => {
+        const d = Math.hypot(x - crown.x, z - crown.z) / RH;
+        const h = Math.min(1, Math.max(0, (y - B.y) / (crown.y - B.y)));
+        return (0.45 + 0.4 * Math.min(1, d)) * (0.7 + 0.3 * h);
       },
       aux: (_x, y) => [ay - y, phase],
     });
+  };
+  const lengthFor = (attach: Vector3): number => {
+    const maxLen = Math.max(0.8, attach.y - spec.minY - 0.15);
+    // 外圍的柳條垂得最長（幾乎及地或及水），內側較短
+    const outer = Math.min(1, Math.hypot(attach.x - crown.x, attach.z - crown.z) / RH);
+    return Math.min(maxLen, (attach.y - B.y) * (0.45 + 0.45 * outer) + (rnd() - 0.5) * 1.2);
+  };
+  for (let i = 0; i < spec.strands; i++) {
+    let attach: Vector3;
+    if (i % 4 === 3) {
+      // 四分之一掛在樹冠表面隨機位置，填滿細枝之間的空隙
+      attach = domePoint(rnd() * Math.PI * 2, Math.asin(rnd() * 0.95));
+    } else {
+      const tw = twigs[Math.floor(rnd() * twigs.length)] ?? [];
+      const t = 0.3 + Math.sqrt(rnd()) * 0.7;
+      const fi = t * (tw.length - 1);
+      const i0 = Math.floor(fi);
+      const pa = tw[i0] ?? crown;
+      const pb = tw[Math.min(tw.length - 1, i0 + 1)] ?? pa;
+      attach = pa.clone().lerp(pb, fi - i0);
+    }
+    attach.add(new Vector3((rnd() - 0.5) * 0.45, (rnd() - 0.5) * 0.25, (rnd() - 0.5) * 0.45));
+    strand(attach, Math.max(0.6, lengthFor(attach)));
   }
-  return { trunkBase: B.clone(), trunkRadius: r0 + 0.05, trunkHeight: crownH };
+  return { trunkBase: B.clone(), trunkRadius: r0 + 0.05, trunkHeight: trunkH };
 }

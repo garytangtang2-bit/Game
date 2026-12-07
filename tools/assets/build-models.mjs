@@ -1,0 +1,126 @@
+// 把 assets-src/polyhaven/models 的 glTF 轉成遊戲用 GLB（public/assets/models/）：
+//  1. dedup / weld / prune：合併重複資料
+//  2. 三角形數超過 maxTris 時用 meshoptimizer 簡化（廣場上會重複擺放，掃描原檔面數偏高）
+//  3. 貼圖轉 KTX2（Basis Universal）：顏色貼圖 ETC1S、法線 UASTC，與場景貼圖同一套設定
+//  4. meshopt 幾何壓縮（EXT_meshopt_compression + 量化）
+// 用法：node tools/assets/build-models.mjs [--force]
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getBounds, NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS, KHRTextureBasisu } from '@gltf-transform/extensions';
+import { dedup, meshopt, prune, simplify, weld } from '@gltf-transform/functions';
+import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
+import sharp from 'sharp';
+import { encodeToKTX2 } from 'ktx2-encoder';
+import { MODELS } from './manifest.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const SRC = join(ROOT, 'assets-src', 'polyhaven', 'models');
+const OUT = join(ROOT, 'public', 'assets', 'models');
+const FORCE = process.argv.includes('--force');
+
+async function mtime(p) {
+  try {
+    return (await stat(p)).mtimeMs;
+  } catch {
+    return -1;
+  }
+}
+
+const imageDecoder = async (b) => {
+  const { data, info } = await sharp(Buffer.from(b)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { width: info.width, height: info.height, data: new Uint8Array(data.buffer, data.byteOffset, data.length) };
+};
+
+const PROFILES = {
+  albedo: { isUASTC: false, isPerceptual: true, isSetKTX2SRGBTransferFunc: true, qualityLevel: 200, compressionLevel: 2 },
+  arm: { isUASTC: false, isPerceptual: false, isSetKTX2SRGBTransferFunc: false, qualityLevel: 200, compressionLevel: 2 },
+  normal: { isUASTC: true, isPerceptual: false, isSetKTX2SRGBTransferFunc: false, isNormalMap: true, needSupercompression: true, enableRDO: true, rdoQualityLevel: 1.0 },
+};
+
+function countTriangles(doc) {
+  let n = 0;
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const idx = prim.getIndices();
+      n += (idx ? idx.getCount() : (prim.getAttribute('POSITION')?.getCount() ?? 0)) / 3;
+    }
+  }
+  return n;
+}
+
+/** 依材質插槽判斷每張貼圖的用途（同一張圖可能同時是粗糙度與 AO：都屬 arm） */
+function textureRoles(doc) {
+  const roles = new Map();
+  for (const m of doc.getRoot().listMaterials()) {
+    const set = (tex, role) => {
+      if (tex && !roles.has(tex)) roles.set(tex, role);
+    };
+    set(m.getBaseColorTexture(), 'albedo');
+    set(m.getNormalTexture(), 'normal');
+    set(m.getMetallicRoughnessTexture(), 'arm');
+    set(m.getOcclusionTexture(), 'arm');
+    set(m.getEmissiveTexture(), 'albedo');
+  }
+  return roles;
+}
+
+async function buildModel(mdl, io) {
+  const src = join(SRC, mdl.id, `${mdl.id}.gltf`);
+  const dst = join(OUT, `${mdl.name}.glb`);
+  if (!FORCE && (await mtime(dst)) > (await mtime(src))) return null;
+  const t0 = Date.now();
+  const doc = await io.read(src);
+  // 多件組合只取指定節點；比例不對的原檔整體縮放
+  if (mdl.keep) {
+    for (const n of doc.getRoot().listNodes()) if (n.getMesh() && !mdl.keep.includes(n.getName())) n.dispose();
+  }
+  if (mdl.keep || mdl.scale) {
+    const scene = doc.getRoot().listScenes()[0];
+    const s = mdl.scale ?? 1;
+    const b = getBounds(scene);
+    // 取單件時重新置中（底部中心 = 原點）；只縮放時保留原點
+    const t = mdl.keep ? [-(b.min[0] + b.max[0]) / 2 * s, -b.min[1] * s, -(b.min[2] + b.max[2]) / 2 * s] : [0, 0, 0];
+    const root = doc.createNode('root').setScale([s, s, s]).setTranslation(t);
+    for (const child of scene.listChildren()) {
+      scene.removeChild(child);
+      root.addChild(child);
+    }
+    scene.addChild(root);
+  }
+  await doc.transform(dedup(), weld());
+  const before = countTriangles(doc);
+  // 簡化：逐步放寬誤差上限，直到低於目標或誤差已達物件尺寸的 2%
+  for (const error of [0.002, 0.005, 0.01, 0.02]) {
+    const tris = countTriangles(doc);
+    if (tris <= mdl.maxTris) break;
+    await doc.transform(simplify({ simplifier: MeshoptSimplifier, ratio: mdl.maxTris / tris, error, lockBorder: false }));
+  }
+  const after = countTriangles(doc);
+
+  // 貼圖 → KTX2
+  const basisu = doc.createExtension(KHRTextureBasisu).setRequired(true);
+  void basisu;
+  let texBytes = 0;
+  for (const [tex, role] of textureRoles(doc)) {
+    const img = tex.getImage();
+    if (!img) continue;
+    const ktx = await encodeToKTX2(img, { imageDecoder, generateMipmap: true, ...PROFILES[role] });
+    tex.setImage(ktx).setMimeType('image/ktx2').setURI(tex.getURI().replace(/\.(jpe?g|png)$/i, '.ktx2'));
+    texBytes += ktx.length;
+  }
+  await doc.transform(prune(), meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
+  const glb = await io.writeBinary(doc);
+  await writeFile(dst, glb);
+  const kb = (n) => `${(n / 1024).toFixed(0)}KB`;
+  console.log(`${mdl.name.padEnd(13)} 三角形 ${String(before).padStart(6)} → ${String(after).padStart(5)}  GLB ${kb(glb.length).padStart(6)}（貼圖 ${kb(texBytes)}）  ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  return { name: mdl.name, triangles: after };
+}
+
+await MeshoptEncoder.ready;
+await MeshoptSimplifier.ready;
+await mkdir(OUT, { recursive: true });
+const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder });
+for (const mdl of MODELS) await buildModel(mdl, io);
+console.log('完成');

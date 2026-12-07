@@ -18,7 +18,7 @@ export class TitleScreen {
       h('div', { class: 'inner' },
         h('div', { class: 'seal', 'aria-hidden': 'true' }, '劍'),
         h('h1', {}, '暮鐘劍影'),
-        h('p', { class: 'sub' }, '殘陽古寺　一劍問妖'),
+        h('p', { class: 'sub' }, '暮色水鄉　一劍問妖'),
         this.btn,
         this.status,
       ),

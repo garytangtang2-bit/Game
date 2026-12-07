@@ -5,7 +5,7 @@ import { damp } from './core/MathUtil';
 import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
-import { LAYER_DETAIL } from './render/Layers';
+import { LAYER_DETAIL, LAYER_PROP } from './render/Layers';
 import { PlaceholderAvatar } from './gameplay/player/PlaceholderAvatar';
 import { PlayerController } from './gameplay/player/PlayerController';
 import type { PhysicsWorld } from './physics/PhysicsWorld';
@@ -75,8 +75,9 @@ export class Game {
     this.input = new Input(canvas, bus);
     this.input.setClock(() => this.time.realElapsed);
     this.camera = new ThirdPersonCamera(physics);
-    // 主相機：共用圖層 + 精細建築（低模版與陰影投影體只給反射、陰影相機）
+    // 主相機：共用圖層 + 精細建築 + 道具（低模版與陰影投影體只給反射、陰影相機）
     this.camera.camera.layers.enable(LAYER_DETAIL);
+    this.camera.camera.layers.enable(LAYER_PROP);
     this.pipeline = new RenderPipeline(canvas, this.scene, this.camera.camera);
     this.atmosphere = new Atmosphere(this.scene, this.camera.camera, this.pipeline.renderer);
     this.pipeline.onResize = () => {

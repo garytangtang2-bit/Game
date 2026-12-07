@@ -11,7 +11,7 @@ export type KitMatKey =
   | 'plaster' | 'bluestone' | 'stone' | 'woodDark' | 'woodWeathered' | 'bark'
   | 'roof' | 'roofFlat' | 'ridge'
   | 'lattice' | 'glow' | 'iron' | 'ceramic'
-  | 'willow' | 'mat' | 'boatWood';
+  | 'willow' | 'mat' | 'boatWood' | 'interior';
 
 /** 每種材質貼圖覆蓋的公尺數（GeoBatch 以此換算 UV） */
 export const KIT_TILES: Record<KitMatKey, number> = {
@@ -31,6 +31,7 @@ export const KIT_TILES: Record<KitMatKey, number> = {
   willow: 1,
   mat: 0.5,
   boatWood: 1.6,
+  interior: 1.4,
 };
 
 /** 水面高度（公尺），石材在此附近有濕痕與青苔 */
@@ -316,7 +317,7 @@ function createLattice(): LatticeTextures {
       const grain = rnd() * 0.08;
       // 木條（含輕微木紋：沿條方向的條紋）
       const wood: [number, number, number] = [52 + grain * 200, 33 + grain * 120, 22 + grain * 80];
-      const paper: [number, number, number] = [206 - grain * 160, 190 - grain * 150, 160 - grain * 130];
+      const paper: [number, number, number] = [190 - grain * 160, 172 - grain * 150, 140 - grain * 130];
       aImg.data[i] = paper[0] + (wood[0] - paper[0]) * h;
       aImg.data[i + 1] = paper[1] + (wood[1] - paper[1]) * h;
       aImg.data[i + 2] = paper[2] + (wood[2] - paper[2]) * h;
@@ -638,7 +639,7 @@ export function createKitMaterials(lib: TextureLibrary, sunDir: Vector3, sunColo
     normalMap: lattice.normal,
     emissiveMap: lattice.emissive,
     emissive: new Color(1.0, 0.58, 0.28),
-    emissiveIntensity: 1.6,
+    emissiveIntensity: 1.25,
     roughness: 0.82,
     metalness: 0,
     vertexColors: true,
@@ -652,7 +653,20 @@ totalEmissiveRadiance *= vKitAux.x;`,
     );
   }, 'kit-lattice');
 
-  // 燈籠與店內暖光：不受光照的 HDR 顏色，全部寫在頂點色（燈身中段亮、竹骨暗；店內近光源處亮），交給 bloom 發光
+  // 店內（近景）：木板牆、樓板、地板，由店內油燈照亮。頂點色 = 燈光（HDR 暖色 × 與燈的距離衰減），
+  // 以自發光呈現：店內本來就在房屋陰影裏，太陽與天光照不進去。保留木紋貼圖，
+  // 漫反射壓到很低，避免環境光把暗角洗成灰。
+  const interior = pbr(lib.woodDark, { color: new Color(0.95, 0.85, 0.75) });
+  addShaderPatch(interior, (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+totalEmissiveRadiance += diffuseColor.rgb;
+diffuseColor.rgb *= 0.12;`,
+    );
+  }, 'kit-interior');
+
+  // 燈籠與店內暖光（遠景低模）：不受光照的 HDR 顏色，全部寫在頂點色（燈身中段亮、竹骨暗；店內近光源處亮），交給 bloom 發光
   const glow = new MeshBasicMaterial({ color: new Color(1, 1, 1), vertexColors: true });
 
   return {
@@ -674,5 +688,6 @@ totalEmissiveRadiance *= vKitAux.x;`,
     willow,
     mat,
     boatWood,
+    interior,
   };
 }

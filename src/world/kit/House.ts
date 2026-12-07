@@ -1,7 +1,7 @@
 import { Matrix4, Vector3 } from 'three';
 import { mulberry32 } from '../Noise';
 import {
-  box, chamferBox, cylinder, GeoData, lathe, quadPts, slab, TransformedSink, withConstUV,
+  box, chamferBox, cylinder, GeoData, gridSurface, lathe, quadPts, slab, TransformedSink, withConstUV,
   type AddOptions, type GeoSink, type VertexAux, type VertexShade,
 } from './Geo';
 import { addLantern } from './Lantern';
@@ -33,6 +33,25 @@ export interface HouseResult {
   /** 碰撞箱（世界座標中心、半尺寸、Y 旋轉） */
   collider: { center: Vector3; half: Vector3; rotY: number };
   eaveHeight: number;
+  /** 正面（世界座標）：供佈景擺放 */
+  front: HouseFront;
+}
+
+/** 房屋正面：origin 為正面牆線中點（地面）、out 朝外、along 沿立面（由左到右，面向房屋時） */
+export interface HouseFront {
+  origin: Vector3;
+  out: Vector3;
+  along: Vector3;
+  /** 兩山牆之間的淨寬 */
+  width: number;
+  /** 柱位（沿 along 的距離，0 為中點） */
+  columns: number[];
+  ground: 'shop' | 'wall';
+  /**
+   * 開着的店面開間：u0..u1 為開口、ua..ub 為店內房間（沿立面）；店內地面由 v = vOpen 往內延伸 depth（v 為負＝屋內）；
+   * floorY：店內地面高、top：天花高（相對房屋地面）；counter：櫃台佔用範圍 [u0, u1, v0, v1]（近景才有）
+   */
+  openBays: { u0: number; u1: number; ua: number; ub: number; vOpen: number; depth: number; floorY: number; top: number; counter: [number, number, number, number] | null }[];
 }
 
 const H1 = 3.3; // 一樓高
@@ -62,11 +81,20 @@ interface Ctx {
   add: AddFn;
   cb: BoxFn;
   rnd: () => number;
+  /** 近景：店內陳設改由道具模型（Poly Haven）擺放，這裡只建暖光房間 */
+  propInteriors: boolean;
+  /** 卸下門板、露出店內的開間（區域座標）：x0..x1 開口、xa..xb 房間、floorY 店內地面、top 天花 */
+  openBays: { x0: number; x1: number; xa: number; xb: number; zOpen: number; depth: number; floorY: number; top: number; counter: [number, number, number, number] | null }[];
 }
 
 /** 窗紙透光強度寫進 aux.x（亮窗 1、暗窗只剩一點反光），亮暗窗共用同一個材質 */
-function latticeGlow(lit: boolean): AddOptions {
-  const k = lit ? 1 : 0.035;
+/**
+ * 窗紙透光強度（aux.x）。亮着的窗各有明暗（燈離窗遠近不同），以位置雜湊決定，
+ * 不消耗亂數（精細版與低模版的亂數序列必須一致）。
+ */
+function latticeGlow(lit: boolean, seed: number): AddOptions {
+  const h = Math.abs(Math.sin(seed * 12.9898 + 4.1) * 43758.5453) % 1;
+  const k = lit ? 0.3 + 0.7 * h : 0.035;
   return { aux: () => [k, 0] };
 }
 
@@ -138,7 +166,7 @@ export function buildHouse(target: GeoSink, spec: HouseSpec, m: Matrix4): HouseR
   const sink = new TransformedSink(target, m);
   const add: AddFn = (key, g, local, opts) => sink.add(key, g, local, opts);
   const cb: BoxFn = spec.detail === 'geo' ? chamferBox : (sx, sy, sz) => box(sx, sy, sz);
-  const ctx: Ctx = { sink, add, cb, rnd };
+  const ctx: Ctx = { sink, add, cb, rnd, propInteriors: spec.detail === 'geo', openBays: [] };
   const W = spec.width;
   const D = spec.depth;
   const eaveH = spec.storeys === 2 ? H1 + H2 : H1 + 0.5;
@@ -249,7 +277,19 @@ export function buildHouse(target: GeoSink, spec: HouseSpec, m: Matrix4): HouseR
 
   const center = new Vector3(0, eaveH / 2, 0).applyMatrix4(m);
   const rotY = Math.atan2(m.elements[8] ?? 0, m.elements[10] ?? 1);
-  return { lights, collider: { center, half: new Vector3(W / 2, eaveH / 2, D / 2 + 0.25), rotY }, eaveHeight: eaveH };
+  const front: HouseFront = {
+    origin: new Vector3(0, 0, D / 2).applyMatrix4(m),
+    out: new Vector3(0, 0, 1).transformDirection(m),
+    along: new Vector3(1, 0, 0).transformDirection(m),
+    width: innerW,
+    columns: colXs,
+    ground: spec.ground,
+    openBays: ctx.openBays.map((b) => ({
+      u0: b.x0, u1: b.x1, ua: b.xa, ub: b.xb, vOpen: b.zOpen - D / 2, depth: b.depth, floorY: b.floorY, top: b.top,
+      counter: b.counter ? [b.counter[0], b.counter[1], b.counter[2] - D / 2, b.counter[3] - D / 2] : null,
+    })),
+  };
+  return { lights, collider: { center, half: new Vector3(W / 2, eaveH / 2, D / 2 + 0.25), rotY }, eaveHeight: eaveH, front };
 }
 
 /** 馬頭牆：五段階梯（中間最高），每段牆頂有墨線、雙坡瓦帽，往下一階處有座頭與上翹鵲尾 */
@@ -342,7 +382,7 @@ function addWallWindow(ctx: Ctx, x0: number, x1: number, y0: number, y1: number,
   const cx = (x0 + x1) / 2;
   const cy = (y0 + y1) / 2;
   const zi = zFace - 0.1;
-  add('lattice', quadPts(new Vector3(x0, y0, zi), new Vector3(x1, y0, zi), new Vector3(x1, y1, zi), new Vector3(x0, y1, zi)), new Matrix4(), latticeGlow(lit));
+  add('lattice', quadPts(new Vector3(x0, y0, zi), new Vector3(x1, y0, zi), new Vector3(x1, y1, zi), new Vector3(x0, y1, zi)), new Matrix4(), latticeGlow(lit, x0 * 3.1 + y0));
   const f = 0.07;
   add('woodDark', cb(w + f * 2, f, 0.1, 0.012), new Matrix4().makeTranslation(cx, y1 + f / 2, zFace - 0.03), { tint: COL_TINT });
   add('woodDark', cb(w + f * 2, f, 0.12, 0.012), new Matrix4().makeTranslation(cx, y0 - f / 2, zFace - 0.02), { tint: COL_TINT });
@@ -377,7 +417,7 @@ function buildShopfront(ctx: Ctx, colXs: number[], zFront: number, groundShade: 
     const w = xb - xa;
     add('woodDark', cb(w, 0.14, 0.14, 0.02), new Matrix4().makeTranslation(cx, 0.23, panelZ), { tint: COL_TINT });
     const lit = rnd() < 0.7;
-    add('lattice', quadPts(new Vector3(xa, doorTop + 0.1, panelZ - 0.02), new Vector3(xb, doorTop + 0.1, panelZ - 0.02), new Vector3(xb, H1 - 0.35, panelZ - 0.02), new Vector3(xa, H1 - 0.35, panelZ - 0.02)), new Matrix4(), latticeGlow(lit));
+    add('lattice', quadPts(new Vector3(xa, doorTop + 0.1, panelZ - 0.02), new Vector3(xb, doorTop + 0.1, panelZ - 0.02), new Vector3(xb, H1 - 0.35, panelZ - 0.02), new Vector3(xa, H1 - 0.35, panelZ - 0.02)), new Matrix4(), latticeGlow(lit, xa * 1.7 + D));
     // 排門板：第二間必開，其餘隨機卸下，露出店內
     const open = i === 1 || (i > 1 && rnd() < 0.45);
     const panels = Math.max(3, Math.round(w / 0.3));
@@ -387,39 +427,92 @@ function buildShopfront(ctx: Ctx, colXs: number[], zFront: number, groundShade: 
       const tint: [number, number, number] = [0.85 + rnd() * 0.15, 0.82 + rnd() * 0.12, 0.78 + rnd() * 0.12];
       add('woodWeathered', cb(pw - 0.012, doorTop - 0.3, 0.045, 0.012), new Matrix4().makeTranslation(xa + (p + 0.5) * pw, (doorTop + 0.3) / 2 + 0.01, panelZ), { tint });
     }
-    if (open) buildInterior(ctx, xa + pw, xb - pw, panelZ - 0.05, doorTop, D);
+    if (open) buildInterior(ctx, xa, xb, xa + pw, xb - pw, panelZ - 0.05, doorTop, D);
   }
 }
 
-/** 店內：暖光盒子（不受光照的 HDR 色，靠後牆上方最亮）＋櫃台、貨架、酒罈剪影 */
-function buildInterior(ctx: Ctx, x0: number, x1: number, zOpen: number, top: number, D: number): void {
+/** 店內地面高（門檻石之上） */
+const SHOP_FLOOR = 0.3;
+
+/**
+ * 店內。xa..xb：整個開間（房間寬，左右藏在剩下的門板後面）；x0..x1：卸下門板的開口。
+ * 近景（propInteriors）：木板房間由一盞吊燈照亮（頂點色烘焙燈光衰減，牆面細分讓衰減看得出來），
+ * 陳設由佈景模組擺放道具模型；遠景／反射低模：暖光盒子 + 方塊剪影。
+ */
+function buildInterior(ctx: Ctx, xa: number, xb: number, x0: number, x1: number, zOpen: number, top: number, D: number): void {
   const { add, cb, rnd } = ctx;
   const depth = Math.min(2.6, D - 1.2);
+  const bay: Ctx['openBays'][number] = { x0, x1, xa, xb, zOpen, depth, floorY: SHOP_FLOOR, top, counter: null };
+  ctx.openBays.push(bay);
   const zb = zOpen - depth;
   const cx = (x0 + x1) / 2;
   const P = (x: number, y: number, z: number): Vector3 => new Vector3(x, y, z);
+  if (ctx.propInteriors) {
+    const w = xb - xa;
+    const h = top - SHOP_FLOOR;
+    // 吊燈在房間中央偏後；燈光：HDR 暖色 × 距離衰減（約 1.5m 內明顯變暗）
+    const lamp = P(cx + (rnd() - 0.5) * 0.3, top - 0.55, zOpen - depth * 0.55);
+    const LAMP: [number, number, number] = [3.3, 1.8, 0.82];
+    const lit = (x: number, y: number, z: number): number => {
+      const d2 = (x - lamp.x) ** 2 + (y - lamp.y) ** 2 * 1.3 + (z - lamp.z) ** 2;
+      return 0.1 + 1.05 / (1 + d2 * 1.1);
+    };
+    const panel = (p0: Vector3, du: Vector3, dv: Vector3, nu: number, nv: number): void => {
+      const lu = du.length();
+      const lv = dv.length();
+      const g = gridSurface(nu, nv, (s, t, out) => {
+        out.copy(p0).addScaledVector(du, s).addScaledVector(dv, t);
+        return [s * lu, t * lv];
+      });
+      add('interior', g, new Matrix4(), { tint: LAMP, localShade: lit });
+    };
+    // 法線 = du × dv，全部朝向房間內
+    panel(P(xa, SHOP_FLOOR, zb), P(w, 0, 0), P(0, h, 0), 8, 4); // 後牆
+    panel(P(xa, SHOP_FLOOR, zOpen), P(0, 0, -depth), P(0, h, 0), 4, 4); // 左牆
+    panel(P(xb, SHOP_FLOOR, zb), P(0, 0, depth), P(0, h, 0), 4, 4); // 右牆
+    panel(P(xa, top, zb), P(w, 0, 0), P(0, 0, depth), 8, 4); // 天花（樓板底）
+    panel(P(xa, SHOP_FLOOR, zOpen), P(w, 0, 0), P(0, 0, -depth), 8, 4); // 地板
+    // 天花兩根樑、後牆腳踢腳板
+    for (const z of [zb + depth * 0.3, zb + depth * 0.75]) {
+      add('interior', cb(w, 0.16, 0.14, 0.015), new Matrix4().makeTranslation((xa + xb) / 2, top - 0.08, z), { tint: LAMP, localShade: (x, y) => lit(x, y, z) * 0.7 });
+    }
+    // 櫃台（L 形高櫃，靠一側）：店面最典型的陳設
+    const side = rnd() < 0.5 ? -1 : 1;
+    const cw = Math.min(1.5, w * 0.45);
+    const ccx = side < 0 ? xa + cw / 2 + 0.05 : xb - cw / 2 - 0.05;
+    const ccz = zOpen - 0.75;
+    bay.counter = [ccx - cw / 2, ccx + cw / 2, ccz - 0.25, ccz + 0.25];
+    add('interior', cb(cw, 1.0, 0.42, 0.02), new Matrix4().makeTranslation(ccx, SHOP_FLOOR + 0.5, ccz), { tint: LAMP, localShade: (x, y, z) => lit(x + ccx, y + SHOP_FLOOR + 0.5, z + ccz) * 0.75 });
+    add('interior', cb(cw + 0.08, 0.05, 0.5, 0.01), new Matrix4().makeTranslation(ccx, SHOP_FLOOR + 1.025, ccz), { tint: LAMP, localShade: (x, y, z) => lit(x + ccx, y + SHOP_FLOOR + 1.03, z + ccz) });
+    // 小吊燈（紙燈籠）：燈光的來源，從店外看得到
+    addLantern(ctx.sink, lamp.x, top, lamp.z, 0.3, 0.55);
+    return;
+  }
   const g = new GeoData();
-  g.append(quadPts(P(x0, 0.3, zb), P(x1, 0.3, zb), P(x1, top, zb), P(x0, top, zb)));
-  g.append(quadPts(P(x0, 0.3, zOpen), P(x0, 0.3, zb), P(x0, top, zb), P(x0, top, zOpen)));
-  g.append(quadPts(P(x1, 0.3, zb), P(x1, 0.3, zOpen), P(x1, top, zOpen), P(x1, top, zb)));
+  g.append(quadPts(P(x0, SHOP_FLOOR, zb), P(x1, SHOP_FLOOR, zb), P(x1, top, zb), P(x0, top, zb)));
+  g.append(quadPts(P(x0, SHOP_FLOOR, zOpen), P(x0, SHOP_FLOOR, zb), P(x0, top, zb), P(x0, top, zOpen)));
+  g.append(quadPts(P(x1, SHOP_FLOOR, zb), P(x1, SHOP_FLOOR, zOpen), P(x1, top, zOpen), P(x1, top, zb)));
   g.append(quadPts(P(x0, top, zb), P(x1, top, zb), P(x1, top, zOpen), P(x0, top, zOpen)));
-  g.append(quadPts(P(x0, 0.3, zOpen), P(x1, 0.3, zOpen), P(x1, 0.3, zb), P(x0, 0.3, zb)));
+  g.append(quadPts(P(x0, SHOP_FLOOR, zOpen), P(x1, SHOP_FLOOR, zOpen), P(x1, SHOP_FLOOR, zb), P(x0, SHOP_FLOOR, zb)));
+  // 油燈照亮的店內：暖橙、偏暗，燈在後牆上方（最亮），往門口與地面漸暗
   add('glow', g, new Matrix4(), {
-    tint: [1.35, 0.78, 0.4],
+    tint: [0.8, 0.43, 0.19],
     localShade: (_x, y, z) => {
       const d = Math.hypot((y - top) * 0.8, (z - zb) * 0.7);
-      return 0.35 + 0.75 / (1 + d * d * 0.35);
+      return 0.22 + 0.85 / (1 + d * d * 0.45);
     },
   });
-  add('woodDark', cb(Math.max(0.8, (x1 - x0) * 0.55), 0.95, 0.5, 0.02), new Matrix4().makeTranslation(cx + (rnd() - 0.5) * 0.3, 0.775, zOpen - depth * 0.45), { tint: [0.5, 0.36, 0.28] });
+  // 櫃台、貨架、酒罈剪影；亂數消耗次數與近景版相同，讓之後的亮窗、燈籠位置兩版一致
+  rnd();
+  const counterX = cx + (rnd() - 0.5) * 0.3;
+  add('woodDark', cb(Math.max(0.8, (x1 - x0) * 0.55), 0.95, 0.5, 0.02), new Matrix4().makeTranslation(counterX, 0.775, zOpen - depth * 0.45), { tint: [0.5, 0.36, 0.28] });
   const jar = lathe([[0.03, 0], [0.09, 0.04], [0.1, 0.12], [0.06, 0.2], [0.045, 0.24], [0.05, 0.26]], 10);
   for (const sy of [1.1, 1.75, 2.3]) {
     if (sy > top - 0.2) continue;
     add('woodDark', box(x1 - x0 - 0.1, 0.05, 0.32), new Matrix4().makeTranslation(cx, sy, zb + 0.18), { tint: [0.45, 0.32, 0.25] });
     const n = Math.floor((x1 - x0) / 0.28);
     for (let k = 0; k < n; k++) {
-      if (rnd() < 0.3) continue;
-      const c = 0.25 + rnd() * 0.2;
+      const c = 0.25 + (k * 0.37) % 0.2;
       add('ceramic', jar, new Matrix4().makeTranslation(x0 + 0.2 + k * 0.28, sy + 0.025, zb + 0.18), { tint: [c * 1.2, c * 0.75, c * 0.5] });
     }
   }
@@ -446,7 +539,7 @@ function buildUpperLattice(ctx: Ctx, colXs: number[], z: number, eaveH: number):
     for (let k = 0; k < leaves; k++) {
       const la = xa + k * lw;
       const lb = la + lw;
-      add('lattice', quadPts(new Vector3(la + 0.03, sillTop + 0.06, z - 0.03), new Vector3(lb - 0.03, sillTop + 0.06, z - 0.03), new Vector3(lb - 0.03, winTop, z - 0.03), new Vector3(la + 0.03, winTop, z - 0.03)), new Matrix4(), latticeGlow(lit));
+      add('lattice', quadPts(new Vector3(la + 0.03, sillTop + 0.06, z - 0.03), new Vector3(lb - 0.03, sillTop + 0.06, z - 0.03), new Vector3(lb - 0.03, winTop, z - 0.03), new Vector3(la + 0.03, winTop, z - 0.03)), new Matrix4(), latticeGlow(lit, la * 2.3 + z));
       if (k > 0) add('woodDark', cb(0.06, winTop - sillTop, 0.07, 0.01), new Matrix4().makeTranslation(la, (winTop + sillTop) / 2, z), { tint: COL_TINT });
     }
   }

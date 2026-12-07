@@ -24,6 +24,49 @@
 | --- | --- | --- | --- |
 | Belfast Sunset (Pure Sky) | Greg Zaal、Dimitrios Savva、Jarod Guest | 背景天空（4k 烘焙為 `public/assets/sky/*_bg.jpg`），執行期再由同一張圖生成環境光 | https://polyhaven.com/a/belfast_sunset_puresky |
 
+## 道具模型（Poly Haven，CC0 1.0）
+
+由 `tools/assets/fetch-polyhaven.mjs` 下載 glTF 原檔，`tools/assets/build-models.mjs` 簡化面數、貼圖轉 KTX2、以 meshopt 壓縮成 GLB（`public/assets/models/`）。
+
+| 遊戲內名稱 | 素材 | 作者 | 用途 | 來源 |
+| --- | --- | --- | --- | --- |
+| teaTable | Chinese Tea Table | Kirill Sannikov | 茶館門外茶桌 | https://polyhaven.com/a/chinese_tea_table |
+| stool | Chinese Stool | Kirill Sannikov | 茶館矮凳 | https://polyhaven.com/a/chinese_stool |
+| teaSet | Tea Set 01 | James Ray Cock、Rico Cilliers、Jurita Burger | 茶具 | https://polyhaven.com/a/tea_set_01 |
+| armchair | Chinese Armchair | Kirill Sannikov | 店內太師椅 | https://polyhaven.com/a/chinese_armchair |
+| cabinet | Chinese Cabinet | Kirill Sannikov | 店內櫃 | https://polyhaven.com/a/chinese_cabinet |
+| commode | Chinese Commode | Kirill Sannikov | 店內斗櫃 | https://polyhaven.com/a/chinese_commode |
+| consoleTable | Chinese Console Table | Kirill Sannikov | 店內條案 | https://polyhaven.com/a/chinese_console_table |
+| screen | Chinese Screen Panels | Kirill Sannikov | 屏風 | https://polyhaven.com/a/chinese_screen_panels |
+| vase1 | Ceramic Vase 01 | James Ray Cock | 陶瓶 | https://polyhaven.com/a/ceramic_vase_01 |
+| vase2 | Ceramic Vase 02 | James Ray Cock | 陶瓶 | https://polyhaven.com/a/ceramic_vase_02 |
+| vase3 | Ceramic Vase 03 | James Ray Cock | 陶瓶 | https://polyhaven.com/a/ceramic_vase_03 |
+| vase4 | Ceramic Vase 04 | James Ray Cock | 陶瓶 | https://polyhaven.com/a/ceramic_vase_04 |
+| vaseAntique | Antique Ceramic Vase 01 | James Ray Cock | 古瓷瓶 | https://polyhaven.com/a/antique_ceramic_vase_01 |
+| pot | Ceramic Pot | Aron Łyczek | 陶罐（酒罈） | https://polyhaven.com/a/ceramic_pot |
+| clayPot | Planter Pot Clay | Amal Kumar | 瓦盆 | https://polyhaven.com/a/planter_pot_clay |
+| displayShelf | Wooden Display Shelves 01 | James Ray Cock | 貨架 | https://polyhaven.com/a/wooden_display_shelves_01 |
+| stallTable | Small Wooden Table 01 | Ulan Cabanilla | 攤檔木桌 | https://polyhaven.com/a/small_wooden_table_01 |
+| basket1 | Wicker Basket 01 | Kuutti Siitonen | 竹籃 | https://polyhaven.com/a/wicker_basket_01 |
+| basket2 | Wicker Basket 02 | Kuutti Siitonen | 竹籃 | https://polyhaven.com/a/wicker_basket_02 |
+| crate1 | Wooden Crate 01 | James Ray Cock | 木箱 | https://polyhaven.com/a/wooden_crate_01 |
+| crate2 | Wooden Crate 02 | James Ray Cock、Jurita Burger | 木箱 | https://polyhaven.com/a/wooden_crate_02 |
+| pear | Pears Asian 01 | Amal Kumar | 雪梨 | https://polyhaven.com/a/food_pears_asian_01 |
+| lychee | Food Lychee 01 | Oliver Harries | 荔枝 | https://polyhaven.com/a/food_lychee_01 |
+| pomegranate | Food Pomegranate 01 | Oliver Harries | 石榴 | https://polyhaven.com/a/food_pomegranate_01 |
+| sweetPotato | Sweet Potato | Jan Martens | 番薯 | https://polyhaven.com/a/sweet_potato |
+| onion | Yellow Onion | Kuutti Siitonen | 洋蔥（菜檔） | https://polyhaven.com/a/yellow_onion |
+| bowl | Wooden Bowl 02 | Kuutti Siitonen | 木碗 | https://polyhaven.com/a/wooden_bowl_02 |
+| bucket1 | Wooden Bucket 01 | James Ray Cock | 木桶 | https://polyhaven.com/a/wooden_bucket_01 |
+| bucket2 | Wooden Bucket 02 | James Ray Cock | 木桶 | https://polyhaven.com/a/wooden_bucket_02 |
+| broom | Wooden Broom | Balen | 掃帚 | https://polyhaven.com/a/wooden_broom |
+| ladder | Wooden Ladder | Miroslav Turura | 木梯 | https://polyhaven.com/a/wooden_ladder |
+| stoolWood | Wooden Stool 02 | Kuutti Siitonen | 木凳 | https://polyhaven.com/a/wooden_stool_02 |
+| fern | Fern 02 | Rob Tuytel、Rico Cilliers | 牆腳蕨叢（取原檔四叢之一） | https://polyhaven.com/a/fern_02 |
+| fernSmall | Fern 02 | Rob Tuytel、Rico Cilliers | 盆栽蕨（取原檔四叢之一） | https://polyhaven.com/a/fern_02 |
+
+授權：[CC0 1.0](https://polyhaven.com/license)（公眾領域，可商用，毋須標註；此處仍列出以示尊重）。
+
 ## 程式庫
 
 | 名稱 | 授權 | 用途 |
@@ -35,6 +78,8 @@
 | howler.js | MIT | 音效 |
 | lil-gui | MIT | 除錯面板 |
 | ktx2-encoder（開發工具） | MIT | 離線轉 KTX2 |
+| glTF Transform（開發工具） | MIT | 離線處理道具模型 |
+| meshoptimizer | MIT | 模型簡化與壓縮（執行期解碼器隨 three.js 附帶） |
 | sharp（開發工具） | Apache-2.0 | 離線影像處理 |
 
 ## 概念圖

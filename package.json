@@ -10,8 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "postinstall": "node tools/copy-basis.mjs",
-    "assets:fetch": "node tools/assets/fetch-polyhaven.mjs",
-    "assets:build": "node tools/assets/build-textures.mjs"
+    "assets:fetch": "node tools/assets/fetch-polyhaven.mjs && node tools/assets/fetch-fonts.mjs",
+    "assets:build": "node tools/assets/build-textures.mjs && node tools/assets/build-models.mjs"
   },
   "engines": {
     "node": ">=22"
@@ -25,9 +25,14 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@napi-rs/canvas": "^1.2.1",
     "@types/howler": "^2.2.13",
     "@types/three": "^0.187.0",
     "ktx2-encoder": "^0.6.0",
+    "meshoptimizer": "^1.3.0",
     "sharp": "^0.35.6",
     "typescript": "^7.0.2",
     "vite": "^8.4.1"

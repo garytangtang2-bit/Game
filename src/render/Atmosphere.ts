@@ -3,7 +3,7 @@ import {
   Vector3, type Material, type Object3D, type PerspectiveCamera, type Texture, type WebGLRenderer,
 } from 'three';
 import { CSM } from 'three/examples/jsm/csm/CSM.js';
-import { LAYER_SHADOW, LAYER_SHARED } from './Layers';
+import { LAYER_PROP, LAYER_SHADOW, LAYER_SHARED } from './Layers';
 import data from '../data/atmosphere.json';
 import sky from '../data/sky.json';
 import { installHeightFog } from './HeightFog';
@@ -129,9 +129,10 @@ export class Atmosphere {
     for (const light of csm.lights) {
       light.color.copy(this.sunColor);
       light.shadow.normalBias = 0.03;
-      // 陰影相機看共用圖層（角色、柳樹、船）+ 合併投影體；不看精細建築
+      // 陰影相機看共用圖層（角色、柳樹、船）+ 合併投影體 + 道具；不看精細建築
       light.shadow.camera.layers.set(LAYER_SHARED);
       light.shadow.camera.layers.enable(LAYER_SHADOW);
+      light.shadow.camera.layers.enable(LAYER_PROP);
     }
     this.csm = csm;
     for (const m of this.csmMaterials) {

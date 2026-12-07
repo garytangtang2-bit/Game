@@ -12,3 +12,5 @@ export const LAYER_DETAIL = 1;
 export const LAYER_REFLECT = 2;
 /** 合併的投影體：只給陰影相機（不寫顏色、只寫深度） */
 export const LAYER_SHADOW = 3;
+/** 會投影的道具：主相機 + 陰影相機（不進水面反射，省一輪 draw call） */
+export const LAYER_PROP = 4;

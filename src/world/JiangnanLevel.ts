@@ -13,6 +13,9 @@ import { buildHouse, type HouseSpec } from './kit/House';
 import { createKitMaterials, KIT_TILES, WATER_LEVEL, type KitMatKey } from './kit/KitMaterials';
 import { loadTextureLibrary } from './kit/TextureLibrary';
 import { buildWillow } from './kit/Willow';
+import { dressPlaza, type PlazaFront } from './props/Dressing';
+import { loadPropLibrary, type PropLibrary } from './props/PropLibrary';
+import { PropSet } from './props/PropSet';
 import { mulberry32 } from './Noise';
 
 /**
@@ -81,8 +84,11 @@ export class JiangnanLevel {
   readonly lanternPositions: Vector3[] = [];
   water: CanalWater | null = null;
   materials: Record<KitMatKey, Material> | null = null;
+  props: PropLibrary | null = null;
+  /** 廣場三排房屋的正面（佈景擺放用） */
+  private readonly plazaFronts: PlazaFront[] = [];
   /** triangles：主相機可見；reflectTriangles：反射低模；shadowTriangles：陰影投影體 */
-  readonly stats = { triangles: 0, reflectTriangles: 0, shadowTriangles: 0, meshes: 0, houses: 0 };
+  readonly stats = { triangles: 0, reflectTriangles: 0, shadowTriangles: 0, meshes: 0, houses: 0, propTriangles: 0, propMeshes: 0 };
 
   private readonly batches = new Map<string, BatchEntry>();
   private readonly shadowProxies = new Map<RegionName, ShadowProxyBatch>();
@@ -93,8 +99,22 @@ export class JiangnanLevel {
 
   /** 載入貼圖並建立材質（需在 build 之前完成） */
   async load(renderer: WebGLRenderer, anisotropy: number, sunDir: Vector3, sunColor: Color, onProgress: (p: number) => void): Promise<void> {
-    const lib = await loadTextureLibrary(renderer, anisotropy, (done, total) => onProgress(done / total));
+    // 場景貼圖與道具模型並行載入；進度各佔一半
+    let texP = 0;
+    let propP = 0;
+    const report = (): void => onProgress((texP + propP) / 2);
+    const [lib, props] = await Promise.all([
+      loadTextureLibrary(renderer, anisotropy, (done, total) => {
+        texP = done / total;
+        report();
+      }),
+      loadPropLibrary(renderer, anisotropy, (done, total) => {
+        propP = done / total;
+        report();
+      }),
+    ]);
     this.materials = createKitMaterials(lib, sunDir, sunColor);
+    this.props = props;
   }
 
   private batch(name: string, layer: number, cast: (key: string) => boolean): GeoBatch {
@@ -146,6 +166,7 @@ export class JiangnanLevel {
     this.buildGreenery();
     this.buildBoats();
     this.buildGroundColliders();
+    this.buildProps();
 
     for (const [name, e] of this.batches) {
       const meshes = e.batch.build(mats, (key) => ({ cast: e.cast(key), receive: key !== 'glow' }));
@@ -227,21 +248,21 @@ export class JiangnanLevel {
     for (const [i, w] of [9.1, 7.8, 9.8, 8.3, 9.6, 7.4].entries()) {
       const d = 9.4 + rnd() * 1.2;
       const set = (rnd() - 0.5) * 0.4;
-      this.house('arenaE', { width: w, depth: d, ground: 'shop', lanterns: true, ...style(i, 100 + i) }, trs(ARENA.x1 + d / 2 + set, 0, z + w / 2, -Math.PI / 2));
+      this.house('arenaE', { width: w, depth: d, ground: 'shop', lanterns: true, ...style(i, 100 + i) }, trs(ARENA.x1 + d / 2 + set, 0, z + w / 2, -Math.PI / 2), { row: 'E', index: i });
       z += w;
     }
     // 北排：店面朝南（+Z），由西到東（最東一間補住東北角）
     let x = ARENA.x0;
     for (const [i, w] of [8.6, 7.4, 9.2, 7.0, 7.8].entries()) {
       const d = 9 + rnd() * 1.5;
-      this.house('arenaN', { width: w, depth: d, ground: i === 0 ? 'wall' : 'shop', lanterns: i !== 0, ...style(i + 1, 200 + i) }, trs(x + w / 2, 0, ARENA.z0 - d / 2, 0));
+      this.house('arenaN', { width: w, depth: d, ground: i === 0 ? 'wall' : 'shop', lanterns: i !== 0, ...style(i + 1, 200 + i) }, trs(x + w / 2, 0, ARENA.z0 - d / 2, 0), { row: 'N', index: i });
       x += w;
     }
     // 南排：朝北（−Z）
     x = ARENA.x0;
     for (const [i, w] of [7.6, 9.4, 8.2, 7.0, 7.8].entries()) {
       const d = 9 + rnd() * 1.5;
-      this.house('arenaS', { width: w, depth: d, ground: i % 2 === 0 ? 'shop' : 'wall', lanterns: true, ...style(i + 2, 300 + i) }, trs(x + w / 2, 0, ARENA.z1 + d / 2, Math.PI));
+      this.house('arenaS', { width: w, depth: d, ground: i % 2 === 0 ? 'shop' : 'wall', lanterns: true, ...style(i + 2, 300 + i) }, trs(x + w / 2, 0, ARENA.z1 + d / 2, Math.PI), { row: 'S', index: i });
       x += w;
     }
   }
@@ -340,7 +361,7 @@ export class JiangnanLevel {
     const g = this.region('ground');
     for (const [i, [z, h]] of ([[-15.5, 7.6], [-3, 8.4], [9.5, 7.2]] as const).entries()) {
       const w = buildWillow(g, {
-        base: new Vector3(CANAL_E + 1.6, 0, z), leanAngle: Math.PI + (i - 1) * 0.25, lean: 1.4, height: h, strands: 210, seed: 61 + i, minY: WATER_LEVEL + 0.4,
+        base: new Vector3(CANAL_E + 1.6, 0, z), leanAngle: Math.PI + (i - 1) * 0.25, lean: 1.4, height: h, strands: 620, seed: 61 + i, minY: WATER_LEVEL + 0.4,
       });
       this.fixedCylinder(w.trunkBase.clone().setY(1.5), w.trunkRadius, 1.5);
       // 樹根處的方形樹池：四條青石圍邊
@@ -350,7 +371,7 @@ export class JiangnanLevel {
       }
     }
     // 北面第二座橋旁的巷口
-    buildWillow(this.region('vistaN'), { base: new Vector3(CANAL_E + 1.4, 0, BRIDGE2_Z + 2.4), leanAngle: Math.PI, lean: 1.2, height: 7, strands: 150, seed: 71, minY: WATER_LEVEL + 0.4 });
+    buildWillow(this.region('vistaN'), { base: new Vector3(CANAL_E + 1.4, 0, BRIDGE2_Z + 2.4), leanAngle: Math.PI, lean: 1.2, height: 7, strands: 420, seed: 71, minY: WATER_LEVEL + 0.4 });
   }
 
   // ───────────────────────── 船 ─────────────────────────
@@ -368,8 +389,22 @@ export class JiangnanLevel {
 
   // ───────────────────────── 共用 ─────────────────────────
 
-  private house(region: RegionName, spec: HouseLayout, m: Matrix4): void {
+  // ───────────────────────── 道具佈景 ─────────────────────────
+
+  private buildProps(): void {
+    if (!this.props) throw new Error('JiangnanLevel.buildProps 前必須先 load()');
+    const set = new PropSet();
+    dressPlaza(this.props, this.plazaFronts, set);
+    const r = set.build(this.props);
+    this.root.add(r.group);
+    for (const c of r.colliders) this.orientedBox(c);
+    this.stats.propTriangles = r.triangles;
+    this.stats.propMeshes = r.group.children.length;
+  }
+
+  private house(region: RegionName, spec: HouseLayout, m: Matrix4, plaza?: Pick<PlazaFront, 'row' | 'index'>): void {
     const r = this.structure(region, (sink, detail) => buildHouse(sink, { ...spec, detail }, m));
+    if (plaza) this.plazaFronts.push({ ...r.front, ...plaza });
     this.lanternPositions.push(...r.lights);
     this.stats.houses++;
     const c = r.collider;
