@@ -52,6 +52,18 @@ export interface HouseFront {
    * floorY：店內地面高、top：天花高（相對房屋地面）；counter：櫃台佔用範圍 [u0, u1, v0, v1]（近景才有）
    */
   openBays: { u0: number; u1: number; ua: number; ub: number; vOpen: number; depth: number; floorY: number; top: number; counter: [number, number, number, number] | null }[];
+  storeys: 1 | 2;
+  /** 店面額枋（門楣大樑）底面高度：豎招挑木、布篷上緣掛在這裏；粉牆房屋為 null */
+  lintelY: number | null;
+  /**
+   * 店招位置（店面才有）：y = 匾額下緣、v = 匾額背面離正面牆線、maxH = 可用高度。
+   * 兩層有腰簷：掛在腰簷上方二樓裙板前；兩層粉牆：二樓窗下；單層：簷下封檐板前。
+   */
+  plaque: { y: number; v: number; maxH: number } | null;
+  /** 石庫門（粉牆一樓才有）：門寬、門高、石門楣正面與門扇正面的 v */
+  door: { w: number; h: number; lintelV: number; leafV: number } | null;
+  /** 二樓窗（晾衣竹竿由此伸出）：x 沿立面、sill 窗台高、v 窗面 */
+  upperWindows: { x: number; sill: number; v: number }[];
 }
 
 const H1 = 3.3; // 一樓高
@@ -60,6 +72,8 @@ const WALL_T = 0.3; // 山牆厚
 const FRONT_T = 0.24; // 前後牆厚
 const PLINTH = 0.45; // 石勒腳高
 const OVERHANG = 0.75;
+const WALL_DOOR_W = 1.3; // 石庫門寬
+const WALL_DOOR_H = 2.35; // 石庫門高
 const COL_TINT: [number, number, number] = [0.55, 0.4, 0.32];
 
 interface Opening {
@@ -288,6 +302,20 @@ export function buildHouse(target: GeoSink, spec: HouseSpec, m: Matrix4): HouseR
       u0: b.x0, u1: b.x1, ua: b.xa, ub: b.xb, vOpen: b.zOpen - D / 2, depth: b.depth, floorY: b.floorY, top: b.top,
       counter: b.counter ? [b.counter[0], b.counter[1], b.counter[2] - D / 2, b.counter[3] - D / 2] : null,
     })),
+    storeys: spec.storeys,
+    lintelY: spec.ground === 'shop' ? H1 - 0.35 : null,
+    plaque: spec.ground !== 'shop' ? null
+      : spec.storeys === 1 ? { y: H1 + 0.03, v: -0.11, maxH: eaveH - H1 - 0.07 }
+        : spec.upper === 'lattice' ? { y: H1 + 0.45, v: -0.07, maxH: 0.5 }
+          : { y: H1 + 0.3, v: -0.09, maxH: 0.5 },
+    door: spec.ground === 'wall' ? { w: WALL_DOOR_W, h: WALL_DOOR_H, lintelV: 0.11, leafV: -0.13 } : null,
+    upperWindows: spec.storeys === 1 ? [] : colXs.slice(1).map((x, i) => {
+      const cx = (x + (colXs[i] ?? 0)) / 2;
+      // 與 buildUpperLattice／buildWallFront／店面二樓粉牆窗的尺寸一致
+      if (spec.upper === 'lattice') return { x: cx, sill: H1 + 1.11, v: -0.21 };
+      if (spec.ground === 'shop') return { x: cx, sill: H1 + 0.9, v: -0.12 };
+      return { x: cx, sill: H1 + 0.8, v: 0 };
+    }),
   };
   return { lights, collider: { center, half: new Vector3(W / 2, eaveH / 2, D / 2 + 0.25), rotY }, eaveHeight: eaveH, front };
 }
@@ -343,8 +371,8 @@ function buildWallFront(
   innerW: number, bayW: number, bays: number, D: number, eaveH: number, g0: number, groundShade: VertexShade,
 ): void {
   const { add, cb, rnd } = ctx;
-  const doorW = 1.3;
-  const doorH = 2.35;
+  const doorW = WALL_DOOR_W;
+  const doorH = WALL_DOOR_H;
   const openings: Opening[] = [{ x0: innerW / 2 - doorW / 2, x1: innerW / 2 + doorW / 2, y0: PLINTH, y1: doorH }];
   const windows: Opening[] = [];
   if (innerW > 5) {

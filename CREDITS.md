@@ -67,6 +67,17 @@
 
 授權：[CC0 1.0](https://polyhaven.com/license)（公眾領域，可商用，毋須標註；此處仍列出以示尊重）。
 
+## 字型（SIL Open Font License 1.1）
+
+只在離線烘焙招牌、對聯、布旗貼圖時使用（`tools/assets/build-signs.mjs`），字型檔本身不隨遊戲發佈；遊戲內只有烘焙後的貼圖。OFL 允許商用，烘焙出的圖像不受字型授權限制。
+
+| 字型 | 版權 | 用途 | 來源 |
+| --- | --- | --- | --- |
+| LXGW WenKai TC（霞鶩文楷 TC）Bold | Copyright 2024 The LXGW WenKai Project Authors | 匾額、豎招、對聯、福字 | https://github.com/google/fonts/tree/main/ofl/lxgwwenkaitc |
+| Ma Shan Zheng（馬善政楷書）Regular | Copyright 2018 The Ma Shan Zheng Project Authors | 酒旗、茶幌、米幌的大字 | https://github.com/google/fonts/tree/main/ofl/mashanzheng |
+
+授權全文：[SIL OFL 1.1](https://openfontlicense.org)（`npm run assets:fetch` 會一併下載到 `assets-src/fonts/*/OFL.txt`）。
+
 ## 程式庫
 
 | 名稱 | 授權 | 用途 |
@@ -81,6 +92,7 @@
 | glTF Transform（開發工具） | MIT | 離線處理道具模型 |
 | meshoptimizer | MIT | 模型簡化與壓縮（執行期解碼器隨 three.js 附帶） |
 | sharp（開發工具） | Apache-2.0 | 離線影像處理 |
+| @napi-rs/canvas（開發工具） | MIT | 離線繪製招牌與布料貼圖 |
 
 ## 概念圖
 
@@ -89,3 +101,5 @@
 ## 程序化內容
 
 場景建築與道具的幾何、以及部分貼圖（窗格、紙窗、瓦片細節等）由本專案程式碼生成，不使用外部素材；陸續加入時於此補充說明。
+
+- 招牌與布料圖集（`public/assets/tex/signs_*.ktx2`、`cloth_albedo.ktx2`）：`tools/assets/build-signs.mjs` 依 `src/data/signage.json` 以程序生成木紋、漆面龜裂、金箔剝落、石材、布紋、藍印花布等質感，文字以上列 OFL 字型書寫。店號、對聯均為虛構或傳統吉祥語，不指涉任何真實商號。

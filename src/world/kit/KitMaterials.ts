@@ -4,14 +4,15 @@ import {
 } from 'three';
 import { addShaderPatch } from '../../render/ShaderPatches';
 import { windUniforms } from '../Wind';
-import type { TextureLibrary } from './TextureLibrary';
+import type { SignageTextures, TextureLibrary } from './TextureLibrary';
 
 /** 江南場景材質鍵 */
 export type KitMatKey =
   | 'plaster' | 'bluestone' | 'stone' | 'woodDark' | 'woodWeathered' | 'bark'
   | 'roof' | 'roofFlat' | 'ridge'
   | 'lattice' | 'glow' | 'iron' | 'ceramic'
-  | 'willow' | 'mat' | 'boatWood' | 'interior';
+  | 'willow' | 'mat' | 'boatWood' | 'interior'
+  | 'sign' | 'cloth';
 
 /** 每種材質貼圖覆蓋的公尺數（GeoBatch 以此換算 UV） */
 export const KIT_TILES: Record<KitMatKey, number> = {
@@ -32,6 +33,9 @@ export const KIT_TILES: Record<KitMatKey, number> = {
   mat: 0.5,
   boatWood: 1.6,
   interior: 1.4,
+  // 圖集：UV 直接是圖集座標
+  sign: 1,
+  cloth: 1,
 };
 
 /** 水面高度（公尺），石材在此附近有濕痕與青苔 */
@@ -555,6 +559,45 @@ uniform vec3 kSunCol;`)
   };
 }
 
+/**
+ * 布料風動（酒旗、晾曬衣物、布篷）。aux.x = 擺動權重（約為距綁住處的公尺數），aux.y = 相位（0..1）。
+ * 位移沿布面法線（布被風吹得一鼓一鼓），兩個不同方向、頻率的波疊加成不規則的飄動，
+ * 再加上順風（+x，與柳條相同的西風）的少許偏移；陣風節奏與柳條共用，整個場景的風一致。
+ * 片段：逆光時透出布色（薄布透光）。
+ */
+function clothPatch(sunDir: Vector3, sunColor: Color) {
+  return (shader: WebGLProgramParametersWithUniforms): void => {
+    shader.uniforms.uTime = windUniforms.uTime;
+    shader.uniforms.uWindStrength = windUniforms.uWindStrength;
+    shader.uniforms.kSunDir = { value: sunDir };
+    shader.uniforms.kSunCol = { value: sunColor };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+uniform float uTime;
+uniform float uWindStrength;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+{
+  float cW = min(aux.x, 2.0);
+  float cPh = aux.y * 6.2832;
+  float cGust = 0.55 + 0.45 * sin(uTime * 0.37 + transformed.x * 0.05);
+  float cWave = sin(uTime * 2.3 + cPh + dot(transformed, vec3(1.9, 1.4, 1.7)));
+  float cWave2 = sin(uTime * 1.35 + cPh * 1.7 + dot(transformed, vec3(-0.8, 2.2, 0.6)));
+  float cAmp = cW * 0.075 * cGust * uWindStrength;
+  transformed += normalize(objectNormal) * (cWave * 0.7 + cWave2 * 0.3) * cAmp;
+  transformed.x += cAmp * 0.4;
+}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform vec3 kSunDir;
+uniform vec3 kSunCol;`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+{
+  float kBack = pow(max(dot(normalize(vKitW - cameraPosition), kSunDir), 0.0), 3.0);
+  totalEmissiveRadiance += diffuseColor.rgb * kSunCol * kBack * 0.4;
+}`);
+  };
+}
+
 // ───────────────────────── 建立材質 ─────────────────────────
 
 function pbr(set: TextureLibrary[keyof TextureLibrary], opts: { color?: Color; roughness?: number; normalScale?: number } = {}): MeshStandardMaterial {
@@ -578,7 +621,7 @@ function pbr(set: TextureLibrary[keyof TextureLibrary], opts: { color?: Color; r
  * 建立江南場景全部材質。sunDir／sunColor 供柳葉逆光透光使用。
  * 每種 shader 修補組合必須有獨立的 cacheKey，否則 three.js 會誤用同一個 program。
  */
-export function createKitMaterials(lib: TextureLibrary, sunDir: Vector3, sunColor: Color): Record<KitMatKey, Material> {
+export function createKitMaterials(lib: TextureLibrary, signage: SignageTextures, sunDir: Vector3, sunColor: Color): Record<KitMatKey, Material> {
   const flat = flatNormal();
   const lattice = createLattice();
   const weave = createMatWeave();
@@ -666,6 +709,28 @@ diffuseColor.rgb *= 0.12;`,
     );
   }, 'kit-interior');
 
+  // 招牌：ARM 圖集的 B 通道標出金字（金屬度 1），其餘為木、漆、石（金屬度 0）
+  const sign = new MeshStandardMaterial({
+    map: signage.sign.albedo,
+    normalMap: signage.sign.normal,
+    roughnessMap: signage.sign.arm,
+    metalnessMap: signage.sign.arm,
+    aoMap: signage.sign.arm,
+    aoMapIntensity: 0.8,
+    roughness: 1,
+    metalness: 1,
+    vertexColors: true,
+  });
+
+  // 布料：alpha 裁出衣物輪廓；雙面
+  const cloth = new MeshStandardMaterial({
+    map: signage.cloth, alphaTest: 0.5, side: DoubleSide, roughness: 0.9, metalness: 0, vertexColors: true,
+  });
+  addShaderPatch(cloth, (sh) => {
+    patchVertexCommon(sh, true);
+    clothPatch(sunDir, sunColor)(sh);
+  }, 'kit-cloth');
+
   // 燈籠與店內暖光（遠景低模）：不受光照的 HDR 顏色，全部寫在頂點色（燈身中段亮、竹骨暗；店內近光源處亮），交給 bloom 發光
   const glow = new MeshBasicMaterial({ color: new Color(1, 1, 1), vertexColors: true });
 
@@ -689,5 +754,7 @@ diffuseColor.rgb *= 0.12;`,
     mat,
     boatWood,
     interior,
+    sign,
+    cloth,
   };
 }

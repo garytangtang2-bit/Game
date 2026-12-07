@@ -14,6 +14,7 @@ import { createKitMaterials, KIT_TILES, WATER_LEVEL, type KitMatKey } from './ki
 import { loadTextureLibrary } from './kit/TextureLibrary';
 import { buildWillow } from './kit/Willow';
 import { dressPlaza, type PlazaFront } from './props/Dressing';
+import { dressFront, type KeyedFront, type SignageColliders } from './props/Shopfronts';
 import { loadPropLibrary, type PropLibrary } from './props/PropLibrary';
 import { PropSet } from './props/PropSet';
 import { mulberry32 } from './Noise';
@@ -48,9 +49,9 @@ const BRIDGE_W = 3.6;
 /** 房屋版面（精細度由區域決定） */
 type HouseLayout = Omit<HouseSpec, 'detail'>;
 
-const NO_CAST = new Set<string>(['glow', 'lattice', 'iron', 'ceramic']);
+const NO_CAST = new Set<string>(['glow', 'lattice', 'iron', 'ceramic', 'sign']);
 /** 會在 shader 裡擺動的材質：靜態投影體跟不上動畫，保留各自網格投影 */
-const ANIMATED = new Set<string>(['willow', 'boatWood', 'mat']);
+const ANIMATED = new Set<string>(['willow', 'boatWood', 'mat', 'cloth']);
 
 type RegionName = 'ground' | 'arenaE' | 'arenaN' | 'arenaS' | 'farBank' | 'vistaN' | 'vistaS';
 
@@ -87,6 +88,8 @@ export class JiangnanLevel {
   props: PropLibrary | null = null;
   /** 廣場三排房屋的正面（佈景擺放用） */
   private readonly plazaFronts: PlazaFront[] = [];
+  /** 所有精細區房屋的正面（招牌、對聯、晾衣竿） */
+  private readonly keyedFronts: { region: RegionName; front: KeyedFront }[] = [];
   /** triangles：主相機可見；reflectTriangles：反射低模；shadowTriangles：陰影投影體 */
   readonly stats = { triangles: 0, reflectTriangles: 0, shadowTriangles: 0, meshes: 0, houses: 0, propTriangles: 0, propMeshes: 0 };
 
@@ -103,7 +106,7 @@ export class JiangnanLevel {
     let texP = 0;
     let propP = 0;
     const report = (): void => onProgress((texP + propP) / 2);
-    const [lib, props] = await Promise.all([
+    const [tex, props] = await Promise.all([
       loadTextureLibrary(renderer, anisotropy, (done, total) => {
         texP = done / total;
         report();
@@ -113,7 +116,7 @@ export class JiangnanLevel {
         report();
       }),
     ]);
-    this.materials = createKitMaterials(lib, sunDir, sunColor);
+    this.materials = createKitMaterials(tex.sets, tex.signage, sunDir, sunColor);
     this.props = props;
   }
 
@@ -167,6 +170,7 @@ export class JiangnanLevel {
     this.buildBoats();
     this.buildGroundColliders();
     this.buildProps();
+    this.buildSignage();
 
     for (const [name, e] of this.batches) {
       const meshes = e.batch.build(mats, (key) => ({ cast: e.cast(key), receive: key !== 'glow' }));
@@ -283,7 +287,7 @@ export class JiangnanLevel {
         this.house('farBank', {
           width: w, depth: d, storeys, ground: 'wall', upper: idx % 2 === 0 ? 'lattice' : 'wall', gable: idx % 2 === 0 ? 'horse' : 'plain',
           waistEave: idx % 2 === 0, lanterns: idx % 2 === 1, seed: 400 + idx,
-        }, trs(front - d / 2, 0, z + w / 2, Math.PI / 2));
+        }, trs(front - d / 2, 0, z + w / 2, Math.PI / 2), undefined, `F${idx}`);
         z += w;
         idx++;
       }
@@ -402,9 +406,25 @@ export class JiangnanLevel {
     this.stats.propMeshes = r.group.children.length;
   }
 
-  private house(region: RegionName, spec: HouseLayout, m: Matrix4, plaza?: Pick<PlazaFront, 'row' | 'index'>): void {
+  /**
+   * 招牌、酒旗、布篷、對聯、晾衣竿。放在共用圖層（水面倒影也看得到）；
+   * 竹竿、木挑等靜態部分進該區的陰影投影體，布料隨風擺動，用自身網格投影。
+   */
+  private buildSignage(): void {
+    const out: SignageColliders = { cylinders: [], boxes: [] };
+    for (const { region, front } of this.keyedFronts) {
+      const sink = new TeeSink([this.batch(`${region}~signs`, LAYER_SHARED, (key) => ANIMATED.has(key)), this.shadowProxy(region)]);
+      dressFront(front, sink, out);
+    }
+    for (const c of out.cylinders) this.fixedCylinder(c.center, c.radius, c.halfHeight);
+    for (const b of out.boxes) this.fixedBox(b.center, b.half, b.rotation);
+  }
+
+  private house(region: RegionName, spec: HouseLayout, m: Matrix4, plaza?: Pick<PlazaFront, 'row' | 'index'>, key?: string): void {
     const r = this.structure(region, (sink, detail) => buildHouse(sink, { ...spec, detail }, m));
     if (plaza) this.plazaFronts.push({ ...r.front, ...plaza });
+    const k = key ?? (plaza ? `${plaza.row}${plaza.index}` : null);
+    if (k) this.keyedFronts.push({ region, front: { ...r.front, key: k } });
     this.lanternPositions.push(...r.lights);
     this.stats.houses++;
     const c = r.collider;

@@ -1,0 +1,58 @@
+{
+  "_comment": "招牌與佈料貼圖排版（tools/assets/build-signs.mjs 烘焙、src/world/kit/Signage.ts 使用）。rect = [x, y, w, h] 像素，原點在左上。店名皆為虛構。",
+  "signAtlas": 2048,
+  "clothAtlas": 2048,
+  "plaques": [
+    { "id": "tea", "text": "聽雨軒", "style": "black", "note": "乙亥秋月", "rect": [0, 0, 1024, 256] },
+    { "id": "pottery", "text": "陶然窯貨", "style": "wood", "note": "丙子春", "rect": [1024, 0, 1024, 256] },
+    { "id": "veg", "text": "四時鮮蔬", "style": "green", "rect": [0, 256, 1024, 256] },
+    { "id": "fruit", "text": "南北鮮果", "style": "red", "rect": [1024, 256, 1024, 256] },
+    { "id": "furniture", "text": "巧木齋", "style": "wood", "note": "甲戌冬", "rect": [0, 512, 1024, 256] },
+    { "id": "wine", "text": "醉月酒坊", "style": "black", "note": "百年老號", "rect": [1024, 512, 1024, 256] },
+    { "id": "rice", "text": "豐年米行", "style": "wood", "rect": [0, 768, 1024, 256] },
+    { "id": "cloth", "text": "雲錦布莊", "style": "green", "note": "丁丑夏", "rect": [1024, 768, 1024, 256] },
+    { "id": "pharmacy", "text": "濟世堂", "style": "black", "note": "懸壺濟世", "rect": [0, 1024, 1024, 256] },
+    { "id": "grocery", "text": "萬和雜貨", "style": "red", "rect": [1024, 1024, 1024, 256] },
+    { "id": "stone1", "text": "耕讀傳家", "style": "stone", "rect": [0, 1280, 1024, 256] },
+    { "id": "stone2", "text": "竹苞松茂", "style": "stone", "rect": [1024, 1280, 1024, 256] }
+  ],
+  "boards": [
+    { "id": "tea", "text": "上等名茶", "style": "red", "rect": [0, 1536, 128, 512] },
+    { "id": "wine", "text": "陳年花雕", "style": "black", "rect": [128, 1536, 128, 512] },
+    { "id": "veg", "text": "時新蔬菜", "style": "white", "rect": [256, 1536, 128, 512] },
+    { "id": "fruit", "text": "四時鮮果", "style": "white", "rect": [384, 1536, 128, 512] },
+    { "id": "furniture", "text": "精製木器", "style": "wood", "rect": [512, 1536, 128, 512] },
+    { "id": "pottery", "text": "各色瓷器", "style": "black", "rect": [640, 1536, 128, 512] },
+    { "id": "pharmacy", "text": "道地藥材", "style": "black", "rect": [768, 1536, 128, 512] },
+    { "id": "cloth", "text": "綾羅綢緞", "style": "red", "rect": [896, 1536, 128, 512] },
+    { "id": "honest", "text": "童叟無欺", "style": "white", "rect": [1024, 1536, 128, 512] },
+    { "id": "grocery", "text": "南北雜貨", "style": "wood", "rect": [1152, 1536, 128, 512] },
+    { "id": "rice", "text": "白米雜糧", "style": "white", "rect": [1280, 1536, 128, 512] },
+    { "id": "wine2", "text": "美酒佳釀", "style": "red", "rect": [1408, 1536, 128, 512] },
+    { "id": "tea2", "text": "清茶細點", "style": "black", "rect": [1536, 1536, 128, 512] },
+    { "id": "genuine", "text": "貨真價實", "style": "wood", "rect": [1664, 1536, 128, 512] },
+    { "id": "own", "text": "本號自造", "style": "black", "rect": [1792, 1536, 128, 512] },
+    { "id": "bulk", "text": "零沽批發", "style": "white", "rect": [1920, 1536, 128, 512] }
+  ],
+  "banners": [
+    { "id": "wine", "text": "酒", "style": "cream", "rect": [0, 0, 320, 1024] },
+    { "id": "tea", "text": "茶", "style": "indigo", "rect": [320, 0, 320, 1024] },
+    { "id": "rice", "text": "米", "style": "ochre", "rect": [640, 0, 320, 1024] }
+  ],
+  "couplets": [
+    { "id": "a", "right": "天增歲月人增壽", "left": "春滿乾坤福滿門", "top": "四季平安", "rightRect": [960, 0, 128, 1024], "leftRect": [1088, 0, 128, 1024], "topRect": [1472, 0, 512, 128] },
+    { "id": "b", "right": "門迎百福福星照", "left": "戶納千祥祥雲開", "top": "萬象更新", "rightRect": [1216, 0, 128, 1024], "leftRect": [1344, 0, 128, 1024], "topRect": [1472, 128, 512, 128] }
+  ],
+  "fu": { "text": "福", "rect": [1472, 256, 256, 256] },
+  "laundry": [
+    { "id": "indigoA", "kind": "printBlue", "rect": [0, 1024, 512, 512] },
+    { "id": "indigoB", "kind": "printWhite", "rect": [512, 1024, 512, 512] },
+    { "id": "shirtBlue", "kind": "shirt", "color": [60, 78, 112], "rect": [1024, 1024, 512, 512] },
+    { "id": "shirtWhite", "kind": "shirt", "color": [206, 200, 184], "rect": [1536, 1024, 512, 512] },
+    { "id": "trousersDark", "kind": "trousers", "color": [38, 38, 48], "rect": [0, 1536, 256, 512] },
+    { "id": "trousersGrey", "kind": "trousers", "color": [116, 108, 96], "rect": [256, 1536, 256, 512] },
+    { "id": "towel", "kind": "towel", "color": [218, 214, 202], "rect": [512, 1536, 256, 512] },
+    { "id": "redCloth", "kind": "plain", "color": [150, 46, 38], "rect": [768, 1536, 256, 512] }
+  ],
+  "awning": { "rect": [1024, 1536, 1024, 512] }
+}

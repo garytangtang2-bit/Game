@@ -1,4 +1,4 @@
-import { RepeatWrapping, type Texture, type WebGLRenderer } from 'three';
+import { ClampToEdgeWrapping, RepeatWrapping, type Texture, type WebGLRenderer, type Wrapping } from 'three';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 
 /** 與 tools/assets/manifest.mjs 的 name 對應 */
@@ -16,6 +16,13 @@ export interface TexSet {
 
 export type TextureLibrary = Record<TexSetName, TexSet>;
 
+/** 自製招牌與布料圖集（tools/assets/build-signs.mjs 烘焙），不重複平鋪 */
+export interface SignageTextures {
+  sign: TexSet;
+  /** 布料顏色 + alpha 輪廓（衣物、酒旗、對聯） */
+  cloth: Texture;
+}
+
 /**
  * 載入全部 KTX2 PBR 貼圖。Basis 轉碼器會依 GPU 選擇最佳壓縮格式
  * （M1／Safari：ASTC；其餘：BC7／ETC2），GPU 記憶體約為未壓縮的 1/4–1/8。
@@ -24,14 +31,15 @@ export async function loadTextureLibrary(
   renderer: WebGLRenderer,
   anisotropy: number,
   onProgress: (done: number, total: number) => void,
-): Promise<TextureLibrary> {
+): Promise<{ sets: TextureLibrary; signage: SignageTextures }> {
   const loader = new KTX2Loader().setTranscoderPath('./basis/').detectSupport(renderer);
-  const total = TEXTURE_SET_NAMES.length * 3;
+  const total = TEXTURE_SET_NAMES.length * 3 + 4;
   let done = 0;
-  const load = async (file: string): Promise<Texture> => {
+  const load = async (file: string, wrap: Wrapping = RepeatWrapping): Promise<Texture> => {
     const t = await loader.loadAsync(`./assets/tex/${file}.ktx2`);
-    t.wrapS = RepeatWrapping;
-    t.wrapT = RepeatWrapping;
+    // 圖集不可平鋪：邊緣夾住，避免取樣到圖的另一邊
+    t.wrapS = wrap;
+    t.wrapT = wrap;
     t.anisotropy = anisotropy;
     done++;
     onProgress(done, total);
@@ -43,7 +51,11 @@ export async function loadTextureLibrary(
       return [name, { albedo, normal, arm }];
     }),
   );
+  const [signAlbedo, signNormal, signArm, cloth] = await Promise.all(
+    ['signs_albedo', 'signs_normal', 'signs_arm', 'cloth_albedo'].map((f) => load(f, ClampToEdgeWrapping)),
+  );
   loader.dispose();
-  const lib = Object.fromEntries(entries) as TextureLibrary;
-  return lib;
+  if (!signAlbedo || !signNormal || !signArm || !cloth) throw new Error('招牌圖集載入失敗');
+  const sets = Object.fromEntries(entries) as TextureLibrary;
+  return { sets, signage: { sign: { albedo: signAlbedo, normal: signNormal, arm: signArm }, cloth } };
 }
