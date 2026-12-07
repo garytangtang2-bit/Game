@@ -29,6 +29,7 @@ from mathutils import Matrix, Quaternion, Vector  # noqa: E402
 
 import attire  # noqa: E402
 import fabric  # noqa: E402
+import trims  # noqa: E402
 import garment  # noqa: E402
 import kit  # noqa: E402
 import mhdata  # noqa: E402
@@ -446,6 +447,24 @@ def robe_textures(rb: bpy.types.Object, occluders: list[bpy.types.Object]) -> di
     return out
 
 
+def trim_textures(sash: bpy.types.Object) -> dict[str, dict[str, Path]]:
+    """交領、腰封貼圖；腰封以實際周長換算，菱格才不會被拉長"""
+    P = np.array([v.co for v in sash.data.vertices])
+    mid = P[np.abs(P[:, 2] - np.median(P[:, 2])) < 0.004]
+    cy = float(mid[:, 1].mean())
+    ang = np.arctan2(mid[:, 0], -(mid[:, 1] - cy))
+    ring = mid[np.argsort(ang)]
+    circ = float(np.linalg.norm(np.diff(np.vstack([ring, ring[:1]]), axis=0), axis=1).sum())
+    key = hashlib.sha1((inspect.getsource(trims) + f'{circ:.3f}').encode()).hexdigest()[:12]
+    d = OUT / 'tex' / f'trims_{key}'
+    names = {'Collar': 'collar', 'Sash': 'sash'}
+    paths = {n: {k: d / f'{f}_{k}.png' for k in ('albedo', 'normal', 'arm')} for n, f in names.items()}
+    if all(p.exists() for t in paths.values() for p in t.values()):
+        return paths
+    print(f'  交領、腰封貼圖（腰圍 {circ:.3f} m）')
+    return trims.build(d, circ)
+
+
 def _gltf_output_group() -> bpy.types.NodeTree:
     """glTF 匯出器認得的自訂節點群組：接上 Occlusion 才會輸出 AO 貼圖"""
     grp = bpy.data.node_groups.get('glTF Material Output')
@@ -558,6 +577,8 @@ def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
         o.name = m if m != 'Eye' else o.name
         material(o, m)
     textured_material(rb, 'Robe', tex, sheen=0.35)
+    for o, (name, t) in zip((collar, sash), trim_textures(sash).items()):
+        textured_material(o, name, t, sheen=0.3 if name == 'Collar' else 0.15)
     return arm, [body, *eyes, *garments], rigging.spring_config(chains, arm)
 
 

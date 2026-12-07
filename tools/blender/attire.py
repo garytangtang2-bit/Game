@@ -154,7 +154,7 @@ def sash(robe: bpy.types.Object, z0: float = 0.952, z1: float = 1.078, n_theta: 
             a = th[j % n_theta]
             rr = r[j % n_theta] + dr
             P.append((math.sin(a) * rr, cy - math.cos(a) * rr, z))
-            uv.append((j / n_theta, k / (len(zp) - 1)))
+            uv.append((j / n_theta, (z - zp[0]) / (zp[-1] - zp[0])))   # v 按實際高度線性分配，織紋不變形
     faces = _grid_faces(len(zp), n_theta + 1)
     obj = _mesh('Sash', np.asarray(P), faces, np.asarray(uv))
     # 法線朝外：圓周方向 × 向上
