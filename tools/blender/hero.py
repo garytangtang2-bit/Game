@@ -28,6 +28,7 @@ import numpy as np  # noqa: E402
 from mathutils import Matrix, Quaternion, Vector  # noqa: E402
 
 import attire  # noqa: E402
+import fabric  # noqa: E402
 import garment  # noqa: E402
 import kit  # noqa: E402
 import mhdata  # noqa: E402
@@ -194,13 +195,16 @@ def build_eyes(arm: bpy.types.Object, info: dict) -> list[bpy.types.Object]:
 ROBE = garment.RobeSpec()
 
 
-def robe(body: bpy.types.Object, arm: bpy.types.Object) -> garment.SimResult:
+def robe_key() -> str:
     """快取鍵 = 模擬相關程式碼 + 尺寸 + 身形參數；任何一項改動都會重跑模擬"""
     src = ''.join(inspect.getsource(f) for f in (
         garment.build_robe, garment.robe_segments, garment.triangulate, garment.catmull, garment.cloth_modifier,
         garment.pin_to_arms, garment.tpose_keys, garment.relax, garment.push_out, garment.simulate))
-    key = hashlib.sha1((src + repr(ROBE) + repr(BODY) + repr(FACE) + repr(STATURE)).encode()).hexdigest()[:12]
-    path = OUT / 'cache' / f'robe_{key}.npz'
+    return hashlib.sha1((src + repr(ROBE) + repr(BODY) + repr(FACE) + repr(STATURE)).encode()).hexdigest()[:12]
+
+
+def robe(body: bpy.types.Object, arm: bpy.types.Object) -> garment.SimResult:
+    path = OUT / 'cache' / f'robe_{robe_key()}.npz'
     if path.exists():
         print(f'  外袍：讀快取 {path.name}')
         return garment.load_result(path)
@@ -418,10 +422,71 @@ def material(obj: bpy.types.Object, name: str) -> None:
         bsdf = m.node_tree.nodes['Principled BSDF']
         bsdf.inputs['Base Color'].default_value = (*COLORS[name], 1)
         bsdf.inputs['Roughness'].default_value = 0.7
+        # 封閉的網格單面即可（背面永遠被正面擋住，雙面只是白畫）；布片類維持雙面
+        m.use_backface_culling = name in ('Skin', 'Eye', 'Boots')
     obj.data.materials.clear()
     obj.data.materials.append(m)
     for p in obj.data.polygons:
         p.use_smooth = True
+
+
+def robe_textures(rb: bpy.types.Object, occluders: list[bpy.types.Object]) -> dict[str, Path]:
+    """外袍貼圖（繪製 + 高模烘焙）；快取鍵 = 外袍形狀 + fabric.py 原始碼"""
+    key = hashlib.sha1((robe_key() + inspect.getsource(fabric)).encode()).hexdigest()[:12]
+    d = OUT / 'tex' / key
+    paths = {k: d / f'robe_{k}.png' for k in ('albedo', 'normal', 'arm')}
+    if all(p.exists() for p in paths.values()):
+        print(f'  外袍貼圖：讀快取 {key}')
+        fabric.normalize_uv(rb)
+        return paths
+    t0 = time.time()
+    print('  外袍貼圖：繪製水墨、刺繡、緣邊；高模烘焙法線與 AO')
+    out = fabric.texture_robe(rb, ROBE, occluders, d)
+    print(f'  外袍貼圖完成 {time.time() - t0:.0f}s')
+    return out
+
+
+def _gltf_output_group() -> bpy.types.NodeTree:
+    """glTF 匯出器認得的自訂節點群組：接上 Occlusion 才會輸出 AO 貼圖"""
+    grp = bpy.data.node_groups.get('glTF Material Output')
+    if grp is None:
+        grp = bpy.data.node_groups.new('glTF Material Output', 'ShaderNodeTree')
+        grp.interface.new_socket('Occlusion', in_out='INPUT', socket_type='NodeSocketFloat')
+    return grp
+
+
+def textured_material(obj: bpy.types.Object, name: str, tex: dict[str, Path], sheen: float = 0.0) -> None:
+    """albedo（sRGB）、normal、arm（R=AO、G=粗糙、B=金屬）→ Principled；雙面（袍內裏在遊戲端另外上色）"""
+    obj.data.materials.clear()
+    old = bpy.data.materials.get(name)
+    if old is not None:
+        bpy.data.materials.remove(old)
+    m = bpy.data.materials.new(name)
+    m.use_backface_culling = False
+    nt = m.node_tree
+    bsdf = nt.nodes['Principled BSDF']
+
+    def img(key: str, color: bool) -> bpy.types.Node:
+        n = nt.nodes.new('ShaderNodeTexImage')
+        n.image = bpy.data.images.load(str(tex[key]))
+        n.image.colorspace_settings.name = 'sRGB' if color else 'Non-Color'
+        return n
+    nt.links.new(img('albedo', True).outputs['Color'], bsdf.inputs['Base Color'])
+    nm = nt.nodes.new('ShaderNodeNormalMap')
+    nt.links.new(img('normal', False).outputs['Color'], nm.inputs['Color'])
+    nt.links.new(nm.outputs['Normal'], bsdf.inputs['Normal'])
+    sep = nt.nodes.new('ShaderNodeSeparateColor')
+    nt.links.new(img('arm', False).outputs['Color'], sep.inputs['Color'])
+    nt.links.new(sep.outputs['Green'], bsdf.inputs['Roughness'])
+    nt.links.new(sep.outputs['Blue'], bsdf.inputs['Metallic'])
+    go = nt.nodes.new('ShaderNodeGroup')
+    go.node_tree = _gltf_output_group()
+    nt.links.new(sep.outputs['Red'], go.inputs['Occlusion'])
+    if sheen > 0:
+        bsdf.inputs['Sheen Weight'].default_value = sheen
+        bsdf.inputs['Sheen Roughness'].default_value = 0.45
+    obj.data.materials.clear()
+    obj.data.materials.append(m)
 
 
 # 衣服遮住就刪掉的身體面（減少穿模與無用像素）；頭、頸、手臂、手一律保留
@@ -471,6 +536,7 @@ def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
     trousers, tr_idx = attire.trousers(body)
     boots = attire.boots(body)
     print('  衣飾：交領、腰封、褲、靴')
+    tex = robe_textures(rb, [body, collar, sash])
 
     bw = rigging.body_weights(body)
     chains = rigging.add_chains(arm, rb, res.pattern)
@@ -491,7 +557,8 @@ def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
                  *((e, 'Eye') for e in eyes)):
         o.name = m if m != 'Eye' else o.name
         material(o, m)
-    return arm, [body, *eyes, *garments], rigging.spring_config(chains)
+    textured_material(rb, 'Robe', tex, sheen=0.35)
+    return arm, [body, *eyes, *garments], rigging.spring_config(chains, arm)
 
 
 def main() -> None:

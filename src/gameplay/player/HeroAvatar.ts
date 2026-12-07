@@ -1,8 +1,9 @@
-import { AnimationAction, AnimationClip, AnimationMixer, Bone, Group, Mesh, Object3D, SkinnedMesh, Vector3 } from 'three';
+import { AnimationAction, AnimationClip, AnimationMixer, Bone, Color, Group, Mesh, MeshStandardMaterial, Object3D, SkinnedMesh, Vector3 } from 'three';
 import type { WebGLRenderer } from 'three';
 import { damp } from '../../core/MathUtil';
 import rig from '../../data/heroRig.json';
 import { getGltfLoader } from '../../render/Loaders';
+import { addShaderPatch } from '../../render/ShaderPatches';
 import { SpringBones } from './SpringBones';
 
 /** 一段原地循環的移動動畫 */
@@ -63,6 +64,7 @@ export class HeroAvatar {
         o.receiveShadow = true;
         // 蒙皮網格的包圍球取自綁定姿勢，翻滾、出招時會被誤裁：角色永遠在畫面中，直接關閉裁切
         if (o instanceof SkinnedMesh) o.frustumCulled = false;
+        if (o.material instanceof MeshStandardMaterial && o.material.name.startsWith('Robe')) liningPatch(o.material);
       }
     });
     this.model.add(scene);
@@ -194,4 +196,28 @@ export class HeroAvatar {
     action.stop();
     return bestT;
   }
+}
+
+/** 袍內裏顏色：淺緋（藕荷粉）——背面原本會沿用外層的水墨貼圖，看起來像布料是透的 */
+const LINING = new Color(0.80, 0.58, 0.56);
+
+/**
+ * 外袍是單層布面（雙面渲染），背面改畫內裏：
+ * 深色緣邊（滾邊會包過布邊到內側）保留原色，其餘換成內裏色，並略壓暗（內側多半背光）。
+ */
+function liningPatch(m: MeshStandardMaterial): void {
+  addShaderPatch(m, (shader) => {
+    shader.uniforms.uLining = { value: LINING };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform vec3 uLining;\nvoid main() {')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        if (!gl_FrontFacing) {
+          float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          float keepBand = 1.0 - smoothstep(0.03, 0.07, lum);
+          diffuseColor.rgb = mix(uLining * (0.92 + 0.08 * lum), diffuseColor.rgb, keepBand);
+        }`,
+      );
+  }, 'hero-lining');
 }

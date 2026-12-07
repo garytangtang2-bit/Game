@@ -22,7 +22,13 @@ import kit
 Weights = list[dict[str, float]]
 
 SKIRT_Z = [0.86, 0.645, 0.43, 0.215, 0.02]   # 裙鏈關節高度
-SKIRT_ANGLES = [22.5, 67.5, 112.5, 157.5, -157.5, -112.5, -67.5, -22.5]  # 0° = 正前方，+ = 角色左方（+x）
+# 裙鏈：12 條，每 30° 一條（0° = 正前方，+ = 角色左方 +x）。
+# 鏈與鏈之間的網格是線性內插，弦中點會比鏈內縮 r(1−cos(Δ/2))：8 條時約 2.3 cm，大腿從兩鏈之間穿出；
+# 12 條降到約 1 cm，且 ±90° 開衩正好落在兩條鏈中間。
+SKIRT_N = 12
+SKIRT_STEP = 360 / SKIRT_N
+SKIRT_ANGLES = [SKIRT_STEP / 2 + SKIRT_STEP * k for k in range(SKIRT_N // 2)] + \
+    [-(SKIRT_STEP / 2 + SKIRT_STEP * k) for k in reversed(range(SKIRT_N // 2))]
 CY = -0.035   # 軀幹中軸的 y
 
 
@@ -219,7 +225,7 @@ def robe_weights(robe: bpy.types.Object, pattern: np.ndarray, panel: np.ndarray,
             cand.sort(key=lambda t: t[0])
             (d1, c1), (d2, c2) = (cand[0][0], cand[0][2]), (cand[1][0], cand[1][2])
             # 兩條候選鏈相鄰（夾住頂點）→ 按角度線性分；頂點在最外一條鏈之外（開衩邊）→ 全給最近那條
-            a1 = d2 / (d1 + d2) if d1 + d2 <= 45 + 1e-6 else 1.0
+            a1 = d2 / (d1 + d2) if d1 + d2 <= SKIRT_STEP + 1e-6 else 1.0
             sk: dict[str, float] = {}
             for c, a in ((c1, a1), (c2, 1 - a1)):
                 if a <= 0:
@@ -245,7 +251,7 @@ def nearest_weights(src_P: np.ndarray, src_W: Weights, dst_P: np.ndarray) -> Wei
 
 # ───────────────────────── 彈簧骨設定（給遊戲） ─────────────────────────
 
-def spring_config(chains: dict[str, dict]) -> dict:
+def spring_config(chains: dict[str, dict], arm: bpy.types.Object) -> dict:
     """
     彈簧骨參數與碰撞體（骨名、局部偏移、半徑），遊戲內 SpringBones 讀這份設定。
     數值單位：公尺、秒；stiffness 為回到靜止方向的力，drag 為阻尼，gravity 為重力比例。
@@ -253,21 +259,36 @@ def spring_config(chains: dict[str, dict]) -> dict:
     out_chains = []
     for name, c in chains.items():
         if name.startswith('skirt'):
-            out_chains.append({'bones': c['bones'], 'stiffness': 0.75, 'drag': 0.45, 'gravity': 0.3, 'radius': 0.03,
+            out_chains.append({'bones': c['bones'], 'stiffness': 0.75, 'drag': 0.45, 'gravity': 0.3, 'radius': 0.02,
                                'colliders': ['pelvis', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r']})
         else:
             side = name[-1]
             out_chains.append({'bones': c['bones'], 'stiffness': 0.35, 'drag': 0.35, 'gravity': 0.6, 'radius': 0.04,
                                'colliders': ['spine', 'pelvis', f'thigh_{side}']})
     # 碰撞膠囊：兩個骨頭原點之間的線段 + 半徑（不依賴骨頭局部軸向）。
-    # 半徑刻意比腿粗 2–3 cm：裙擺只有 8 條鏈，鏈與鏈之間的網格是線性內插，
-    # 弦的中點會比鏈內縮，留不夠餘量時腿會從兩鏈之間穿出。
+    # 半徑上限約為肢體 + 褲的粗細；再按綁定姿勢自動收窄，保證靜止時沒有任何鏈節落在膠囊裡
+    # （袍側本來就貼著大腿，若膠囊比布面還粗，一開始就會把側片整片推開、露出內裏）。
     colliders = {
         'pelvis': {'from': 'pelvis', 'to': 'spine_01', 'radius': 0.16},
         'spine': {'from': 'spine_02', 'to': 'spine_03', 'radius': 0.13},
-        'thigh_l': {'from': 'thigh_l', 'to': 'calf_l', 'radius': 0.115},
-        'thigh_r': {'from': 'thigh_r', 'to': 'calf_r', 'radius': 0.115},
-        'calf_l': {'from': 'calf_l', 'to': 'foot_l', 'radius': 0.085},
-        'calf_r': {'from': 'calf_r', 'to': 'foot_r', 'radius': 0.085},
+        'thigh_l': {'from': 'thigh_l', 'to': 'calf_l', 'radius': 0.10},
+        'thigh_r': {'from': 'thigh_r', 'to': 'calf_r', 'radius': 0.10},
+        'calf_l': {'from': 'calf_l', 'to': 'foot_l', 'radius': 0.075},
+        'calf_r': {'from': 'calf_r', 'to': 'foot_r', 'radius': 0.075},
     }
+    bones = {b.name: b for b in arm.data.bones}
+    for key, col in colliders.items():
+        a = np.asarray(bones[col['from']].head_local)
+        b = np.asarray(bones[col['to']].head_local)
+        ab = b - a
+        gap = col['radius']
+        for cfg, (name, c) in zip(out_chains, chains.items()):
+            if key not in cfg['colliders']:
+                continue
+            for j in c['joints'][1:]:
+                t = np.clip((j - a) @ ab / (ab @ ab), 0, 1)
+                d = float(np.linalg.norm(j - (a + t * ab)))
+                gap = min(gap, d - cfg['radius'] - 0.004)
+        col['radius'] = round(max(0.045, gap), 4)
+    print('  碰撞膠囊半徑：' + '、'.join(f"{k} {v['radius'] * 100:.1f}cm" for k, v in colliders.items()))
     return {'chains': out_chains, 'colliders': colliders}
