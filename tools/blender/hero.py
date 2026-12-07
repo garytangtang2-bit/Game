@@ -193,7 +193,7 @@ def robe_key() -> str:
     """快取鍵 = 模擬相關程式碼 + 尺寸 + 身形參數；任何一項改動都會重跑模擬"""
     src = ''.join(inspect.getsource(f) for f in (
         garment.build_robe, garment.robe_segments, garment.triangulate, garment.catmull, garment.cloth_modifier,
-        garment.pin_to_arms, garment.tpose_keys, garment.relax, garment.push_out, garment.simulate))
+        garment.pin_to_arms, garment.tpose_keys, garment.relax, garment.push_out, garment.simulate, garment.cinch_waist))
     return hashlib.sha1((src + repr(ROBE) + repr(BODY) + repr(FACE) + repr(STATURE)).encode()).hexdigest()[:12]
 
 

@@ -148,7 +148,7 @@ class RobeSpec:
     hip: tuple[float, float] = (0.295, 0.86)
     slit: tuple[float, float] = (0.31, 0.78)   # 開衩起點
     hem_x: float = 0.52
-    hem_z: float = 0.0             # 收腰會把下襬拉高約 8–10cm
+    hem_z: float = -0.17           # 收腰＋袖子回落把整件袍拉高約 15–20cm（實測紙樣 Z 1.0 落在世界 1.135）；下襬要到腳踝
     v_apex: tuple[float, float] = (-0.012, 1.215)  # 交領交叉點（略偏穿者右方 = 右衽）
 
 
@@ -215,7 +215,8 @@ class SimResult:
     panel: np.ndarray       # 每頂點屬於哪片：0 前、1 後（縫邊上任取其一）
 
 
-def cloth_modifier(obj: bpy.types.Object, f_end: int, shrink_group: str | None = None) -> bpy.types.ClothModifier:
+def cloth_modifier(obj: bpy.types.Object, f_end: int, shrink_group: str | None = None,
+                   compression: float = 18.0, bending: float = 0.25) -> bpy.types.ClothModifier:
     cl = obj.modifiers.new('cloth', 'CLOTH')
     s = cl.settings
     s.quality = 10
@@ -223,9 +224,9 @@ def cloth_modifier(obj: bpy.types.Object, f_end: int, shrink_group: str | None =
     s.mass = 0.02
     s.air_damping = 1.5
     s.tension_stiffness = 18
-    s.compression_stiffness = 18
+    s.compression_stiffness = compression
     s.shear_stiffness = 8
-    s.bending_stiffness = 0.25
+    s.bending_stiffness = bending
     s.bending_model = 'ANGULAR'
     s.tension_damping = 6
     s.compression_damping = 6
@@ -331,6 +332,68 @@ def pin_to_arms(obj: bpy.types.Object, arm: bpy.types.Object) -> None:
     md.object = arm
     print(f'    釘選點 {int((pin > 0).sum())} 個')
 
+
+
+def cinch_waist(obj: bpy.types.Object, body: bpy.types.Object, z0: float = 0.945, z1: float = 1.095,
+                waist_px: float = 0.285, gap: float = 0.007, f_pull: int = 30, f_end: int = 120) -> None:
+    """
+    第三段：收腰。只靠布料「縮短彈簧」收不到腰（前片由胸口帳篷式垂落，腰封離肚皮 14cm，側面像大肚）。
+    做法：腰封範圍的布（身片，不含袖）以形狀鍵逐格拉到「身體表面 + gap」並釘住；
+    領口、肩線同時釘在原位；其餘布在重力與身體碰撞下重新垂落——裙擺改由收緊的腰自然散開。
+    前兩段用硬的抗壓（縫合時布片要保持形狀），但真布受壓會「起摺」而不是撐住：
+    前片下襬寬 1.04m 要塞進約 0.5m 的環，抗壓 18 令前片撐成向前斜出的平板（側面像大肚）。
+    所以這一段抗壓、抗彎都調到絲綢級，讓多出的布塌成直向的摺。
+    """
+    from mathutils.bvhtree import BVHTree
+    me = obj.data
+    n = len(me.vertices)
+    P = np.array([v.co for v in me.vertices])
+    px = np.zeros(n, np.float32)
+    pz = np.zeros(n, np.float32)
+    me.attributes['px'].data.foreach_get('value', px)
+    me.attributes['pz'].data.foreach_get('value', pz)
+    # 身片才收：袖袋在紙樣上 |X| > 腋下 0.27 且 Z > 袋底曲線，用紙樣座標排除（世界座標下垂袖會落在腰高）
+    band = (P[:, 2] > z0) & (P[:, 2] < z1) & (np.abs(px) < waist_px) & (pz < 1.10) & (pz > 0.80)
+    B = np.array([v.co for v in body.data.vertices])
+    tree = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
+    T = P.copy()
+    for i in np.nonzero(band)[0]:
+        z = P[i, 2]
+        sl = B[(np.abs(B[:, 2] - z) < 0.01) & (np.abs(B[:, 0]) < 0.05)]
+        cy = 0.5 * (sl[:, 1].min() + sl[:, 1].max())
+        o = Vector((0.0, cy, z))
+        d = Vector((P[i, 0], P[i, 1] - cy, 0.0)).normalized()
+        hit = tree.ray_cast(o, d, 0.5)[0]
+        if hit is not None:
+            T[i] = np.array(hit + d * gap)
+    # 形狀鍵：Basis = 現狀；cinch = 腰帶點移到目標（釘選目標隨形狀鍵動畫逐格收緊）
+    obj.shape_key_add(name='Basis')
+    sk = obj.shape_key_add(name='cinch')
+    for i in np.nonzero(band)[0]:
+        sk.data[int(i)].co = Vector(T[i])
+    sk.value = 0.0
+    sk.keyframe_insert('value', frame=1)
+    sk.value = 1.0
+    sk.keyframe_insert('value', frame=f_pull)
+    pin = band.astype(np.float64)
+    pin = np.maximum(pin, (pz > 1.33) * (np.abs(px) < 0.24))          # 領口與肩線（含袖頂）留在原位
+    vg = obj.vertex_groups.new(name='pin')
+    for i in np.nonzero(pin > 0)[0]:
+        vg.add([int(i)], float(pin[i]), 'REPLACE')
+    body.modifiers.new('collision', 'COLLISION')
+    body.collision.thickness_outer = 0.005
+    body.collision.thickness_inner = 0.02
+    body.collision.cloth_friction = 4.0
+    cl = cloth_modifier(obj, f_end, compression=1.0, bending=0.06)
+    cl.settings.vertex_group_mass = 'pin'
+    cl.settings.pin_stiffness = 8.0
+    out = simulate(obj, f_end, '布料第三段（收腰）')
+    body.modifiers.remove(body.modifiers['collision'])
+    obj.shape_key_clear()
+    freeze(obj, out)
+    obj.vertex_groups.clear()
+    moved = np.linalg.norm(T[band] - P[band], axis=1)
+    print(f'    收腰：腰帶點 {int(band.sum())} 個，平均內收 {moved.mean() * 100:.1f}cm')
 
 def relax(obj: bpy.types.Object, iters: int, lam: float) -> None:
     """
@@ -485,6 +548,8 @@ def build_robe(body: bpy.types.Object, arm: bpy.types.Object, sp: RobeSpec, h: f
     arm.animation_data_clear()
     for pb in arm.pose.bones:
         pb.rotation_quaternion = (1, 0, 0, 0)
+    bpy.context.scene.frame_set(1)
+    cinch_waist(obj, body)
     relax(obj, iters=4, lam=0.45)
     push_out(obj, body, 0.004)
     me = obj.data
