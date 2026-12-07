@@ -10,8 +10,8 @@
 | --- | --- | --- | --- | --- |
 | plaster | White Plaster 02 | Rob Tuytel | 粉牆（上半） | https://polyhaven.com/a/white_plaster_02 |
 | plasterWorn | Worn Mossy Plasterwall | Amal Kumar | 粉牆牆腳雨痕苔漬 | https://polyhaven.com/a/worn_mossy_plasterwall |
-| bluestone | Large Grey Tiles | Rob Tuytel | 青石板街 | https://polyhaven.com/a/large_grey_tiles |
-| stoneWall | Japanese Stone Wall | Rico Cilliers、Charlotte Baglioni、Dario Barresi | 河岸駁岸、石橋 | https://polyhaven.com/a/japanese_stone_wall |
+| bluestone | Granite Tile | Charlotte Baglioni | 青石板街、台階、壓頂石、門框 | https://polyhaven.com/a/granite_tile |
+| stoneWall | Granite Wall | Dimitrios Savva | 條石駁岸、牆腳勒腳、石橋 | https://polyhaven.com/a/granite_wall |
 | woodDark | Dark Wooden Planks | Amal Kumar | 柱、樑、門板 | https://polyhaven.com/a/dark_wooden_planks |
 | woodWeathered | Weathered Planks | Dario Barresi、Dimitrios Savva | 舊木板、船身 | https://polyhaven.com/a/weathered_planks |
 | bark | Bark Willow | Dario Barresi、Dimitrios Savva | 柳樹樹幹 | https://polyhaven.com/a/bark_willow |
@@ -22,7 +22,7 @@
 
 | 素材 | 作者 | 用途 | 來源 |
 | --- | --- | --- | --- |
-| Belfast Sunset (Pure Sky) | Greg Zaal、Dimitrios Savva、Jarod Guest | 背景天空（4k 烘焙為 `public/assets/sky/*_bg.jpg`）、環境光（1k HDR） | https://polyhaven.com/a/belfast_sunset_puresky |
+| Belfast Sunset (Pure Sky) | Greg Zaal、Dimitrios Savva、Jarod Guest | 背景天空（4k 烘焙為 `public/assets/sky/*_bg.jpg`），執行期再由同一張圖生成環境光 | https://polyhaven.com/a/belfast_sunset_puresky |
 
 ## 程式庫
 

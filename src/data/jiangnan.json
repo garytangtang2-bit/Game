@@ -1,0 +1,17 @@
+{
+  "playerStart": {
+    "position": [
+      3,
+      0,
+      9
+    ],
+    "yaw": 0.3
+  },
+  "bossRest": {
+    "position": [
+      1,
+      0,
+      -18
+    ]
+  }
+}

@@ -1,47 +1,60 @@
 import {
-  BackSide, Color, FogExp2, HemisphereLight, MathUtils, Mesh, MeshLambertMaterial, MeshPhongMaterial,
-  MeshStandardMaterial, PMREMGenerator, Scene, Vector3, type Object3D,
-  type Material, type PerspectiveCamera, type Texture, type WebGLRenderer,
+  Color, FogExp2, MathUtils, Mesh, MeshLambertMaterial, MeshPhongMaterial, MeshStandardMaterial, PMREMGenerator, Scene,
+  Vector3, type Material, type Object3D, type PerspectiveCamera, type Texture, type WebGLRenderer,
 } from 'three';
 import { CSM } from 'three/examples/jsm/csm/CSM.js';
-import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { LAYER_SHADOW, LAYER_SHARED } from './Layers';
 import data from '../data/atmosphere.json';
+import sky from '../data/sky.json';
 import { installHeightFog } from './HeightFog';
 import { chainPatches } from './ShaderPatches';
+import { createSkyMaterial, createSkyMesh } from './SkyDome';
 import type { QualityPreset } from './Quality';
 
-type RGB = [number, number, number];
+type RGB = readonly [number, number, number];
 const rgb = (c: readonly number[]): Color => new Color(c[0] ?? 0, c[1] ?? 0, c[2] ?? 0);
+const scaled = (c: readonly number[], k: number): [number, number, number] => [(c[0] ?? 0) * k, (c[1] ?? 0) * k, (c[2] ?? 0) * k];
 
-/** 太陽方向（從地面指向太陽），在任何材質編譯前就要確定，供霧 shader 使用 */
+/** 太陽方位角（弧度；0 = +Z、90° = +X） */
+export const SUN_AZIMUTH = MathUtils.degToRad(data.sun.azimuthDeg);
+
+/** 太陽方向（從地面指向太陽），在任何材質編譯前就要確定，供霧與柳葉透光使用 */
 export function computeSunDirection(): Vector3 {
   const el = MathUtils.degToRad(data.sun.elevationDeg);
-  const az = MathUtils.degToRad(data.sun.azimuthDeg);
-  return new Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).normalize();
+  return new Vector3(Math.cos(el) * Math.sin(SUN_AZIMUTH), Math.sin(el), Math.cos(el) * Math.cos(SUN_AZIMUTH)).normalize();
+}
+
+export function sunColor(): Color {
+  return rgb(data.sun.color);
 }
 
 /** 必須在建立任何材質之前呼叫 */
 export function installAtmosphereShaders(): void {
+  const k = data.sky.intensity;
   installHeightFog({
     density: data.fog.density,
     heightDensity: data.fog.heightDensity,
     heightFalloff: data.fog.heightFalloff,
     heightBase: data.fog.heightBase,
-    sunPower: data.fog.sunPower,
-    sunColor: data.fog.sunColor as RGB,
-    sunDirection: computeSunDirection(),
+    sunAzimuth: SUN_AZIMUTH,
+    horizon: sky.horizon.map((c) => scaled(c, k)),
+    upper: scaled(sky.upper, k) as RGB,
+    maxLuminance: data.fog.maxLuminance,
   });
 }
 
 /**
- * 黃昏大氣：物理天空、太陽（CSM 陰影）、半球光、PMREM 預烘焙環境光、霧。
+ * 黃昏大氣：HDRI 背景天空、由同一張天空生成的 PMREM 環境光、太陽（CSM 陰影）、霧。
+ *
+ * 光照比例：環境光只來自天空（不另加半球光），陰影區 ≈ 天空亮度 × 反照率，
+ * 受光面再加上太陽，明暗比約 1:4，陰影才看得出來。
  * 只有一個平行光投影；CSM 兩層級聯，每層一張 shadow map。
  */
 export class Atmosphere {
   readonly sunDirection = computeSunDirection();
-  readonly sky: Sky;
-  readonly hemi: HemisphereLight;
+  readonly sunColor = sunColor();
   csm: CSM | null = null;
+  sky: Mesh | null = null;
   private envMap: Texture | null = null;
   /** 需要 CSM shader 修補的材質（品質切換重建 CSM 時要重新套用） */
   private readonly csmMaterials = new Set<Material>();
@@ -51,52 +64,43 @@ export class Atmosphere {
     private readonly camera: PerspectiveCamera,
     private readonly renderer: WebGLRenderer,
   ) {
-    // 天空：盒子邊長 1000，相機 far = 2000，避免被裁切
-    this.sky = new Sky();
-    this.sky.scale.setScalar(1000);
-    this.configureSky(this.sky);
-    this.sky.renderOrder = -1;
-    scene.add(this.sky);
-
-    this.hemi = new HemisphereLight(rgb(data.hemisphere.sky), rgb(data.hemisphere.ground), data.hemisphere.intensity);
-    scene.add(this.hemi);
-
-    scene.fog = new FogExp2(rgb(data.fog.color), data.fog.density);
+    // fogColor 不再使用（霧色取自天空方位表），但 FogExp2 仍提供 density 並啟用 USE_FOG
+    scene.fog = new FogExp2(this.horizonColor(), data.fog.density);
     renderer.toneMappingExposure = data.exposure;
-
-    this.bakeEnvironment();
   }
 
-  private configureSky(sky: Sky): void {
-    const u = sky.material.uniforms;
-    const set = (k: string, v: number): void => {
-      const uni = u[k];
-      if (uni) uni.value = v;
+  /** 背光方向的地平線色（低畫質水面以此代替反射） */
+  horizonColor(): Color {
+    const h = sky.horizon[8] ?? [0.3, 0.3, 0.35];
+    return rgb(scaled(h, data.sky.intensity));
+  }
+
+  /** 天空貼圖載入後呼叫：建立背景天空並烘焙環境光 */
+  setSkyTexture(texture: Texture): void {
+    const common = {
+      texture,
+      sunU: sky.sunU,
+      sunAzimuth: SUN_AZIMUTH,
+      minElevationDeg: sky.minElevationDeg,
+      exposure: sky.exposure,
+      gamma: sky.gamma,
+      intensity: data.sky.intensity,
     };
-    set('turbidity', data.sky.turbidity);
-    set('rayleigh', data.sky.rayleigh);
-    set('mieCoefficient', data.sky.mieCoefficient);
-    set('mieDirectionalG', data.sky.mieDirectionalG);
-    // Sky shader 以 450000 為基準計算日落衰減，因此方向需乘上此長度
-    const sp = u.sunPosition;
-    if (sp) (sp.value as Vector3).copy(this.sunDirection).multiplyScalar(450000);
-    sky.material.side = BackSide;
-  }
+    this.sky = createSkyMesh(createSkyMaterial({ ...common, below: rgb(data.sky.backgroundBelow), belowOnly: false }));
+    this.scene.add(this.sky);
 
-  /** 用天空預烘焙 PMREM 環境貼圖：提供冷色天光反射，不做即時反射 */
-  private bakeEnvironment(): void {
+    // 環境光：同一張天空，地平線以下換成地面反射色
     const pmrem = new PMREMGenerator(this.renderer);
     const envScene = new Scene();
-    const envSky = new Sky();
-    envSky.scale.setScalar(50); // PMREM 立方體相機 far = 100
-    this.configureSky(envSky);
+    const envMat = createSkyMaterial({ ...common, below: rgb(data.sky.ground), belowOnly: true });
+    const envSky = createSkyMesh(envMat);
     envScene.add(envSky);
-    const rt = pmrem.fromScene(envScene, 0.04);
+    const rt = pmrem.fromScene(envScene, 0.02, 0.1, 100);
     this.envMap = rt.texture;
     this.scene.environment = this.envMap;
     this.scene.environmentIntensity = data.environmentIntensity;
     envSky.geometry.dispose();
-    envSky.material.dispose();
+    envMat.dispose();
     pmrem.dispose();
   }
 
@@ -122,10 +126,12 @@ export class Atmosphere {
       lightMargin: 80,
       shadowBias: -0.0002,
     });
-    const sunColor = rgb(data.sun.color);
     for (const light of csm.lights) {
-      light.color.copy(sunColor);
+      light.color.copy(this.sunColor);
       light.shadow.normalBias = 0.03;
+      // 陰影相機看共用圖層（角色、柳樹、船）+ 合併投影體；不看精細建築
+      light.shadow.camera.layers.set(LAYER_SHARED);
+      light.shadow.camera.layers.enable(LAYER_SHADOW);
     }
     this.csm = csm;
     for (const m of this.csmMaterials) {
@@ -155,7 +161,7 @@ export class Atmosphere {
 
   private setupMaterial(m: Material): void {
     this.csm?.setupMaterial(m);
-    // CSM 會覆寫 onBeforeCompile，之後再串接其他修補（風動等）
+    // CSM 會覆寫 onBeforeCompile，之後再串接其他修補（風動、程序化細節等）
     chainPatches(m);
   }
 

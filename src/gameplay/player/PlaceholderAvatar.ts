@@ -1,5 +1,19 @@
-import { BoxGeometry, CapsuleGeometry, ConeGeometry, CylinderGeometry, Group, Mesh, SphereGeometry, TorusGeometry, type MeshStandardMaterial } from 'three';
-import type { MatKey } from '../../world/Materials';
+import { BoxGeometry, CapsuleGeometry, ConeGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, SphereGeometry, TorusGeometry } from 'three';
+
+type AvatarMat = 'cloth' | 'wood' | 'lacquer' | 'skin' | 'tile' | 'steel';
+
+/** 佔位角色自帶的簡單材質（正式角色於里程碑 2 換成完整 PBR 模型） */
+function createAvatarMaterials(): Record<AvatarMat, MeshStandardMaterial> {
+  const std = (color: number, roughness: number, metalness = 0): MeshStandardMaterial => new MeshStandardMaterial({ color, roughness, metalness });
+  return {
+    cloth: std(0xe9ece6, 0.85), // 白衣
+    wood: std(0x3a2c24, 0.78), // 褲靴、劍柄
+    lacquer: std(0x8e2a20, 0.55), // 朱紅腰封
+    skin: std(0xf0d9c8, 0.6),
+    tile: std(0x151313, 0.7), // 髮
+    steel: std(0xc7ccd2, 0.28, 0.9),
+  };
+}
 
 /**
  * 佔位角色（里程碑 1–2 之間使用，里程碑 2 換成正式模型）。
@@ -12,7 +26,8 @@ export class PlaceholderAvatar {
   /** 模型本身以 +Z 為正面建立，轉 180° 使正面朝向遊戲約定的 -Z */
   private readonly model = new Group();
 
-  constructor(mats: Record<MatKey, MeshStandardMaterial>) {
+  constructor() {
+    const mats = createAvatarMaterials();
     this.root.name = 'player';
     this.root.add(this.body);
     this.body.add(this.model);

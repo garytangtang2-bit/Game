@@ -6,14 +6,14 @@
 
 /** @type {TextureEntry[]} */
 export const TEXTURES = [
-  { name: 'plaster', id: 'white_plaster_02', res: '1k', use: '粉牆（上半）' },
-  { name: 'plasterWorn', id: 'worn_mossy_plasterwall', res: '1k', use: '粉牆（牆腳雨痕苔漬）' },
-  { name: 'bluestone', id: 'large_grey_tiles', res: '1k', use: '青石板街' },
-  { name: 'stoneWall', id: 'japanese_stone_wall', res: '1k', use: '河岸駁岸、石橋' },
-  { name: 'woodDark', id: 'dark_wooden_planks', res: '1k', use: '柱、樑、門板' },
-  { name: 'woodWeathered', id: 'weathered_planks', res: '1k', use: '舊木板、船身' },
+  { name: 'plaster', id: 'white_plaster_02', res: '2k', use: '粉牆（上半）' },
+  { name: 'plasterWorn', id: 'worn_mossy_plasterwall', res: '2k', use: '粉牆（牆腳雨痕苔漬）' },
+  { name: 'bluestone', id: 'granite_tile', res: '2k', use: '青石板街、台階、壓頂石、門框' },
+  { name: 'stoneWall', id: 'granite_wall', res: '2k', use: '條石駁岸、牆腳勒腳、石橋' },
+  { name: 'woodDark', id: 'dark_wooden_planks', res: '2k', use: '柱、樑、門板' },
+  { name: 'woodWeathered', id: 'weathered_planks', res: '2k', use: '舊木板、船身' },
   { name: 'bark', id: 'bark_willow', res: '1k', use: '柳樹樹幹' },
 ];
 
-/** 天空 HDRI：1k 供環境光（PMREM），4k 供烘焙背景天空 */
-export const SKY = { id: 'belfast_sunset_puresky', lightRes: '1k', backgroundRes: '4k' };
+/** 天空 HDRI：4k 原檔烘焙成背景天空（同一張圖於執行期再生成 PMREM 環境光） */
+export const SKY = { id: 'belfast_sunset_puresky', backgroundRes: '4k' };

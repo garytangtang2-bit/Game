@@ -1,21 +1,23 @@
-import { Scene } from 'three';
+import { Scene, TextureLoader } from 'three';
 import type { GameBus } from './core/Events';
 import { Input } from './core/Input';
 import { damp } from './core/MathUtil';
 import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
+import { LAYER_DETAIL } from './render/Layers';
 import { PlaceholderAvatar } from './gameplay/player/PlaceholderAvatar';
 import { PlayerController } from './gameplay/player/PlayerController';
 import type { PhysicsWorld } from './physics/PhysicsWorld';
 import { Atmosphere } from './render/Atmosphere';
 import { QUALITY_LABELS } from './render/Quality';
 import { RenderPipeline } from './render/RenderPipeline';
+import sky from './data/sky.json';
 import { DebugPanel } from './ui/DebugPanel';
 import { PauseMenu } from './ui/PauseMenu';
 import { TitleScreen } from './ui/TitleScreen';
-import { windUniforms } from './world/Bamboo';
-import { TempleLevel } from './world/TempleLevel';
+import { JiangnanLevel } from './world/JiangnanLevel';
+import { windUniforms } from './world/Wind';
 
 export type GameState = 'loading' | 'title' | 'playing' | 'paused' | 'bench';
 
@@ -41,7 +43,7 @@ export class Game {
   readonly pipeline: RenderPipeline;
   readonly camera: ThirdPersonCamera;
   readonly atmosphere: Atmosphere;
-  readonly level: TempleLevel;
+  readonly level: JiangnanLevel;
   readonly player: PlayerController;
   readonly avatar: PlaceholderAvatar;
   readonly debug: DebugPanel;
@@ -73,12 +75,17 @@ export class Game {
     this.input = new Input(canvas, bus);
     this.input.setClock(() => this.time.realElapsed);
     this.camera = new ThirdPersonCamera(physics);
+    // 主相機：共用圖層 + 精細建築（低模版與陰影投影體只給反射、陰影相機）
+    this.camera.camera.layers.enable(LAYER_DETAIL);
     this.pipeline = new RenderPipeline(canvas, this.scene, this.camera.camera);
     this.atmosphere = new Atmosphere(this.scene, this.camera.camera, this.pipeline.renderer);
-    this.pipeline.onResize = () => this.atmosphere.updateFrustums();
+    this.pipeline.onResize = () => {
+      this.atmosphere.updateFrustums();
+      this.level.water?.setSize(this.pipeline.stats.width, this.pipeline.stats.height);
+    };
 
-    this.level = new TempleLevel(this.scene, physics, this.pipeline.preset.anisotropy);
-    this.avatar = new PlaceholderAvatar(this.level.materials);
+    this.level = new JiangnanLevel(this.scene, physics);
+    this.avatar = new PlaceholderAvatar();
     this.scene.add(this.avatar.root);
     this.player = new PlayerController(physics, this.level.playerStart, this.level.playerStartYaw);
     physics.bind(this.player.body, this.avatar.root);
@@ -88,15 +95,24 @@ export class Game {
     this.wireEvents();
   }
 
-  /** 建置場景並預先編譯 shader（避免首次出現物件時卡頓） */
+  /** 載入貼圖、建置場景並預先編譯 shader（避免首次出現物件時卡頓） */
   async init(progress: (p: number, label: string) => void): Promise<void> {
-    progress(0.35, '構築古寺');
+    progress(0.3, '載入貼圖');
+    const renderer = this.pipeline.renderer;
+    const [skyTex] = await Promise.all([
+      new TextureLoader().loadAsync(`./assets/sky/${sky.background}`),
+      this.level.load(renderer, this.pipeline.preset.anisotropy, this.atmosphere.sunDirection, this.atmosphere.sunColor, (p) => progress(0.3 + p * 0.3, '載入貼圖')),
+    ]);
+    progress(0.62, '暮色天光');
     await nextFrame();
-    this.level.build();
+    this.atmosphere.setSkyTexture(skyTex);
+    progress(0.66, '構築水鄉');
+    await nextFrame();
+    this.level.build(this.atmosphere.horizonColor());
     this.atmosphere.registerScene(this.scene);
     this.applyQuality();
     this.applySettings();
-    progress(0.7, '編譯著色器');
+    progress(0.8, '編譯著色器');
     await nextFrame();
     this.physics.step(); // 讓碰撞資料結構就緒（鏡頭查詢需要）
     this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
@@ -198,6 +214,7 @@ export class Game {
     this.pipeline.applyQuality(this.settings.quality);
     this.atmosphere.applyQuality(this.pipeline.preset);
     this.atmosphere.updateFrustums();
+    this.level.applyQuality(this.pipeline.preset.waterReflection, this.pipeline.stats.width, this.pipeline.stats.height);
     this.bus.emit('quality:applied', { level: this.settings.quality });
   }
 
@@ -253,13 +270,13 @@ export class Game {
     b.position.y = speed > 0.3 ? Math.abs(Math.sin(this.bobPhase)) * 0.035 : b.position.y * (1 - damp(12, dt));
   }
 
-  /** 標題畫面：鏡頭緩慢環繞古寺（亦作為簡介頁背景與資源預載） */
+  /** 標題畫面：鏡頭懸在運河上方緩緩飄移，望向石拱橋與暮色（只在水面上方移動，不會穿進房屋） */
   private updateTitleCamera(dt: number): void {
-    this.titleAngle += dt * 0.035;
+    this.titleAngle += dt;
+    const t = this.titleAngle;
     const cam = this.camera.camera;
-    const r = 34;
-    cam.position.set(Math.sin(this.titleAngle) * r, 10 + Math.sin(this.titleAngle * 0.7) * 2, Math.cos(this.titleAngle) * r + 4);
-    cam.lookAt(0, 5, -16);
+    cam.position.set(-20 + Math.sin(t * 0.05) * 2.2, 3.2 + Math.sin(t * 0.07) * 0.6, 12 + Math.sin(t * 0.035) * 5);
+    cam.lookAt(-20 + Math.sin(t * 0.03) * 3, 2.6, -40);
   }
 
   private updateDebugStats(realDt: number): void {

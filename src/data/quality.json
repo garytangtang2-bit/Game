@@ -11,8 +11,8 @@
     "lut": false,
     "ssao": false,
     "particleDensity": 0.5,
-    "bambooDensity": 0.6,
-    "anisotropy": 2
+    "anisotropy": 2,
+    "waterReflection": false
   },
   "medium": {
     "pixelRatioCap": 1.25,
@@ -26,8 +26,8 @@
     "lut": true,
     "ssao": false,
     "particleDensity": 1,
-    "bambooDensity": 1,
-    "anisotropy": 4
+    "anisotropy": 4,
+    "waterReflection": true
   },
   "high": {
     "pixelRatioCap": 1.5,
@@ -41,7 +41,7 @@
     "lut": true,
     "ssao": true,
     "particleDensity": 1,
-    "bambooDensity": 1,
-    "anisotropy": 8
+    "anisotropy": 8,
+    "waterReflection": true
   }
 }

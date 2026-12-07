@@ -69,7 +69,7 @@ async function fetchTexture(t) {
 async function fetchSky() {
   const files = await getJson(`https://api.polyhaven.com/files/${SKY.id}`);
   const info = await getJson(`https://api.polyhaven.com/info/${SKY.id}`);
-  for (const res of [SKY.lightRes, SKY.backgroundRes]) {
+  for (const res of [SKY.backgroundRes]) {
     const entry = files.hdri?.[res]?.hdr;
     if (!entry) throw new Error(`${SKY.id} 缺少 ${res} hdr`);
     const r = await download(entry, join(OUT, SKY.id, `${res}.hdr`));

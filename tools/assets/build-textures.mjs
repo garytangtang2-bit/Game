@@ -4,7 +4,7 @@
 //  3. 天空 1k HDR → 原樣複製（環境光 PMREM 用）。
 //  4. 由 HDR 量出太陽位置與地平線顏色，寫入 src/data/sky.json（霧色要與天空一致）。
 // 用法：node tools/assets/build-textures.mjs [--force]
-import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -65,9 +65,7 @@ const SKY_HEIGHT = 1152;
 
 async function buildSky() {
   await mkdir(OUT_SKY, { recursive: true });
-  const lightSrc = join(SRC, SKY.id, `${SKY.lightRes}.hdr`);
-  await copyFile(lightSrc, join(OUT_SKY, `${SKY.id}_${SKY.lightRes}.hdr`));
-
+  // 環境光（PMREM）在執行期由同一張背景天空生成：太陽已被 Reinhard 壓縮，不會與平行光重複計算
   const { width: W, height: H, data } = decodeRGBE(await readFile(join(SRC, SKY.id, `${SKY.backgroundRes}.hdr`)));
   const lum = (o) => 0.2126 * data[o] + 0.7152 * data[o + 1] + 0.0722 * data[o + 2];
 
@@ -165,7 +163,6 @@ async function buildSky() {
   const sky = {
     source: SKY.id,
     background: `${SKY.id}_bg.jpg`,
-    environment: `${SKY.id}_${SKY.lightRes}.hdr`,
     exposure: SKY_EXPOSURE,
     gamma: SKY_GAMMA,
     minElevationDeg: round(minElevationDeg),

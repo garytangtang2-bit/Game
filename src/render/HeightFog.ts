@@ -1,4 +1,4 @@
-import { ShaderChunk, Vector3 } from 'three';
+import { ShaderChunk } from 'three';
 
 export interface HeightFogParams {
   /** 距離霧密度（FogExp2 density），負責遠景的大氣透視 */
@@ -9,24 +9,32 @@ export interface HeightFogParams {
   heightFalloff: number;
   /** 高度霧基準高度（公尺） */
   heightBase: number;
-  /** 霧色向太陽方向偏暖的集中程度 */
-  sunPower: number;
-  sunColor: readonly [number, number, number];
-  sunDirection: Vector3;
+  /** 太陽方位角（弧度，0 = +Z、90° = +X） */
+  sunAzimuth: number;
+  /** 地平線顏色表：以太陽方位為 0，沿天空貼圖 u 增加方向每 2π/N 一格（線性 HDR，已乘上天空亮度） */
+  horizon: readonly (readonly [number, number, number])[];
+  /** 高仰角（約 30°）的天空平均色 */
+  upper: readonly [number, number, number];
+  /** 霧色亮度上限：太陽方向的地平線極亮，全數加到遠景會把剪影洗白 */
+  maxLuminance: number;
 }
 
-const f = (n: number): string => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+const f = (n: number): string => (Number.isInteger(n) ? n.toFixed(1) : n.toPrecision(6));
+const v3 = (c: readonly number[]): string => `vec3(${f(c[0] ?? 0)}, ${f(c[1] ?? 0)}, ${f(c[2] ?? 0)})`;
 
 /**
- * 全域替換 three.js 的霧 shader chunk：距離霧 ＋ 解析式高度霧 ＋ 太陽方向散射。
+ * 全域替換 three.js 的霧 shader chunk：距離霧 ＋ 解析式高度霧 ＋ 依方位取天空地平線色。
+ *
+ * 霧色直接取自背景天空的地平線色（建置時從 HDRI 統計的方位表），
+ * 因此遠景會融入它背後那一片天空：朝夕陽處偏金、背光處偏紫灰，不會出現「灰色霧牆」。
  *
  * 高度霧使用指數密度 d(h) = a·e^(-b(h-base)) 沿視線積分的解析解（Íñigo Quílez 的公式），
  * 成本只有幾個 exp，比 ray-march 便宜得多，適合 M1 Air。
  * 參數以常數寫入 shader（不佔 uniform），必須在任何材質編譯前呼叫一次。
- * 所有使用 fog 的材質（含 InstancedMesh、粒子）自動獲得同一套霧。
+ * 所有使用 fog 的材質（含 InstancedMesh、粒子、水面）自動獲得同一套霧。
  */
 export function installHeightFog(p: HeightFogParams): void {
-  const sd = p.sunDirection.clone().normalize();
+  const n = p.horizon.length;
   ShaderChunk.fog_pars_vertex = /* glsl */ `
 #ifdef USE_FOG
   varying vec3 vFogWorldPos;
@@ -50,9 +58,22 @@ export function installHeightFog(p: HeightFogParams): void {
   const float HF_A = ${f(p.heightDensity)};
   const float HF_B = ${f(p.heightFalloff)};
   const float HF_BASE = ${f(p.heightBase)};
-  const vec3 FOG_SUN_DIR = vec3(${f(sd.x)}, ${f(sd.y)}, ${f(sd.z)});
-  const vec3 FOG_SUN_COLOR = vec3(${p.sunColor.map(f).join(', ')});
-  const float FOG_SUN_POW = ${f(p.sunPower)};
+  const float FOG_SUN_AZ = ${f(p.sunAzimuth)};
+  const float FOG_MAX_LUM = ${f(p.maxLuminance)};
+  const vec3 FOG_UPPER = ${v3(p.upper)};
+  const vec3 FOG_HZ[${n}] = vec3[${n}](
+    ${p.horizon.map(v3).join(',\n    ')}
+  );
+  vec3 fogHorizon(vec3 dir) {
+    // 與天空貼圖一致：u 隨方位角反向增加
+    float rel = fract(-(atan(dir.x, dir.z) - FOG_SUN_AZ) / 6.28318530718) * ${f(n)};
+    int i0 = int(floor(rel)) % ${n};
+    int i1 = (i0 + 1) % ${n};
+    vec3 c = mix(FOG_HZ[i0], FOG_HZ[i1], fract(rel));
+    c = mix(c, FOG_UPPER, smoothstep(0.08, 0.6, dir.y));
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    return c * min(1.0, FOG_MAX_LUM / max(lum, 1e-4));
+  }
 #endif`;
   ShaderChunk.fog_fragment = /* glsl */ `
 #ifdef USE_FOG
@@ -70,9 +91,6 @@ export function installHeightFog(p: HeightFogParams): void {
   float fogInt = abs(fogDy) > 1e-3 ? (1.0 - exp(-HF_B * fogDy)) / (HF_B * fogDy) : 1.0;
   fogOptical += fogH * fogInt * fogDist;
   float fogFactor = 1.0 - exp(-fogOptical);
-  // 朝太陽方向的霧偏暖：夕陽的前向散射
-  float fogSun = pow(max(dot(fogDir, FOG_SUN_DIR), 0.0), FOG_SUN_POW);
-  vec3 fogCol = mix(fogColor, FOG_SUN_COLOR, fogSun * 0.75);
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogCol, fogFactor);
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogHorizon(fogDir), fogFactor);
 #endif`;
 }

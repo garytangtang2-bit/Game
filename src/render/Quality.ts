@@ -19,7 +19,8 @@ export interface QualityPreset {
   lut: boolean;
   ssao: boolean;
   particleDensity: number;
-  bambooDensity: number;
+  /** 水面平面反射（多渲染一次場景，低畫質關閉） */
+  waterReflection: boolean;
   anisotropy: number;
 }
 

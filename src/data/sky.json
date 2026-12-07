@@ -1,7 +1,6 @@
 {
   "source": "belfast_sunset_puresky",
   "background": "belfast_sunset_puresky_bg.jpg",
-  "environment": "belfast_sunset_puresky_1k.hdr",
   "exposure": 0.5,
   "gamma": 2.2,
   "minElevationDeg": -11.25,
