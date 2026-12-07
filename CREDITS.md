@@ -96,6 +96,17 @@
 | Blender（bpy 5.3.0，PyPI；開發工具） | GPL-3.0-or-later | 無頭模式建高模、烘焙法線／AO／底色／粗糙度。GPL 只約束 Blender 程式本身，用它產出的模型與貼圖不受其授權限制；遊戲不包含任何 Blender 程式碼 |
 | NumPy、SciPy、Shapely、Pillow（開發工具） | BSD-3-Clause、BSD-3-Clause、BSD-3-Clause、MIT-CMU | 離線產生輪廓、浮雕高度圖 |
 
+## 主角：人體底模、骨架與動畫（CC0 1.0）
+
+由 `tools/blender/hero.py` 讀取原始資料（不隨 repo 散布，放在 `assets-src/` 或本機另一路徑），變形、加骨架、轉接動畫後輸出 `public/assets/models/hero.glb`。
+
+| 素材 | 作者 | 用途 | 授權 | 來源 |
+| --- | --- | --- | --- | --- |
+| MakeHuman／MPFB2 資料檔（`src/mpfb/data`：base.obj 基礎網格、targets 變形目標、rigs 骨架與權重、textures 內的 UV 遮罩） | MakeHuman Community | 主角身體、臉形變形、骨架、蒙皮權重、睫毛／眼球輔助網格位置、唇／眼瞼等 UV 遮罩 | CC0 1.0（MPFB2 `LICENSE.md` 第 C 節：資料資產以 CC0 釋出；權重檔頭亦標 `"license": "CC0"`） | https://github.com/makehumancommunity/mpfb2 |
+| Universal Animation Library（`UAL1_Standard.glb`） | Quaternius | 主角待機、走、跑、翻滾、劍擊、受擊、跳躍等動畫（轉接到 MakeHuman 骨架） | CC0 1.0（隨附 `License.txt`） | https://quaternius.com |
+
+注意：MPFB2 的**程式碼**是 GPL-3.0，本專案沒有 import 或複製其任何程式碼；只以自己寫的讀取器（`tools/blender/mhdata.py`）讀取上列 CC0 資料檔。
+
 ## 概念圖
 
 `docs/concept/` 內的角色概念圖由使用者以 ChatGPT（OpenAI）生成；依 OpenAI 使用條款，輸出內容歸使用者所有。僅作設計參考，不直接放入遊戲。
