@@ -17,7 +17,7 @@ _FONTS = [ROOT / 'assets-src' / 'fonts' / 'lxgwwenkaitc' / 'LXGWWenKaiTC-Bold.tt
 _FONT = next(str(f) for f in _FONTS if f.exists())
 FONT = ImageFont.truetype(_FONT, 26)
 SMALL = ImageFont.truetype(_FONT, 18)
-M = json.loads((SP / 'face_metrics.json').read_text())
+M = json.loads((SP / 'face_metrics.json').read_text(encoding='utf-8'))
 FACES = ['鵝蛋', '瓜子', '小V', '尖V']
 EYES = ['中大圓', '大杏眼', '大眼尾微挑']
 TW, TH = 300, 372

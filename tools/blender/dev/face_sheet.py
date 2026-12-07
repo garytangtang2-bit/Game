@@ -111,8 +111,10 @@ def metrics(body, eyes, info):
     w_cheek = width(ez - 0.028, -0.05)
     w_mouth = width(mz, -0.04)
     w_jaw = width(0.5 * (mz + menton_z), -0.04)
-    tip = P[np.argmin(P[:, 1])]
-    nose = P[(P[:, 2] > tip[2] - 0.014) & (P[:, 2] < tip[2] + 0.002) & (P[:, 1] < tip[1] + 0.024)]
+    # 鼻尖：只喺眼同嘴之間、中線附近搵最前點（全身最前點可能係胸或腳趾，舊寫法會捉錯）
+    hd = P[(P[:, 2] > mz + 0.005) & (P[:, 2] < ez - 0.005) & (np.abs(P[:, 0]) < 0.03)]
+    tip = hd[np.argmin(hd[:, 1])]
+    nose = P[(P[:, 2] > tip[2] - 0.014) & (P[:, 2] < tip[2] + 0.002) & (P[:, 1] < tip[1] + 0.024) & (np.abs(P[:, 0]) < 0.04)]
     nw = 2 * np.abs(nose[:, 0]).max()
     face_len = (ez + 0.006) - menton_z
     return {
@@ -168,7 +170,9 @@ def main():
             t.save(SP / f'_fs_{name}_{i}.png')
         res[name] = m
         print(name, f'{time.time() - t0:.0f}s', {k: round(v, 3) for k, v in m.items()}, flush=True)
-    (SP / 'face_metrics.json').write_text(json.dumps(res, ensure_ascii=False, indent=1))
+    # numpy float32 唔可以直接轉 JSON：先轉做 Python float；Windows 預設編碼係 cp950，要指明 UTF-8
+    out = {k: {mk: float(mv) for mk, mv in m.items()} for k, m in res.items()}
+    (SP / 'face_metrics.json').write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding='utf-8')
 
 
 if __name__ == '__main__':
