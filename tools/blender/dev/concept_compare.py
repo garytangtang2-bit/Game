@@ -8,7 +8,9 @@
   3. 兩邊都換算到同一個公尺網格，腳底對齊、左右按裙／腿段中心對齊，計：
      - 全身 IoU、三段 IoU（頭 z ≥ 1.40、上身 1.00–1.40、下身 < 1.00）
      - 每 10 cm 高度嘅半闊（設定圖 vs 模型）
-  4. 輸出疊合圖（紅＝只有設定圖、青＝只有模型、白＝重疊）同 JSON。
+  4. 顏色佈局：模型用 Workbench 平光貼圖色（albedo）渲染，兩邊按 2 cm 格取平均色，
+     計 CIEDE2000（kL=2）色差 < 10 嘅格佔幾多（即係同一位置係咪同一隻顏色、深淺接近）。
+  5. 輸出疊合圖（紅＝只有設定圖、青＝只有模型、白＝重疊）、顏色對照圖同 JSON。
 
 用法：python tools/blender/dev/concept_compare.py [hero.glb] [輸出前綴]
   預設 glb：assets-src/blender/hero/hero.glb；輸出：assets-src/dev/shots/compare_*
@@ -38,13 +40,15 @@ GRID = 0.004               # 比較網格：每格 4 mm
 VIEWS = ('front', 'side', 'back')
 # 設定圖三視圖嘅欄位範圍（像素），由背景分割自動搵，搵唔到就用呢組
 CONCEPT_COLS = {'front': (21, 551), 'side': (580, 843), 'back': (900, 1433)}
+CELL = 0.02               # 顏色比較格：2 cm（容許少少對位誤差）
+DE_OK = 10.0              # CIEDE2000（kL=2）< 10 當「顏色一致」：同一色系、深淺接近
 BANDS = {'head': (1.40, 9.0), 'upper': (1.00, 1.40), 'lower': (-1.0, 1.00)}
 
 
 # ───────────────────────── 設定圖剪影 ─────────────────────────
 
-def concept_masks() -> tuple[dict[str, np.ndarray], float, int]:
-    """回傳 {視圖: 布林剪影（設定圖像素）}、每像素公尺、腳底像素列"""
+def concept_masks() -> tuple[dict[str, np.ndarray], float, int, np.ndarray]:
+    """回傳 {視圖: 布林剪影（設定圖像素）}、每像素公尺、腳底像素列、設定圖 RGB"""
     im = np.asarray(Image.open(CONCEPT).convert('RGB')).astype(np.int32)
     # 背景色：上下邊緣嘅中位數（背景有輕微漸變，取邊緣最穩陣）
     bg = np.median(np.concatenate([im[:20].reshape(-1, 3), im[-20:].reshape(-1, 3)]), 0)
@@ -73,27 +77,89 @@ def concept_masks() -> tuple[dict[str, np.ndarray], float, int]:
             sizes = ndimage.sum(m, lab, range(1, n + 1))
             m = lab == (int(np.argmax(sizes)) + 1)
         masks[v] = m
-    return masks, mpp, sole
+    return masks, mpp, sole, im
 
 
-def to_grid(mask: np.ndarray, mpp: float, sole_row: int, flip: bool = False) -> np.ndarray:
-    """像素剪影 → 公尺網格（列 0 = 腳底 z=0，向上遞增；欄以人物中心為 0）"""
-    h_cells = int(math.ceil(1.85 / GRID))
-    w_cells = int(math.ceil(2.0 / GRID))
-    out = np.zeros((h_cells, w_cells), bool)
+def _pixel_coords(mask: np.ndarray, mpp: float, sole_row: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """剪影像素 → (列, 欄, z 公尺, 橫向 x 公尺)。橫向以下身中心為 0"""
     ys, xs = np.nonzero(mask)
-    if flip:
-        xs = mask.shape[1] - 1 - xs
     z = (sole_row - ys) * mpp
     # 中心：下身段（z 0.1–0.9）每列左右邊界中點嘅中位數；手臂唔會影響
     low = (z > 0.1) & (z < 0.9)
     cx = _row_center(xs[low], ys[low]) if low.any() else float(np.median(xs))
-    x = (xs - cx) * mpp
-    zi = np.clip((z / GRID).astype(int), 0, h_cells - 1)
-    xi = np.clip((x / GRID).astype(int) + w_cells // 2, 0, w_cells - 1)
+    return ys, xs, z, (xs - cx) * mpp
+
+
+def to_grid(mask: np.ndarray, mpp: float, sole_row: int) -> np.ndarray:
+    """像素剪影 → 公尺網格（列 0 = 腳底 z=0，向上遞增；欄以人物中心為 0）"""
+    h_cells = int(math.ceil(1.85 / GRID))
+    w_cells = int(math.ceil(2.0 / GRID))
+    out = np.zeros((h_cells, w_cells), bool)
+    _, _, z, x = _pixel_coords(mask, mpp, sole_row)
+    zi = np.clip(np.floor(z / GRID).astype(int), 0, h_cells - 1)
+    xi = np.clip(np.floor(x / GRID).astype(int) + w_cells // 2, 0, w_cells - 1)
     out[zi, xi] = True
     # 像素比網格疏或密都填實
     return ndimage.binary_closing(out, iterations=1)
+
+
+def color_grid(rgb: np.ndarray, mask: np.ndarray, mpp: float, sole_row: int) -> tuple[np.ndarray, np.ndarray]:
+    """剪影內像素按 CELL 格取平均顏色。回傳 (h, w, 3) sRGB 平均、(h, w) 有效格（覆蓋 ≥ 60%）"""
+    h = int(math.ceil(1.85 / CELL))
+    w = int(math.ceil(2.0 / CELL))
+    ys, xs, z, x = _pixel_coords(mask, mpp, sole_row)
+    zi = np.clip(np.floor(z / CELL).astype(int), 0, h - 1)
+    xi = np.clip(np.floor(x / CELL).astype(int) + w // 2, 0, w - 1)
+    idx = zi * w + xi
+    cnt = np.bincount(idx, minlength=h * w).astype(float)
+    mean = np.stack([np.bincount(idx, weights=rgb[ys, xs, c].astype(float), minlength=h * w) for c in range(3)], 1)
+    mean /= np.maximum(cnt, 1)[:, None]
+    full = (CELL / mpp) ** 2
+    return mean.reshape(h, w, 3), (cnt >= 0.6 * full).reshape(h, w)
+
+
+# ───────────────────────── 顏色：sRGB → Lab、CIEDE2000 ─────────────────────────
+
+def srgb_to_lab(rgb: np.ndarray) -> np.ndarray:
+    """sRGB（0–255）→ CIE Lab（D65）"""
+    c = np.asarray(rgb, float) / 255.0
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    m = np.array([[0.4124564, 0.3575761, 0.1804375],
+                  [0.2126729, 0.7151522, 0.0721750],
+                  [0.0193339, 0.1191920, 0.9503041]])
+    xyz = lin @ m.T / np.array([0.95047, 1.0, 1.08883])
+    f = np.where(xyz > 216 / 24389, np.cbrt(xyz), (24389 / 27 * xyz + 16) / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def ciede2000(lab1: np.ndarray, lab2: np.ndarray, kL: float = 2.0) -> np.ndarray:
+    """CIEDE2000 色差。kL = 2：紡織業慣用設定，對明暗差寬鬆啲（設定圖有畫上去嘅光影，模型係平塗）"""
+    L1, a1, b1 = np.moveaxis(lab1, -1, 0)
+    L2, a2, b2 = np.moveaxis(lab2, -1, 0)
+    C1, C2 = np.hypot(a1, b1), np.hypot(a2, b2)
+    Cm = 0.5 * (C1 + C2)
+    G = 0.5 * (1 - np.sqrt(Cm ** 7 / (Cm ** 7 + 25.0 ** 7)))
+    a1p, a2p = (1 + G) * a1, (1 + G) * a2
+    C1p, C2p = np.hypot(a1p, b1), np.hypot(a2p, b2)
+    h1p = np.degrees(np.arctan2(b1, a1p)) % 360
+    h2p = np.degrees(np.arctan2(b2, a2p)) % 360
+    dLp, dCp = L2 - L1, C2p - C1p
+    dh = h2p - h1p
+    dh = np.where(dh > 180, dh - 360, np.where(dh < -180, dh + 360, dh))
+    dh = np.where(C1p * C2p == 0, 0, dh)
+    dHp = 2 * np.sqrt(C1p * C2p) * np.sin(np.radians(dh / 2))
+    Lpm, Cpm = 0.5 * (L1 + L2), 0.5 * (C1p + C2p)
+    hs = h1p + h2p
+    hpm = np.where(C1p * C2p == 0, hs,
+                   np.where(np.abs(h1p - h2p) <= 180, hs / 2, np.where(hs < 360, (hs + 360) / 2, (hs - 360) / 2)))
+    T = (1 - 0.17 * np.cos(np.radians(hpm - 30)) + 0.24 * np.cos(np.radians(2 * hpm))
+         + 0.32 * np.cos(np.radians(3 * hpm + 6)) - 0.20 * np.cos(np.radians(4 * hpm - 63)))
+    dth = 30 * np.exp(-(((hpm - 275) / 25) ** 2))
+    Rc = 2 * np.sqrt(Cpm ** 7 / (Cpm ** 7 + 25.0 ** 7))
+    SL = 1 + 0.015 * (Lpm - 50) ** 2 / np.sqrt(20 + (Lpm - 50) ** 2)
+    SC, SH = 1 + 0.045 * Cpm, 1 + 0.015 * Cpm * T
+    RT = -np.sin(np.radians(2 * dth)) * Rc
+    return np.sqrt((dLp / (kL * SL)) ** 2 + (dCp / SC) ** 2 + (dHp / SH) ** 2 + RT * (dCp / SC) * (dHp / SH))
 
 
 def _row_center(xs: np.ndarray, ys: np.ndarray) -> float:
@@ -136,6 +202,15 @@ class ModelShooter:
         self.mpp = self.ortho / res
 
     def shoot(self, view: str) -> np.ndarray:
+        """平塗白色剪影（布林）"""
+        return self.shoot_rgba(view, color=False)[..., 3] > 127
+
+    def shoot_rgba(self, view: str, color: bool = True) -> np.ndarray:
+        """color=True：Workbench 平光＋貼圖色（即係 albedo），Standard 色彩轉換，唔加 AgX 色調曲線"""
+        sh = bpy.context.scene.display.shading
+        sh.color_type = 'TEXTURE' if color else 'SINGLE'
+        bpy.context.scene.view_settings.view_transform = 'Standard'
+        bpy.context.scene.view_settings.look = 'None'
         # 模型座標：z 向上、臉向 −y、角色左 = +x
         # 側面鏡頭喺 +x（角色左邊）：模型面向畫面左，同設定圖側面方向一致
         dx, dy = {'front': (0.0, -5.0), 'side': (5.0, 0.0), 'back': (0.0, 5.0)}[view]
@@ -144,7 +219,7 @@ class ModelShooter:
         tmp = ROOT / 'assets-src' / 'dev' / '_cmp.png'
         bpy.context.scene.render.filepath = str(tmp)
         bpy.ops.render.render(write_still=True)
-        a = np.asarray(Image.open(tmp).convert('RGBA'))[..., 3] > 127
+        a = np.asarray(Image.open(tmp).convert('RGBA')).copy()
         tmp.unlink(missing_ok=True)
         return a
 
@@ -180,11 +255,14 @@ def arm_angle(shoulder: np.ndarray, tip: np.ndarray) -> float:
     return math.atan2(abs(v[0]), -v[1])
 
 
+def model_sole(res: int, mpp: float) -> int:
+    """鏡頭中心 z=0.9，所以腳底（z=0）像素列 = 中心列 + 0.9/mpp"""
+    return int(round(res / 2 + 0.9 / mpp))
+
+
 def model_grid(mask: np.ndarray, mpp: float) -> np.ndarray:
-    """模型剪影像素 → 公尺網格；鏡頭中心 z=0.9，所以腳底列 = 中心列 + 0.9/mpp"""
-    res = mask.shape[0]
-    sole_row = int(round(res / 2 + 0.9 / mpp))
-    return to_grid(mask, mpp, sole_row)
+    """模型剪影像素 → 公尺網格"""
+    return to_grid(mask, mpp, model_sole(mask.shape[0], mpp))
 
 
 # ───────────────────────── 比較 ─────────────────────────
@@ -208,7 +286,7 @@ def main() -> None:
     glb = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / 'assets-src' / 'blender' / 'hero' / 'hero.glb'
     prefix = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / 'assets-src' / 'dev' / 'shots' / 'compare'
     prefix.parent.mkdir(parents=True, exist_ok=True)
-    cmasks, cmpp, sole = concept_masks()
+    cmasks, cmpp, sole, cim = concept_masks()
     cgrids = {v: to_grid(cmasks[v], cmpp, sole) for v in VIEWS}
     shot = ModelShooter(glb)
     report: dict[str, object] = {'glb': str(glb), 'concept_mm_per_px': round(cmpp * 1000, 3)}
@@ -248,6 +326,36 @@ def main() -> None:
         rgb[mg & ~cg] = (60, 200, 230)
         rgb[cg & mg] = (235, 235, 235)
         tiles.append(rgb[::-1, cg.shape[1] // 4: 3 * cg.shape[1] // 4])
+    # ── 顏色佈局：同一位置（2 cm 格）嘅顏色係咪一樣 ──
+    ctiles = []
+    for v in VIEWS:
+        rgba = shot.shoot_rgba(v)
+        mmask = rgba[..., 3] > 127
+        cm, cv = color_grid(cim, cmasks[v], cmpp, sole)
+        mm, mv = color_grid(rgba[..., :3], mmask, shot.mpp, model_sole(mmask.shape[0], shot.mpp))
+        both = cv & mv
+        de = ciede2000(srgb_to_lab(cm), srgb_to_lab(mm))
+        zc = (np.arange(cm.shape[0]) + 0.5) * CELL
+        r = report[v]
+        r['color_match'] = round(float((de[both] < DE_OK).mean()), 3)
+        r['color_de_median'] = round(float(np.median(de[both])), 1)
+        for b, (z0, z1) in BANDS.items():
+            sel = both & ((zc >= z0) & (zc < z1))[:, None]
+            r[f'color_match_{b}'] = round(float((de[sel] < DE_OK).mean()), 3) if sel.any() else None
+        # 圖：設定圖格色｜模型格色｜色差（綠 < 10、黃 10–20、紅 > 20）
+        w = cm.shape[1]
+        crop = slice(w // 2 - 30, w // 2 + 30)
+        def tile(a: np.ndarray, valid: np.ndarray) -> np.ndarray:
+            t = np.where(valid[..., None], a, 0).astype(np.uint8)
+            return np.kron(t[::-1, crop], np.ones((5, 5, 1), np.uint8))
+        heat = np.zeros(cm.shape, np.uint8)
+        heat[both & (de < DE_OK)] = (70, 190, 90)
+        heat[both & (de >= DE_OK) & (de < 20)] = (230, 200, 60)
+        heat[both & (de >= 20)] = (220, 60, 50)
+        ctiles.append(np.concatenate([tile(cm, cv), tile(mm, mv), tile(heat, both)], 1))
+    report['color_match_mean'] = round(float(np.mean([report[v]['color_match'] for v in VIEWS])), 3)
+    cimg = np.concatenate([np.pad(t, ((0, 0), (0, 12), (0, 0)), constant_values=40) for t in ctiles], 1)
+    Image.fromarray(cimg).save(f'{prefix}_color.png')
     total = np.mean([report[v]['iou'] for v in VIEWS])
     report['iou_mean'] = round(float(total), 3)
     img = np.concatenate([np.pad(t, ((0, 0), (0, 8), (0, 0))) for t in tiles], 1)
@@ -257,10 +365,15 @@ def main() -> None:
     for v in VIEWS:
         r = report[v]
         print(f'  {v:5s} IoU {r["iou"]}  頭 {r["iou_head"]}  上身 {r["iou_upper"]}  下身 {r["iou_lower"]}')
+    print(f'顏色佈局一致率（2 cm 格，CIEDE2000 kL=2 < {DE_OK:.0f}）平均 {report["color_match_mean"]}')
+    for v in VIEWS:
+        r = report[v]
+        print(f'  {v:5s} {r["color_match"]}  頭 {r["color_match_head"]}  上身 {r["color_match_upper"]}'
+              f'  下身 {r["color_match_lower"]}  色差中位數 {r["color_de_median"]}')
     print('  半闊（設定圖／模型，公尺）正面：')
     for z, (c, m) in report['front']['half_width'].items():
         print(f'    z {z}: {c:.3f} / {m:.3f}')
-    print(f'輸出 {prefix}_overlay.png、{prefix}.json')
+    print(f'輸出 {prefix}_overlay.png、{prefix}_color.png、{prefix}.json')
 
 
 if __name__ == '__main__':
