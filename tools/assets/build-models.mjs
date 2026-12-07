@@ -37,6 +37,8 @@ const imageDecoder = async (b) => {
 
 const PROFILES = {
   albedo: { isUASTC: false, isPerceptual: true, isSetKTX2SRGBTransferFunc: true, qualityLevel: 200, compressionLevel: 2 },
+  // 臉與眼是視線焦點：ETC1S 的色塊在膚色漸層上很明顯，改用 UASTC（較大但幾乎無損）
+  albedoHQ: { isUASTC: true, isPerceptual: true, isSetKTX2SRGBTransferFunc: true, needSupercompression: true, enableRDO: true, rdoQualityLevel: 1.0 },
   arm: { isUASTC: false, isPerceptual: false, isSetKTX2SRGBTransferFunc: false, qualityLevel: 200, compressionLevel: 2 },
   normal: { isUASTC: true, isPerceptual: false, isSetKTX2SRGBTransferFunc: false, isNormalMap: true, needSupercompression: true, enableRDO: true, rdoQualityLevel: 1.0 },
 };
@@ -52,6 +54,8 @@ function countTriangles(doc) {
   return n;
 }
 
+const HQ_MATERIALS = new Set(['Skin', 'Eye']);
+
 /** 依材質插槽判斷每張貼圖的用途（同一張圖可能同時是粗糙度與 AO：都屬 arm） */
 function textureRoles(doc) {
   const roles = new Map();
@@ -59,7 +63,7 @@ function textureRoles(doc) {
     const set = (tex, role) => {
       if (tex && !roles.has(tex)) roles.set(tex, role);
     };
-    set(m.getBaseColorTexture(), 'albedo');
+    set(m.getBaseColorTexture(), HQ_MATERIALS.has(m.getName()) ? 'albedoHQ' : 'albedo');
     set(m.getNormalTexture(), 'normal');
     set(m.getMetallicRoughnessTexture(), 'arm');
     set(m.getOcclusionTexture(), 'arm');

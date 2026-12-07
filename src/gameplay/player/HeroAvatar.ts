@@ -1,4 +1,4 @@
-import { AnimationAction, AnimationClip, AnimationMixer, Bone, Color, Group, Mesh, MeshStandardMaterial, Object3D, SkinnedMesh, Vector3 } from 'three';
+import { AnimationAction, AnimationClip, AnimationMixer, Bone, Color, DoubleSide, Group, Mesh, MeshStandardMaterial, Object3D, ShaderChunk, SkinnedMesh, Vector3 } from 'three';
 import type { WebGLRenderer } from 'three';
 import { damp } from '../../core/MathUtil';
 import rig from '../../data/heroRig.json';
@@ -64,7 +64,7 @@ export class HeroAvatar {
         o.receiveShadow = true;
         // 蒙皮網格的包圍球取自綁定姿勢，翻滾、出招時會被誤裁：角色永遠在畫面中，直接關閉裁切
         if (o instanceof SkinnedMesh) o.frustumCulled = false;
-        if (o.material instanceof MeshStandardMaterial && o.material.name.startsWith('Robe')) liningPatch(o.material);
+        if (o.material instanceof MeshStandardMaterial) tuneMaterial(o, o.material);
       }
     });
     this.model.add(scene);
@@ -196,6 +196,48 @@ export class HeroAvatar {
     action.stop();
     return bestT;
   }
+}
+
+/** 依材質名稱做遊戲端的修補（glTF 表達不了的部分） */
+function tuneMaterial(mesh: Mesh, m: MeshStandardMaterial): void {
+  if (m.name.startsWith('Robe')) liningPatch(m);
+  else if (m.name === 'Skin') skinPatch(m);
+  else if (m.name === 'Lash') {
+    // 睫毛髮片：半透明混合、不寫深度（細毛邊緣才不會出現方塊）；不投影（整片卡會投成實心影子）
+    m.transparent = true;
+    m.depthWrite = false;
+    m.alphaTest = 0.02;
+    m.side = DoubleSide;
+    mesh.castShadow = false;
+    mesh.renderOrder = 2;
+  } else if (m.name === 'Eye') {
+    // 眼球濕潤：環境反射略強，眼神光才明顯
+    m.envMapIntensity = 1.6;
+  }
+}
+
+/**
+ * 皮膚的次表面散射近似：直射光的漫射改用「依波長而異的包覆照明」。
+ * 紅光在皮下散得最遠，明暗交界因此帶一圈暖紅，臉不會像石膏；鏡面反射仍用原本的 N·L。
+ */
+const SKIN_WRAP = 'vec3(0.40, 0.18, 0.12)';
+const DIFFUSE_LINE = 'reflectedLight.directDiffuse += irradiance * diffuseBRDF * ( 1.0 - F );';
+
+function skinPatch(m: MeshStandardMaterial): void {
+  const chunk = ShaderChunk.lights_physical_pars_fragment;
+  if (!chunk.includes(DIFFUSE_LINE)) {
+    console.warn('three.js 光照區塊已變動，略過皮膚散射修補');
+    return;
+  }
+  const patched = chunk.replace(
+    DIFFUSE_LINE,
+    `vec3 wrapW = ${SKIN_WRAP};
+    vec3 wrapNL = saturate( ( vec3( dot( geometryNormal, directLight.direction ) ) + wrapW ) / ( 1.0 + wrapW ) );
+    reflectedLight.directDiffuse += wrapNL * directLight.color * diffuseBRDF * ( 1.0 - F );`,
+  );
+  addShaderPatch(m, (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_pars_fragment>', patched);
+  }, 'hero-skin');
 }
 
 /** 袍內裏顏色：淺緋（藕荷粉）——背面原本會沿用外層的水墨貼圖，看起來像布料是透的 */

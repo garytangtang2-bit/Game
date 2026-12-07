@@ -28,12 +28,14 @@ import numpy as np  # noqa: E402
 from mathutils import Matrix, Quaternion, Vector  # noqa: E402
 
 import attire  # noqa: E402
+import eyes as eyemod  # noqa: E402
 import fabric  # noqa: E402
-import trims  # noqa: E402
 import garment  # noqa: E402
 import kit  # noqa: E402
 import mhdata  # noqa: E402
 import rigging  # noqa: E402
+import skin  # noqa: E402
+import trims  # noqa: E402
 
 UAL = kit.ROOT / 'assets-src' / 'ual' / 'UAL1_Standard.glb'
 OUT = kit.OUT / 'hero'
@@ -60,6 +62,13 @@ FACE: list[tuple[str, float]] = [
     ('neck/neck-scale-horiz-decr', 0.2), ('neck/measure-neck-height-incr', 0.25),
 ]
 
+# 眼形細修：上眼瞼抬高、眼裂加高、外眼角略垂、內眼角略低（圓而微垂的甜美眼型）。
+# 只動眼周頂點、碰不到外袍，所以不計入外袍模擬的快取鍵（改這裡不必重跑布料）。
+EYE_SHAPE: list[tuple[str, float]] = [
+    ('eyes/{s}-eye-height1-incr', 0.6), ('eyes/{s}-eye-height3-incr', 0.4),
+    ('eyes/{s}-eye-corner2-down', 0.4), ('eyes/{s}-eye-corner1-down', 0.2),
+]
+
 # 要轉接的動畫（UAL 名稱 → 遊戲內名稱）
 ANIMS = {
     'Idle_Loop': 'idle', 'Walk_Loop': 'walk', 'Jog_Fwd_Loop': 'run', 'Sprint_Loop': 'sprint', 'Roll': 'roll',
@@ -76,7 +85,7 @@ RENAME = {'Root': 'root', 'head': 'Head'}
 
 def face_targets() -> list[tuple[str, float]]:
     out = []
-    for path, w in FACE:
+    for path, w in FACE + EYE_SHAPE:
         if '{s}' in path:
             out += [(path.format(s='l'), w), (path.format(s='r'), w)]
         else:
@@ -171,24 +180,8 @@ def build_body() -> tuple[bpy.types.Object, bpy.types.Object, dict]:
 
 
 def build_eyes(arm: bpy.types.Object, info: dict) -> list[bpy.types.Object]:
-    """眼球：位置與大小取自基礎網格的眼球輔助幾何，綁在頭骨"""
-    out = []
-    for side, c, r in info['eyes']:
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=r, location=tuple(c))
-        o = bpy.context.active_object
-        o.name = f'Eye_{side}'
-        # 球的 −y 極（瞳孔）朝前：UV 球的極軸是 z，轉 90° 讓極點朝 −y
-        o.rotation_euler = (math.pi / 2, 0, 0)
-        bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
-        for p in o.data.polygons:
-            p.use_smooth = True
-        vg = o.vertex_groups.new(name='Head')
-        vg.add(list(range(len(o.data.vertices))), 1.0, 'REPLACE')
-        o.parent = arm
-        m = o.modifiers.new('rig', 'ARMATURE')
-        m.object = arm
-        out.append(o)
-    return out
+    """眼球：位置與大小取自基礎網格的眼球輔助幾何，綁在頭骨（網格與 UV 見 eyes.py）"""
+    return [eyemod.eyeball(arm, side, c, r) for side, c, r in info['eyes']]
 
 
 # ───────────────────────── 外袍（布料模擬，結果快取） ─────────────────────────
@@ -474,14 +467,20 @@ def _gltf_output_group() -> bpy.types.NodeTree:
     return grp
 
 
-def textured_material(obj: bpy.types.Object, name: str, tex: dict[str, Path], sheen: float = 0.0) -> None:
-    """albedo（sRGB）、normal、arm（R=AO、G=粗糙、B=金屬）→ Principled；雙面（袍內裏在遊戲端另外上色）"""
-    obj.data.materials.clear()
+def textured_material(obj: bpy.types.Object | list[bpy.types.Object], name: str, tex: dict[str, Path], sheen: float = 0.0,
+                      double_sided: bool = True, alpha: bool = False) -> None:
+    """
+    albedo（sRGB）、normal（可省）、arm（R=AO、G=粗糙、B=金屬，可省）→ Principled。
+    布片雙面（袍內裏在遊戲端另外上色）；封閉網格（皮膚、眼球）單面。alpha=True 時 albedo 的 A 接透明度（睫毛、髮片）。
+    """
+    objs = obj if isinstance(obj, list) else [obj]
+    for o in objs:
+        o.data.materials.clear()
     old = bpy.data.materials.get(name)
     if old is not None:
         bpy.data.materials.remove(old)
     m = bpy.data.materials.new(name)
-    m.use_backface_culling = False
+    m.use_backface_culling = not double_sided
     nt = m.node_tree
     bsdf = nt.nodes['Principled BSDF']
 
@@ -490,22 +489,55 @@ def textured_material(obj: bpy.types.Object, name: str, tex: dict[str, Path], sh
         n.image = bpy.data.images.load(str(tex[key]))
         n.image.colorspace_settings.name = 'sRGB' if color else 'Non-Color'
         return n
-    nt.links.new(img('albedo', True).outputs['Color'], bsdf.inputs['Base Color'])
-    nm = nt.nodes.new('ShaderNodeNormalMap')
-    nt.links.new(img('normal', False).outputs['Color'], nm.inputs['Color'])
-    nt.links.new(nm.outputs['Normal'], bsdf.inputs['Normal'])
-    sep = nt.nodes.new('ShaderNodeSeparateColor')
-    nt.links.new(img('arm', False).outputs['Color'], sep.inputs['Color'])
-    nt.links.new(sep.outputs['Green'], bsdf.inputs['Roughness'])
-    nt.links.new(sep.outputs['Blue'], bsdf.inputs['Metallic'])
-    go = nt.nodes.new('ShaderNodeGroup')
-    go.node_tree = _gltf_output_group()
-    nt.links.new(sep.outputs['Red'], go.inputs['Occlusion'])
+    alb = img('albedo', True)
+    nt.links.new(alb.outputs['Color'], bsdf.inputs['Base Color'])
+    if alpha:
+        nt.links.new(alb.outputs['Alpha'], bsdf.inputs['Alpha'])
+        m.surface_render_method = 'BLENDED'
+    if 'normal' in tex:
+        nm = nt.nodes.new('ShaderNodeNormalMap')
+        nt.links.new(img('normal', False).outputs['Color'], nm.inputs['Color'])
+        nt.links.new(nm.outputs['Normal'], bsdf.inputs['Normal'])
+    if 'arm' in tex:
+        sep = nt.nodes.new('ShaderNodeSeparateColor')
+        nt.links.new(img('arm', False).outputs['Color'], sep.inputs['Color'])
+        nt.links.new(sep.outputs['Green'], bsdf.inputs['Roughness'])
+        nt.links.new(sep.outputs['Blue'], bsdf.inputs['Metallic'])
+        go = nt.nodes.new('ShaderNodeGroup')
+        go.node_tree = _gltf_output_group()
+        nt.links.new(sep.outputs['Red'], go.inputs['Occlusion'])
+    else:
+        bsdf.inputs['Roughness'].default_value = 0.6
     if sheen > 0:
         bsdf.inputs['Sheen Weight'].default_value = sheen
         bsdf.inputs['Sheen Roughness'].default_value = 0.45
-    obj.data.materials.clear()
-    obj.data.materials.append(m)
+    for o in objs:
+        o.data.materials.clear()
+        o.data.materials.append(m)
+        for p in o.data.polygons:
+            p.use_smooth = True
+
+
+def face_textures(body: bpy.types.Object, arm: bpy.types.Object, info: dict, eyes: list[bpy.types.Object],
+                  occluders: list[bpy.types.Object]) -> tuple[dict[str, Path], dict[str, Path], Path]:
+    """皮膚（含妝容）、眼球、睫毛貼圖；快取鍵 = 身形 + 外袍（AO）+ skin.py／eyes.py 原始碼"""
+    src = inspect.getsource(skin) + inspect.getsource(eyemod) + repr(EYE_SHAPE)
+    key = hashlib.sha1((robe_key() + src).encode()).hexdigest()[:12]
+    d = OUT / 'tex' / f'face_{key}'
+    sk = {k: d / f'skin_{k}.png' for k in ('albedo', 'normal', 'arm')}
+    ey = {'albedo': d / 'eye_albedo.png', 'arm': d / 'eye_arm.png'}
+    lash = d / 'lash_albedo.png'
+    if all(p.exists() for p in [*sk.values(), *ey.values(), lash]):
+        print(f'  臉部貼圖：讀快取 {key}')
+        return sk, ey, lash
+    t0 = time.time()
+    print('  皮膚：光柵化、繪製膚色與妝容、高模烘焙法線與 AO')
+    sk = skin.texture_skin(body, arm, info['base'], info['verts'], [*eyes, *occluders], d)
+    print('  眼球：虹膜／鞏膜繪製、AO')
+    ey = eyemod.eye_textures(eyes, [body], d)
+    lash = eyemod.lash_texture(d)
+    print(f'  臉部貼圖完成 {time.time() - t0:.0f}s')
+    return sk, ey, lash
 
 
 # 衣服遮住就刪掉的身體面（減少穿模與無用像素）；頭、頸、手臂、手一律保留
@@ -545,6 +577,7 @@ def cull_body(body: bpy.types.Object, covers: list[bpy.types.Object]) -> int:
 def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
     body, arm, info = build_body()
     eyes = build_eyes(arm, info)
+    lashes = eyemod.lash_cards(arm, info['base'], info['verts'], body)
     res = robe(body, arm)
     rb = res.obj
     for p in rb.data.polygons:
@@ -579,7 +612,11 @@ def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
     textured_material(rb, 'Robe', tex, sheen=0.35)
     for o, (name, t) in zip((collar, sash), trim_textures(sash).items()):
         textured_material(o, name, t, sheen=0.3 if name == 'Collar' else 0.15)
-    return arm, [body, *eyes, *garments], rigging.spring_config(chains, arm)
+    sk, ey, lash = face_textures(body, arm, info, eyes, [collar, rb, sash])
+    textured_material(body, 'Skin', sk, double_sided=False)
+    textured_material(eyes, 'Eye', ey, double_sided=False)
+    textured_material(lashes, 'Lash', {'albedo': lash}, alpha=True)
+    return arm, [body, *eyes, lashes, *garments], rigging.spring_config(chains, arm)
 
 
 def main() -> None:
