@@ -7,3 +7,5 @@ dist/
 *.log
 # 原始素材（Mixamo FBX、AI 生成原檔等）不可公開散布，只提交處理後的遊戲用檔案
 assets-src/
+# KTX2 轉碼器（postinstall 由 node_modules/three 複製）
+public/basis/
