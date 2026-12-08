@@ -100,11 +100,11 @@ export function installHeightFog(p: HeightFogParams): void {
   float fogInt = abs(fogDy) > 1e-3 ? (1.0 - exp(-HF_B * fogDy)) / (HF_B * fogDy) : 1.0;
   fogOptical += fogH * fogInt * fogD;
   float fogFactor = 1.0 - exp(-fogOptical);
-  // 粉紫夕陽大氣散射：朝太陽方向微帶暖粉金、其餘方向呈夢幻粉紫色高度霧
+  // 薰衣草粉紫夕陽高度霧：朝太陽方向微帶暖金散射，其餘與中景塔樓維持清澈冷粉紫
   vec3 sunFwd = vec3(sin(FOG_SUN_AZ), 0.22, cos(FOG_SUN_AZ));
-  float sunScatter = pow(max(dot(fogDir, normalize(sunFwd)), 0.0), 3.0);
-  vec3 tintFog = mix(fogColor, mix(fogColor, vec3(1.0, 0.82, 0.66), 0.58), sunScatter * 0.72);
-  tintFog = mix(tintFog, fogHorizon(fogDir), 0.12);
+  float sunScatter = pow(max(dot(fogDir, normalize(sunFwd)), 0.0), 3.4);
+  vec3 tintFog = mix(fogColor, mix(fogColor, vec3(1.0, 0.84, 0.66), 0.42), sunScatter * 0.48);
+  tintFog = mix(tintFog, fogHorizon(fogDir), 0.08);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, tintFog, fogFactor);
 #endif`;
 }

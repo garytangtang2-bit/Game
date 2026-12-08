@@ -1,17 +1,21 @@
-import { LinearFilter, RGBAFormat, SRGBColorSpace, UnsignedByteType } from 'three';
+import { LinearFilter, LinearSRGBColorSpace, RGBAFormat, UnsignedByteType } from 'three';
 import { LookupTexture } from 'postprocessing';
 
 /**
- * 程序化 3D LUT 調色（對照目標圖粉紫夕陽＋暖金高光）：
- *  - 暗部推向夢幻紫藍並微提底色，防止陰影死黑
- *  - 中間調帶柔和粉紫夕陽氛圍
- *  - 高光推向暖金琥珀，配合輕微 S 曲線與鮮明色彩飽和
+ * 程序化 3D LUT 調色（修正色彩空間後對照目標圖結構）：
+ *  - 暗部推向清澈冷藍紫並微提底色，確保陰影面 B >= R、不偏暗紅亦不死黑
+ *  - 中間調帶柔和粉紫灰氣韻，貼合石板走道中調目標
+ *  - 高光推向暖金橙米並壓抑藍通道，保留夕陽暖意且不令天空過曝
+ *
+ * 重要：postprocessing 的 LUT3DEffect 已將輸入轉為 sRGB 並在輸出後轉回 Linear，
+ * LUT 貼圖本身必須保持 LinearSRGBColorSpace（RGBA8），不可設為 SRGBColorSpace，
+ * 否則 WebGL2 會上傳為 SRGB8_ALPHA8 造成 GPU 硬體與 EffectPass 雙重 sRGBToLinear（全畫面失去 gamma 變暗偏紅）。
  */
 export function createDuskLUT(size = 32): LookupTexture {
   const data = new Uint8Array(size * size * size * 4);
-  const shadowTint = [1.05, 0.86, 1.24];
-  const midTint = [1.04, 0.96, 1.05];
-  const highTint = [1.11, 1.01, 0.83];
+  const shadowTint = [0.88, 0.92, 1.22];
+  const midTint = [1.01, 0.96, 1.06];
+  const highTint = [1.06, 0.99, 0.86];
   let i = 0;
   for (let b = 0; b < size; b++) {
     for (let g = 0; g < size; g++) {
@@ -20,35 +24,35 @@ export function createDuskLUT(size = 32): LookupTexture {
         let G = g / (size - 1);
         let B = b / (size - 1);
         const lum = 0.2126 * R + 0.7152 * G + 0.0722 * B;
-        const ws = Math.pow(1 - lum, 2.1);
+        const ws = Math.pow(1 - lum, 2.2);
         const wm = 4 * lum * (1 - lum);
-        const wh = Math.pow(lum, 1.55);
+        const wh = Math.pow(lum, 1.6);
         const tint = (c: number, idx: 0 | 1 | 2): number => {
           const s = shadowTint[idx] ?? 1;
           const m = midTint[idx] ?? 1;
           const h = highTint[idx] ?? 1;
-          return c * (1 + (s - 1) * ws * 0.58 + (m - 1) * wm * 0.35 + (h - 1) * wh * 0.65);
+          return c * (1 + (s - 1) * ws * 0.55 + (m - 1) * wm * 0.30 + (h - 1) * wh * 0.55);
         };
         R = tint(R, 0);
         G = tint(G, 1);
         B = tint(B, 2);
-        // 極暗部微幅注入紫韻，確保暗部呈紫色而非死黑
+        // 暗部注入冷藍紫底韻（B > G > R），消除暗紅與死黑
         const lift = Math.pow(1 - lum, 3.0);
-        R += 0.024 * lift;
-        G += 0.011 * lift;
-        B += 0.044 * lift;
-        // 輕柔 S 曲線強化畫面立體層次
+        R += 0.008 * lift;
+        G += 0.012 * lift;
+        B += 0.038 * lift;
+        // 極輕柔 S 曲線（0.06），維持立體感同時不壓暗中調石板
         const sCurve = (c: number): number => {
           const x = Math.min(1, Math.max(0, c));
           const sm = x * x * (3 - 2 * x);
-          return x + (sm - x) * 0.18;
+          return x + (sm - x) * 0.06;
         };
         R = sCurve(R);
         G = sCurve(G);
         B = sCurve(B);
-        // 鮮明夕陽飽和度（1.06）
+        // 溫和飽和度微調（1.02），避免紅色過度溢出
         const l2 = 0.2126 * R + 0.7152 * G + 0.0722 * B;
-        const sat = 1.06;
+        const sat = 1.02;
         R = l2 + (R - l2) * sat;
         G = l2 + (G - l2) * sat;
         B = l2 + (B - l2) * sat;
@@ -64,7 +68,8 @@ export function createDuskLUT(size = 32): LookupTexture {
   lut.format = RGBAFormat;
   lut.minFilter = LinearFilter;
   lut.magFilter = LinearFilter;
-  lut.colorSpace = SRGBColorSpace;
+  // 保持 LinearSRGBColorSpace，避免 Three.js 以 SRGB8_ALPHA8 上傳導致雙重 EOTF 壓暗
+  lut.colorSpace = LinearSRGBColorSpace;
   lut.needsUpdate = true;
   return lut;
 }

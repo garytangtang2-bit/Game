@@ -86,12 +86,13 @@ void main() {
   vec3 v = normalize(cameraPosition - vWorldPos);
   float ndl = max(dot(n, s), 0.0);
   float hemi = n.y * 0.5 + 0.5;
-  vec3 lit = uBaseColor * (mix(vec3(0.50, 0.38, 0.66), vec3(1.12, 0.92, 0.96), hemi) * 0.72 + vec3(1.18, 0.88, 0.66) * ndl * 0.85);
-  float rim = pow(1.0 - max(dot(n, v), 0.0), 2.4) * (0.4 + 0.85 * max(dot(v, -s), 0.0));
-  vec3 col = lit + uSunRim * rim * 0.95;
+  vec3 lit = uBaseColor * (mix(vec3(0.32, 0.30, 0.60), vec3(0.96, 0.84, 0.96), hemi) * 0.68 + vec3(1.08, 0.78, 0.52) * ndl * 0.72);
+  float rim = pow(1.0 - max(dot(n, v), 0.0), 2.4) * (0.36 + 0.72 * max(dot(v, -s), 0.0));
+  // 補償 LUT gamma 修復（0.60），遠景古堡保持夢幻冷紫剪影與暖金描邊而不發白
+  vec3 col = (lit + uSunRim * rim * 0.65) * 0.60;
   float d = max(0.0, length(vWorldPos - cameraPosition) - 45.0);
   float fogF = 1.0 - exp(-uFogDensity * uFogDensity * d * d);
-  col = mix(col, uFogColor, clamp(fogF * 0.72, 0.0, 0.78));
+  col = mix(col, uFogColor * 0.64, clamp(fogF * 0.72, 0.0, 0.78));
   gl_FragColor = vec4(col, 1.0);
 }`,
   });

@@ -68,15 +68,15 @@ export function sampleIslandHeight(x: number, z: number): number {
   return ridge + centerDome + hills + cliffDrop;
 }
 
-// 暖灰褐泥石與自然草地低飽和基色（不含紫色，紫色氛圍完全交由夕陽光與霧表現）
-const COL_MORTAR_DARK = new Color('#4d453f');
-const COL_MORTAR_WARM = new Color('#645a51');
-const COL_STONE_MOSS = new Color('#556b3b');
-const COL_DIRT_WARM = new Color('#7d6f61');
-const COL_GRASS_DEEP = new Color('#4d6834');
-const COL_GRASS_FRESH = new Color('#6e8640');
-const COL_GRASS_GOLD = new Color('#a39452');
-const COL_CLIFF_TOP = new Color('#857a70');
+// 淺冷紫灰石縫泥灰與自然草地基色：石縫不拉黑石板路面，暗部呼應冷紫陰影
+const COL_MORTAR_DARK = new Color('#6a6278');
+const COL_MORTAR_WARM = new Color('#847a8f');
+const COL_STONE_MOSS = new Color('#587046');
+const COL_DIRT_WARM = new Color('#8f8278');
+const COL_GRASS_DEEP = new Color('#476436');
+const COL_GRASS_FRESH = new Color('#688442');
+const COL_GRASS_GOLD = new Color('#9e9254');
+const COL_CLIFF_TOP = new Color('#988d86');
 
 /** 依石板走道、泥土碎石斑塊與草地計算頂點色（全部低飽和暖灰／自然草泥色） */
 function sampleSurfaceColor(x: number, z: number, y: number, out: Color): void {

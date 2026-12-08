@@ -22,8 +22,8 @@
       0.22
     ]
   },
-  "environmentIntensity": 0.88,
-  "exposure": 1.1,
+  "environmentIntensity": 0.55,
+  "exposure": 0.95,
   "fog": {
     "density": 0.0022,
     "heightDensity": 0.015,

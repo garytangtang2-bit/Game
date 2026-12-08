@@ -10,7 +10,7 @@ import { installHeightFog } from './HeightFog';
 import { chainPatches } from './ShaderPatches';
 import { createSkyMaterial, createSkyMesh } from './SkyDome';
 import type { QualityPreset } from './Quality';
-import { createSunsetSkyMaterial, createSunsetSkyMesh } from '../arena/SunsetSky';
+import { createSunsetEnvMaterial, createSunsetSkyMaterial, createSunsetSkyMesh } from '../arena/SunsetSky';
 import type { FogTuning, LightTuning } from '../arena/tuning';
 
 type RGB = readonly [number, number, number];
@@ -67,11 +67,11 @@ export class Atmosphere {
     _camera: PerspectiveCamera,
     private readonly renderer: WebGLRenderer,
   ) {
-    scene.fog = new FogExp2(new Color('#d9a4bc'), 0.0014);
-    renderer.toneMappingExposure = 1.05;
+    scene.fog = new FogExp2(new Color('#bfa0dc'), 0.0022);
+    renderer.toneMappingExposure = 0.95;
 
     // 單一太陽平行光：覆蓋主浮空島與 3 座拱橋衛星浮空島
-    this.sunLight = new DirectionalLight('#ffd49c', 3.3);
+    this.sunLight = new DirectionalLight('#ffb454', 3.1);
     this.sunLight.castShadow = true;
     const sc = this.sunLight.shadow.camera;
     sc.left = -88;
@@ -88,8 +88,8 @@ export class Atmosphere {
     this.sunLight.target.position.set(0, 0, -14);
     scene.add(this.sunLight, this.sunLight.target);
 
-    // 半球補光：天空粉紫霞光 + 地面暖紫反彈光（確保暗部呈紫色而非死黑）
-    this.hemiLight = new HemisphereLight('#f2a4d8', '#6b5486', 1.25);
+    // 半球補光：冷粉紫天光 + 深藍紫地面反彈光（確保背光陰影面 B >= R，呈冷紫而非暗紅）
+    this.hemiLight = new HemisphereLight('#baa0f0', '#3f4896', 1.45);
     scene.add(this.hemiLight);
   }
 
@@ -140,16 +140,18 @@ export class Atmosphere {
   }
 
   private bakeProceduralEnv(): void {
-    if (!this.proceduralSkyMat) return;
     const pmrem = new PMREMGenerator(this.renderer);
     const envScene = new Scene();
-    const envSky = createSunsetSkyMesh(this.proceduralSkyMat);
+    // 使用冷紫平衡專用天空球烘焙 PMREM，避免強暖紅太陽污染背光陰影
+    const envMat = createSunsetEnvMaterial(this.sunDirection);
+    const envSky = createSunsetSkyMesh(envMat);
     envScene.add(envSky);
     const rt = pmrem.fromScene(envScene, 0.02, 0.1, 100);
     this.envMap?.dispose();
     this.envMap = rt.texture;
     this.scene.environment = this.envMap;
     envSky.geometry.dispose();
+    envMat.dispose();
     pmrem.dispose();
   }
 

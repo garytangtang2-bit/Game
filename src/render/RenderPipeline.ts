@@ -58,11 +58,15 @@ export class RenderPipeline {
   /** 每幀額外的渲染（例如簡介頁低畫質模式）可覆寫像素比上限 */
   private pixelRatioOverride: number | null = null;
 
+  readonly preserveDrawingBuffer: boolean;
+
   constructor(
     canvas: HTMLCanvasElement,
     private readonly scene: Scene,
     private readonly camera: PerspectiveCamera,
+    preserveDrawingBuffer = false,
   ) {
+    this.preserveDrawingBuffer = preserveDrawingBuffer;
     this.renderer = new WebGLRenderer({
       canvas,
       antialias: false, // 抗鋸齒由後處理負責
@@ -70,10 +74,11 @@ export class RenderPipeline {
       stencil: false,
       depth: true,
       alpha: false,
+      preserveDrawingBuffer,
     });
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 0.95;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     // 一幀內可能有多次 render（陰影、後處理），手動重置統計才能得到整幀總數
@@ -119,11 +124,11 @@ export class RenderPipeline {
     if (q.ssao !== 'off') {
       const ao = new N8AOPostPass(this.scene, this.camera, 1, 1);
       const c = ao.configuration;
-      c.aoRadius = 1.25; // 公尺：柔和接觸陰影
-      c.distanceFalloff = 1.25;
-      c.intensity = 1.05;
-      // 粉紫夕陽反彈光陰影，避免碎磚與牆角死黑
-      c.color = new Color(0.28, 0.17, 0.38);
+      c.aoRadius = 0.85; // 公尺：聚焦牆腳與石板接觸陰影，避免整片路面變黑
+      c.distanceFalloff = 1.0;
+      c.intensity = 0.65;
+      // N8AO 內部會對 color 執行 convertSRGBToLinear，故傳入 sRGB 比例的冷藍紫色（轉線性後約 0.18, 0.20, 0.57）
+      c.color = new Color(0.46, 0.48, 0.78);
       c.gammaCorrection = false;
       c.halfRes = q.ssao === 'half';
       ao.setQualityMode(q.ssao === 'half' ? 'Medium' : 'High');
@@ -165,7 +170,7 @@ export class RenderPipeline {
       this.lut ??= createDuskLUT(32);
       grade.push(new LUT3DEffect(this.lut, { tetrahedralInterpolation: false }));
     }
-    if (q.vignette) grade.push(new VignetteEffect({ offset: 0.34, darkness: 0.28 }));
+    if (q.vignette) grade.push(new VignetteEffect({ offset: 0.38, darkness: 0.18 }));
     this.composer.addPass(new EffectPass(this.camera, ...grade));
 
     // 抗鋸齒屬卷積效果，須在色調映射後的獨立 pass

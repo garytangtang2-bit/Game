@@ -83,13 +83,13 @@ void main() {
   vec3 v = normalize(cameraPosition - vWorldPos);
   float ndl = max(dot(n, s), 0.0);
   float hemi = n.y * 0.5 + 0.5;
-  vec3 lit = uBaseColor * (mix(vec3(0.42, 0.36, 0.54), vec3(1.05, 0.92, 0.88), hemi) * 0.72 + vec3(1.1, 0.88, 0.68) * ndl * 0.75);
-  // 夕陽暖金邊緣光，令遠景浮空島輪廓清晰立體
-  float rim = pow(1.0 - max(dot(n, v), 0.0), 2.5) * (0.45 + 0.75 * max(dot(n, s), 0.0));
-  vec3 col = lit + uSunRim * rim * 0.9;
+  vec3 lit = uBaseColor * (mix(vec3(0.28, 0.28, 0.52), vec3(0.92, 0.82, 0.90), hemi) * 0.68 + vec3(1.05, 0.78, 0.52) * ndl * 0.68);
+  // 夕陽暖金邊緣光，令遠景浮空島輪廓清晰立體（乘 0.58 補償 LUT gamma 修復防過曝）
+  float rim = pow(1.0 - max(dot(n, v), 0.0), 2.5) * (0.38 + 0.65 * max(dot(n, s), 0.0));
+  vec3 col = (lit + uSunRim * rim * 0.62) * 0.62;
   float d = max(0.0, length(vWorldPos - cameraPosition) - 55.0);
   float fogF = 1.0 - exp(-uFogDensity * uFogDensity * d * d);
-  col = mix(col, uFogColor, fogF * 0.55);
+  col = mix(col, uFogColor * 0.64, fogF * 0.55);
   gl_FragColor = vec4(col, 1.0);
 }`,
   });
@@ -120,7 +120,7 @@ void main() {
   // 左右邊緣與底部漸隱為水霧
   float edgeX = smoothstep(0.0, 0.22, vUv.x) * (1.0 - smoothstep(0.78, 1.0, vUv.x));
   float fadeY = smoothstep(0.0, 0.26, vUv.y) * (1.0 - smoothstep(0.92, 1.0, vUv.y));
-  vec3 waterCol = mix(vec3(0.78, 0.86, 0.98), vec3(1.0, 0.92, 0.86), flow);
+  vec3 waterCol = mix(vec3(0.54, 0.64, 0.82), vec3(0.82, 0.74, 0.72), flow);
   float alpha = edgeX * fadeY * (0.48 + 0.42 * flow);
   if (alpha < 0.02) discard;
   gl_FragColor = vec4(waterCol, alpha);

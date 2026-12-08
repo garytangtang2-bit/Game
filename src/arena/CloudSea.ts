@@ -176,10 +176,12 @@ void main() {
 
   vec3 viewDir = normalize(vWorldPos - cameraPosition);
   float sunGlow = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 3.0) * 0.55;
-  vec3 shadowCol = mix(uColorLow, vec3(0.56, 0.40, 0.72), 0.4);
-  vec3 litCol = mix(uColorHigh, vec3(1.0, 0.78, 0.76), 0.35);
+  vec3 shadowCol = mix(uColorLow, vec3(0.42, 0.36, 0.68), 0.45);
+  vec3 litCol = mix(uColorHigh, vec3(0.95, 0.72, 0.74), 0.32);
   vec3 col = mix(shadowCol, litCol, clamp(billow * 0.65 + crest * 0.45, 0.0, 1.0));
-  col += vec3(1.0, 0.84, 0.68) * (sunGlow + smoothstep(0.45, 0.92, billow) * 0.22);
+  col += vec3(1.0, 0.84, 0.66) * (sunGlow + smoothstep(0.45, 0.92, billow) * 0.16);
+  // 修正 LUT 雙重 gamma 後等色補償（0.58），避免雲海發白過曝
+  col *= 0.58;
 
   float dist = length(vWorldPos.xz);
   float edgeFade = 1.0 - smoothstep(240.0, 470.0, dist);
@@ -256,11 +258,12 @@ void main() {
   float topGrad = smoothstep(-0.55, 0.72, p.y);
   // 雲腹呈現粉紫色陰影、雲頂受夕陽染成暖粉金、外緣具銀金透光邊
   float rim = smoothstep(0.06, 0.42, alpha) * (1.0 - smoothstep(0.44, 0.92, alpha));
-  vec3 underCol = mix(uColorLow * 1.18, vec3(0.56, 0.40, 0.72), 0.45);
-  vec3 topCol = mix(uColorHigh, vec3(1.0, 0.80, 0.84), 0.35);
+  vec3 underCol = mix(uColorLow * 1.05, vec3(0.42, 0.36, 0.68), 0.45);
+  vec3 topCol = mix(uColorHigh, vec3(0.95, 0.74, 0.78), 0.32);
   vec3 base = mix(underCol, topCol, topGrad * 0.82 + 0.12);
-  vec3 goldEdge = vec3(1.0, 0.86, 0.60) * (rim * (0.72 + 1.25 * sunAlign) + topGrad * sunAlign * 0.48);
-  gl_FragColor = vec4(base + goldEdge, alpha * 0.84);
+  vec3 goldEdge = vec3(1.0, 0.84, 0.58) * (rim * (0.48 + 0.82 * sunAlign) + topGrad * sunAlign * 0.32);
+  // 修正 LUT 雙重 gamma 後等色補償（0.58），保持蓬鬆夕陽粉金＋紫藍雲腹而不泛白
+  gl_FragColor = vec4((base + goldEdge) * 0.58, alpha * 0.84);
 }`,
     });
   }

@@ -61,7 +61,7 @@ export function buildIslandProps(exclusions: readonly PropExclusion[]): Group {
   });
   const curbMats: Matrix4[] = [];
   const curbCols: Color[] = [];
-  const curbBase = [new Color('#94897e'), new Color('#a3978a'), new Color('#867c74')];
+  const curbBase = [new Color('#b6aeb9'), new Color('#c2bac4'), new Color('#a9a0ae')];
   for (let i = 0; i < 650 && curbMats.length < 180; i++) {
     const a = rand() * Math.PI * 2;
     const edge = islandEdgeRadius(a);
@@ -95,7 +95,7 @@ export function buildIslandProps(exclusions: readonly PropExclusion[]): Group {
 
   // 2) 散落低多邊形石頭與碎石群（150 塊，暖灰石色，點綴草坡、廢墟旁與崖邊）
   const rockGeo = new DodecahedronGeometry(1, 0);
-  const rockMat = new MeshStandardMaterial({ color: '#8f8479', flatShading: true, roughness: 0.92, metalness: 0.04 });
+  const rockMat = new MeshStandardMaterial({ color: '#aba2a8', flatShading: true, roughness: 0.92, metalness: 0.04 });
   const rockCount = 150;
   const rocks = new InstancedMesh(rockGeo, rockMat, rockCount);
   rocks.castShadow = true;
@@ -118,7 +118,7 @@ export function buildIslandProps(exclusions: readonly PropExclusion[]): Group {
     sc.set(sx, sy, sz);
     m.compose(p, q, sc);
     rocks.setMatrixAt(ri, m);
-    col.set('#8f847a').offsetHSL((rand() - 0.5) * 0.025, (rand() - 0.5) * 0.03, (rand() - 0.5) * 0.09);
+    col.set('#aaa1a8').offsetHSL((rand() - 0.5) * 0.025, (rand() - 0.5) * 0.03, (rand() - 0.5) * 0.09);
     rocks.setColorAt(ri, col);
     ri++;
   }

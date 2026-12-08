@@ -76,11 +76,59 @@ void main() {
 
   float disc = smoothstep(0.9965, 0.9990, sunCos) * horizonMask;
   float discCore = smoothstep(0.9988, 0.9996, sunCos) * horizonMask;
-  vec3 color = sky + glow + rayCol
-    + vec3(1.0, 0.88, 0.64) * disc * 1.85
-    + vec3(1.0, 0.98, 0.90) * discCore * 2.2;
+  // 修正 LUT 雙重 gamma 後等色補償（0.62），維持夕陽金粉紫天空色調且避免過曝
+  vec3 color = sky * 0.62 + (glow + rayCol) * 0.46
+    + vec3(1.0, 0.88, 0.64) * disc * 1.15
+    + vec3(1.0, 0.98, 0.90) * discCore * 1.45;
 
   gl_FragColor = vec4(color, 1.0);
+}`,
+    side: BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+}
+
+/**
+ * 建立專供 PMREM 環境光烘焙的冷紫平衡夕陽天空球：
+ * 壓抑過曝暖紅太陽與下半球紅偏，改為清澈藍紫反彈與柔和粉紫天頂，
+ * 讓背光面與陰影獲得乾淨藍紫環境光（B >= R），同時不改動視覺天空外觀。
+ */
+export function createSunsetEnvMaterial(sunDir: Vector3): ShaderMaterial {
+  return new ShaderMaterial({
+    name: 'SunsetEnvIBL',
+    uniforms: {
+      uSunDir: { value: sunDir.clone().normalize() },
+      uZenith: { value: new Color('#5a68c4') },
+      uMid: { value: new Color('#8d7ac9') },
+      uHorizon: { value: new Color('#bfa2cc') },
+      uBelow: { value: new Color('#3f4a92') },
+    },
+    vertexShader: /* glsl */ `
+varying vec3 vDir;
+void main() {
+  vDir = position;
+  vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
+  gl_Position = vec4(p.xy, p.w * 0.99999, p.w);
+}`,
+    fragmentShader: /* glsl */ `
+uniform vec3 uSunDir;
+uniform vec3 uZenith;
+uniform vec3 uMid;
+uniform vec3 uHorizon;
+uniform vec3 uBelow;
+varying vec3 vDir;
+void main() {
+  vec3 d = normalize(vDir);
+  float h = clamp(d.y, -1.0, 1.0);
+  float up = max(h, 0.0);
+  vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.25, up));
+  col = mix(col, uZenith, smoothstep(0.25, 0.78, up));
+  col = mix(col, uBelow, smoothstep(0.06, -0.25, h));
+  // 僅在朝太陽側加入溫和暖金，避免背光面被紅橙環境光污染
+  float sunCos = max(dot(d, normalize(uSunDir)), 0.0);
+  col += vec3(0.42, 0.26, 0.08) * pow(sunCos, 5.0) * smoothstep(-0.1, 0.15, h);
+  gl_FragColor = vec4(col * 0.85, 1.0);
 }`,
     side: BackSide,
     depthWrite: false,

@@ -43,12 +43,14 @@ async function boot(): Promise<void> {
   title.setProgress(0.25, '建立渲染器');
 
   const debugMode = params.has('debug');
-  const game = new Game(canvas, ui, bus, settings, physics, title, debugMode);
-  // 自動化測試／除錯用：?debug 時把遊戲實例掛到 window
-  if (debugMode) window.__game = game;
+  const shot = params.get('shot');
+  // 除錯或截圖模式啟用 preserveDrawingBuffer，供 debugSampleColor / toDataURL 量度使用
+  const preserveBuffer = debugMode || shot !== null || params.get('preserveBuffer') === '1';
+  const game = new Game(canvas, ui, bus, settings, physics, title, debugMode, preserveBuffer);
+  // 自動化測試／除錯／截圖用：把遊戲實例掛到 window.__game（提供 debugSampleColor 等工具）
+  if (debugMode || shot !== null) window.__game = game;
   await game.init((p, label) => title.setProgress(p, label));
 
-  const shot = params.get('shot');
   if (shot === 'keyart') {
     startKeyartShot(game);
     return;

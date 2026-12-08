@@ -78,13 +78,15 @@ export function getStoneTextures(): StoneTextureSet {
       heightMap[y * size + x] = h;
 
       if (img) {
-        // 暖灰中性石材底色（不含紫色，交由夕陽光與霧染紫）：裂紋深暗、邊緣磨損微亮
-        const edgeWear = edge > 0.05 && edge < 0.15 ? (1 - Math.abs(edge - 0.10) / 0.05) * 20 : 0;
-        const base = 198 + (grain - 0.5) * 52 + (micro - 0.5) * 18 - crack * 88 - (1 - bevelSmooth) * 56 + edgeWear;
+        // 高白中性石材紋理（均值 ~224 sRGB / ~0.75 Linear）：
+        // 消除與 instanceColor 相乘時的雙重變暗與暖紅偏移，僅保留粗石肌理、裂紋與倒角磨損層次
+        const edgeWear = edge > 0.05 && edge < 0.15 ? (1 - Math.abs(edge - 0.10) / 0.05) * 16 : 0;
+        const base = 236 + (grain - 0.5) * 34 + (micro - 0.5) * 12 - crack * 64 - (1 - bevelSmooth) * 36 + edgeWear;
+        const val = Math.max(120, Math.min(255, Math.round(base)));
         const idx = (y * size + x) * 4;
-        img.data[idx] = Math.max(70, Math.min(255, Math.round(base * 1.02)));
-        img.data[idx + 1] = Math.max(68, Math.min(255, Math.round(base * 0.99)));
-        img.data[idx + 2] = Math.max(64, Math.min(255, Math.round(base * 0.94)));
+        img.data[idx] = val;
+        img.data[idx + 1] = val;
+        img.data[idx + 2] = val;
         img.data[idx + 3] = 255;
       }
     }

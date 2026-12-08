@@ -29,6 +29,19 @@ import { TitleScreen } from './ui/TitleScreen';
 export type GameState = 'loading' | 'title' | 'intro' | 'playing' | 'paused' | 'ended' | 'bench';
 export type FrameHook = (realDt: number) => void;
 
+export interface ColorSampleResult {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+  hex: string;
+  samples: number;
+  method: 'readPixels' | 'canvas2d';
+  preserveDrawingBuffer: boolean;
+  /** 除錯備援：若無法直接 readPixels，可由此 dataURL 核對原圖 */
+  dataUrl?: string;
+}
+
 /**
  * 遊戲總管：持有各系統、主迴圈與狀態切換。
  */
@@ -80,6 +93,7 @@ export class Game {
     readonly physics: PhysicsWorld,
     title: TitleScreen,
     private readonly debugMode: boolean,
+    preserveDrawingBuffer = debugMode,
   ) {
     this.title = title;
     this.input = new Input(canvas, bus);
@@ -88,7 +102,7 @@ export class Game {
     this.camera.camera.layers.enable(LAYER_DETAIL);
     this.camera.camera.layers.enable(LAYER_PROP);
 
-    this.pipeline = new RenderPipeline(canvas, this.scene, this.camera.camera);
+    this.pipeline = new RenderPipeline(canvas, this.scene, this.camera.camera, preserveDrawingBuffer);
     this.atmosphere = new Atmosphere(this.scene, this.camera.camera, this.pipeline.renderer);
     this.pipeline.onResize = () => this.atmosphere.updateFrustums();
 
@@ -532,9 +546,96 @@ export class Game {
     if (!enabled) this.pipeline.dynamicRes.reset();
   }
 
+  /**
+   * 除錯量度函式（window.__game.debugSampleColor）：
+   * 以畫布左上角為原點（CSS 像素座標，自動依 DPR 映射至繪圖緩衝區），取 [x, y, w, h] 區域平均 sRGB。
+   * 優先同步補繪一幀並以 WebGL readPixels 讀取後處理最終畫面；若失敗則改用 2D canvas + toDataURL 備援。
+   */
+  debugSampleColor(x: number, y: number, w: number, h: number): ColorSampleResult {
+    this.pipeline.render(0);
+    const canvas = this.pipeline.renderer.domElement;
+    const gl = this.pipeline.renderer.getContext();
+    const bufW = canvas.width;
+    const bufH = canvas.height;
+    const cssW = Math.max(1, canvas.clientWidth || bufW);
+    const cssH = Math.max(1, canvas.clientHeight || bufH);
+    const scaleX = bufW / cssW;
+    const scaleY = bufH / cssH;
+
+    const px = Math.max(0, Math.min(bufW - 1, Math.round(x * scaleX)));
+    const py = Math.max(0, Math.min(bufH - 1, Math.round(y * scaleY)));
+    const pw = Math.max(1, Math.min(bufW - px, Math.round(w * scaleX)));
+    const ph = Math.max(1, Math.min(bufH - py, Math.round(h * scaleY)));
+    const count = pw * ph;
+
+    // 優先使用 WebGL readPixels（注意 WebGL Y 軸由底部起算，需上下翻轉）
+    const pixels = new Uint8Array(count * 4);
+    const glY = bufH - py - ph;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.readPixels(px, glY, pw, ph, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+
+    let rSum = 0;
+    let gSum = 0;
+    let bSum = 0;
+    let aSum = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      rSum += pixels[i] ?? 0;
+      gSum += pixels[i + 1] ?? 0;
+      bSum += pixels[i + 2] ?? 0;
+      aSum += pixels[i + 3] ?? 0;
+    }
+
+    if (aSum > 0) {
+      const r = Math.round(rSum / count);
+      const g = Math.round(gSum / count);
+      const b = Math.round(bSum / count);
+      const a = Math.round(aSum / count);
+      return {
+        r, g, b, a,
+        hex: `#${toHex2(r)}${toHex2(g)}${toHex2(b)}`,
+        samples: count,
+        method: 'readPixels',
+        preserveDrawingBuffer: this.pipeline.preserveDrawingBuffer,
+      };
+    }
+
+    // 備援：透過 preserveDrawingBuffer 搭配離屏 2D canvas 與 toDataURL 擷取平均色
+    const tmp = document.createElement('canvas');
+    tmp.width = pw;
+    tmp.height = ph;
+    const ctx = tmp.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(canvas, px, py, pw, ph, 0, 0, pw, ph);
+      const img = ctx.getImageData(0, 0, pw, ph).data;
+      rSum = 0; gSum = 0; bSum = 0; aSum = 0;
+      for (let i = 0; i < img.length; i += 4) {
+        rSum += img[i] ?? 0;
+        gSum += img[i + 1] ?? 0;
+        bSum += img[i + 2] ?? 0;
+        aSum += img[i + 3] ?? 0;
+      }
+    }
+    const r = Math.round(rSum / count);
+    const g = Math.round(gSum / count);
+    const b = Math.round(bSum / count);
+    const a = Math.round(aSum / count);
+    return {
+      r, g, b, a,
+      hex: `#${toHex2(r)}${toHex2(g)}${toHex2(b)}`,
+      samples: count,
+      method: 'canvas2d',
+      preserveDrawingBuffer: this.pipeline.preserveDrawingBuffer,
+      dataUrl: canvas.toDataURL('image/png'),
+    };
+  }
+
   get uiRoot(): HTMLElement {
     return this.ui;
   }
+}
+
+function toHex2(v: number): string {
+  return Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0');
 }
 
 function nextFrame(): Promise<void> {

@@ -12,12 +12,12 @@ const SLAB_TYPES: readonly (readonly [number, number])[] = [
   [0.37, 0.35], // 細小補縫方石
 ];
 
-/** 暖灰啡低飽和舊石色盤（#8a7f78 至 #a59a8c，不帶紫色，交由夕陽光與霧染紫） */
+/** 低飽和明亮中性灰石色盤（#c3b9c8 至 #d5ccd8）：消除過深暗啡底色，在夕陽與冷紫天光下自然呈現目標粉紫灰 */
 const WARM_STONE_PALETTE = [
-  new Color('#8a7f78'),
-  new Color('#958a80'),
-  new Color('#9d9286'),
-  new Color('#a59a8c'),
+  new Color('#c3b9c8'),
+  new Color('#c9bfcd'),
+  new Color('#cfc5d2'),
+  new Color('#d5ccd8'),
 ];
 
 /**

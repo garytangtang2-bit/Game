@@ -49,10 +49,10 @@ export class GrassField {
       uniforms: {
         uTime: { value: 0 },
         uSunDir: { value: sunDir.clone().normalize() },
-        uColorRoot: { value: new Color('#364f25') },
-        uColorMid: { value: new Color('#627d37') },
-        uColorTip: { value: new Color('#b5a454') },
-        uFogColor: { value: new Color('#d9a4bc') },
+        uColorRoot: { value: new Color('#263d34') },
+        uColorMid: { value: new Color('#526e32') },
+        uColorTip: { value: new Color('#9c8d45') },
+        uFogColor: { value: new Color('#bfa0dc') },
         uFogDensity: { value: 0.0014 },
       },
       vertexShader: /* glsl */ `
@@ -95,11 +95,11 @@ void main() {
   // 夕陽透光感（視線朝太陽時草尖泛暖金光）
   vec3 viewDir = normalize(vWorldPos - cameraPosition);
   float sunBack = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 3.0);
-  col += vec3(0.42, 0.34, 0.12) * sunBack * vTip;
-  // 遠距柔和淡入夕陽霧
+  col += vec3(0.32, 0.25, 0.09) * sunBack * vTip;
+  // 遠距柔和淡入冷粉紫夕陽霧
   float d = max(0.0, length(vWorldPos - cameraPosition) - 45.0);
   float fogF = 1.0 - exp(-uFogDensity * uFogDensity * d * d);
-  col = mix(col, uFogColor, fogF * 0.75);
+  col = mix(col, uFogColor * 0.64, fogF * 0.75);
   gl_FragColor = vec4(col, 1.0);
 }`,
     });
