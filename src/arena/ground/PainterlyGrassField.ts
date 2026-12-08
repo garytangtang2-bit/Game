@@ -1,10 +1,11 @@
-import { type Camera, Group, Mesh, Sphere, Vector3 } from 'three';
+import { type Camera, Group, Mesh, ShaderMaterial, Sphere, Vector3 } from 'three';
 import type { QualityLevel } from '../../render/Quality';
 import createPainterlyGrass, { type PainterlyGrassInstance } from '../../vfx/lib/presets/painterly-grass.js';
 import { DESTRUCTIBLE_FOOTPRINTS } from '../destruction/arenaBuildings';
 import { createSeededRng } from '../destruction/generators';
-import { islandEdgeRadius, sampleIslandHeight, stonePathFactor } from '../islandGeo';
+import { islandEdgeRadius, sampleIslandHeight } from '../islandGeo';
 import type { TerrainDeformEvent } from '../terrain/types';
+import { curvedStonePathFactor } from './GroundPathField';
 
 /** 擺放類型：石板路緣、建築牆腳、浮島外緣 */
 type GrassZone = 'tileEdge' | 'buildingBase' | 'islandRim';
@@ -22,6 +23,7 @@ interface GrassPatchSpec {
 interface GrassPatchRuntime {
   readonly inst: PainterlyGrassInstance;
   readonly spec: GrassPatchSpec;
+  readonly size: number;
   active: boolean;
   destroyed: boolean;
   flattenMul: number;
@@ -30,16 +32,70 @@ interface GrassPatchRuntime {
 
 /** painterly-grass 預設草根分佈半徑（legacyRuntime：root = (seed*2-1) * 1.85） */
 const PRESET_ROOT_RADIUS = 1.85;
-/** 各區目標片數（交錯排序後：low 取前 5、medium 取前 10、high 全部） */
-const ZONE_TARGETS: Readonly<Record<GrassZone, number>> = { tileEdge: 6, buildingBase: 5, islandRim: 4 };
-const PATCHES_BY_QUALITY: Readonly<Record<QualityLevel, number>> = { low: 5, medium: 10, high: 15 };
-const DENSITY_BY_QUALITY: Readonly<Record<QualityLevel, number>> = { low: 0.45, medium: 0.75, high: 0.92 };
-/** 兩片草叢中心最少間距（避免重疊成一團，令草沿邊緣分散） */
-const MIN_PATCH_GAP = 5.4;
-/** 主對戰中心半徑內不放草（保持出招地面清晰） */
-const CENTER_CLEAR_RADIUS = 6.5;
+/** legacyRuntime 中單片草葉理論最高局部高度（1.12 * 1.10）與白花最高局部高度（0.93 * 0.82 修正後） */
+const PRESET_GRASS_MAX_H = 1.232;
+const PRESET_FLOWER_MAX_H = 0.78;
+/** 精選英雄叢數量（由 18 片縮減至 6 片，減少 67% closure 記憶體與 24 draw calls，全島覆蓋交由 GroundMeadowField） */
+const ZONE_TARGETS: Readonly<Record<GrassZone, number>> = { tileEdge: 3, buildingBase: 2, islandRim: 1 };
+const PATCHES_BY_QUALITY: Readonly<Record<QualityLevel, number>> = { low: 2, medium: 4, high: 6 };
+const DENSITY_BY_QUALITY: Readonly<Record<QualityLevel, number>> = { low: 0.40, medium: 0.70, high: 0.85 };
+/** 兩片草叢中心最少間距 */
+const MIN_PATCH_GAP = 6.0;
+/** 主對戰中心半徑內不放草 */
+const CENTER_CLEAR_RADIUS = 6.2;
 
-const PATCH_COLORS: readonly string[] = ['#829544', '#8d9b48', '#748b3e', '#889742', '#7a9040'];
+/** 陽光黃綠草色盤（亮面約 #9bb04a、暗面約 #4f6b2e） */
+const PATCH_COLORS: readonly string[] = [
+  '#9ab548', '#aac150', '#84a83e', '#b3c656', '#8eb044',
+];
+
+/**
+ * 在不修改 src/vfx/lib/** 第三方原檔的前提下，為 painterly-grass 實例材質加上：
+ * 1) 距離鏡頭 2.5 m 內縮矮＋抖色溶解淡出（避免巨型草葉貼近鏡頭遮住主角與準星）
+ * 2) 限制白花高度至 ≤ 0.4 m
+ * 3) 提亮暗部色階並加入暖黃葉尖透光，消除深黑草影
+ */
+function patchPainterlyGrassMaterial(mat: ShaderMaterial): void {
+  if (mat.userData.t10bf1Patched === true) return;
+  let vs = mat.vertexShader;
+  let fs = mat.fragmentShader;
+
+  if (vs.includes('p.xz += root;')) {
+    vs = vs
+      .replace('varying float vShade, vSeed, vPetal, vGrowth;', 'varying float vShade, vSeed, vPetal, vGrowth, vNearFade;')
+      .replace('float height = .48 + seed.z * .45;', 'float height = (.48 + seed.z * .45) * 0.80;')
+      .replace(
+        'p *= uSize * vGrowth;\n      p.xz += root;',
+        `vec3 patchRootW = (modelMatrix * vec4(root.x, 0.0, root.y, 1.0)).xyz;
+        float camDist = distance(patchRootW, cameraPosition);
+        float nearScale = smoothstep(0.95, 2.50, camDist);
+        vNearFade = smoothstep(1.15, 2.50, camDist);
+        p *= uSize * vGrowth * mix(0.05, 1.0, nearScale);
+        p.xz += root;`,
+      );
+  }
+
+  if (fs.includes('if (vGrowth < .002) discard;')) {
+    fs = fs
+      .replace('varying float vShade, vSeed, vPetal, vGrowth;', 'varying float vShade, vSeed, vPetal, vGrowth, vNearFade;')
+      .replace(
+        'if (vGrowth < .002) discard;',
+        `if (vGrowth < .002) discard;
+        if (vNearFade < 0.995) {
+          float dither = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
+          if (dither > vNearFade) discard;
+        }`,
+      )
+      .replace('color = mix(uColor * .37, uColor * .77, step(.36, light));', 'color = mix(uColor * .58, uColor * .95, step(.34, light));')
+      .replace('color = mix(color, uColor * 1.13, step(.57, light));', 'color = mix(color, uColor * 1.20, step(.55, light));')
+      .replace('color = mix(color, mix(uColor, vec3(.70,.70,.22), .55), step(.76, light));', 'color = mix(color, mix(uColor, vec3(.82,.84,.28), .58), step(.74, light));');
+  }
+
+  mat.vertexShader = vs;
+  mat.fragmentShader = fs;
+  mat.userData.t10bf1Patched = true;
+  mat.needsUpdate = true;
+}
 
 /**
  * 量度草叢覆蓋範圍內「非石板路」地面的高低差並回傳草根高度：
@@ -57,7 +113,7 @@ function measurePatchGround(x: number, z: number, radius: number, maxRange: numb
       const a = (k / n) * Math.PI * 2 + rr * 0.37;
       const sx = x + Math.cos(a) * rr;
       const sz = z + Math.sin(a) * rr;
-      if (stonePathFactor(sx, sz) > 0.06) continue;
+      if (curvedStonePathFactor(sx, sz) > 0.14) continue;
       const h = sampleIslandHeight(sx, sz);
       if (h < minH) minH = h;
       if (h > maxH) maxH = h;
@@ -65,8 +121,8 @@ function measurePatchGround(x: number, z: number, radius: number, maxRange: numb
     }
   }
   if (offPath < 8 || maxH - minH > maxRange) return null;
-  // 稍為壓低：高處草根埋入地面少許，低處最多離地數厘米
-  return minH + (maxH - minH) * 0.3 - 0.03;
+  // 以最低點微埋入地面，杜絕斜坡側草根懸空飄浮
+  return minH - 0.02;
 }
 
 /** 候選點基本規則：在主島可走範圍內、避開中心、避開建築內部與石板路中心 */
@@ -74,7 +130,7 @@ function isInsideGrassArea(x: number, z: number, rimMargin: number): boolean {
   const r = Math.hypot(x, z);
   if (r < CENTER_CLEAR_RADIUS) return false;
   if (r > islandEdgeRadius(Math.atan2(z, x)) - rimMargin) return false;
-  if (stonePathFactor(x, z) > 0.12) return false;
+  if (curvedStonePathFactor(x, z) > 0.24) return false;
   for (const fp of DESTRUCTIBLE_FOOTPRINTS) {
     if (Math.hypot(x - fp.x, z - fp.z) < fp.radius * 0.8) return false;
   }
@@ -85,7 +141,7 @@ function isInsideGrassArea(x: number, z: number, rimMargin: number): boolean {
 function touchesPath(x: number, z: number): boolean {
   for (let k = 0; k < 8; k++) {
     const a = (k / 8) * Math.PI * 2;
-    if (stonePathFactor(x + Math.cos(a) * 2.6, z + Math.sin(a) * 2.6) > 0.35) return true;
+    if (curvedStonePathFactor(x + Math.cos(a) * 2.6, z + Math.sin(a) * 2.6) > 0.35) return true;
   }
   return false;
 }
@@ -104,13 +160,13 @@ export function buildSeededPatchLayout(seed: number): GrassPatchSpec[] {
     for (const p of placed) {
       if (Math.hypot(p.x - x, p.z - z) < MIN_PATCH_GAP) return false;
     }
-    const scaleXZ = 1.28 + rand() * 0.3;
-    const y = measurePatchGround(x, z, PRESET_ROOT_RADIUS * scaleXZ, zone === 'islandRim' ? 0.55 : 0.4);
+    const scaleXZ = 0.68 + rand() * 0.16;
+    const y = measurePatchGround(x, z, PRESET_ROOT_RADIUS * scaleXZ, zone === 'islandRim' ? 0.24 : 0.20);
     if (y === null) return false;
     const spec: GrassPatchSpec = {
       x, y, z, scaleXZ,
-      scaleY: 0.82 + rand() * 0.2,
-      color: PATCH_COLORS[Math.floor(rand() * PATCH_COLORS.length)] ?? '#829544',
+      scaleY: 0.44 + rand() * 0.10,
+      color: PATCH_COLORS[Math.floor(rand() * PATCH_COLORS.length)] ?? '#9ab548',
       zone,
     };
     placed.push(spec);
@@ -181,10 +237,11 @@ export class PainterlyGrassField {
 
     for (let i = 0; i < layout.length; i++) {
       const spec = layout[i]!;
+      const size = 0.72 + rng() * 0.10;
       const inst = createPainterlyGrass({
         color: spec.color,
-        size: 0.9 + rng() * 0.16,
-        speed: 0.9 + rng() * 0.22,
+        size,
+        speed: 0.85 + rng() * 0.20,
         detail: 1.0,
         density: baseDensity,
         seed: seed + i * 1973,
@@ -192,19 +249,20 @@ export class PainterlyGrassField {
       inst.group.position.set(spec.x, spec.y, spec.z);
       inst.group.rotation.y = rng() * Math.PI * 2;
       inst.group.scale.set(spec.scaleXZ, spec.scaleY, spec.scaleXZ);
-      // 補上正確局部包圍球並強制啟用視錐剔除，同時排除草地投射陰影
-      const patchBound = new Sphere(new Vector3(0, 0.45, 0), PRESET_ROOT_RADIUS + 1.25);
+      // 補上正確局部包圍球、強制視錐剔除，並套用 2.5 m 近鏡淡出與陽光提亮著色修補
+      const patchBound = new Sphere(new Vector3(0, 0.35, 0), PRESET_ROOT_RADIUS + 0.95);
       inst.group.traverse((o) => {
         if (o instanceof Mesh) {
           o.geometry.boundingSphere = patchBound.clone();
           o.frustumCulled = true;
           o.castShadow = false;
+          if (o.material instanceof ShaderMaterial) patchPainterlyGrassMaterial(o.material);
         }
       });
       // 跳過 0.6 秒萌芽過渡，開局第一幀草地同白花已完全展開
       inst.update(0.85 + rng() * 0.4);
       this.group.add(inst.group);
-      this.patches.push({ inst, spec, active: true, destroyed: false, flattenMul: 1, lastDensity: baseDensity });
+      this.patches.push({ inst, spec, size, active: true, destroyed: false, flattenMul: 1, lastDensity: baseDensity });
     }
     this.applyQuality(initialQuality);
   }
@@ -212,6 +270,39 @@ export class PainterlyGrassField {
   /** 已擺放片數（報告／除錯用） */
   get patchCount(): number {
     return this.patches.length;
+  }
+
+  /** 回傳目前活躍的 painterly-grass 草葉與白花估算實例數（每片滿密度約 480 草＋32 花） */
+  getInstanceStats(): { activePatches: number; grassInstances: number; flowerInstances: number } {
+    let activePatches = 0;
+    let grassInstances = 0;
+    let flowerInstances = 0;
+    for (const p of this.patches) {
+      if (!p.active || p.destroyed) continue;
+      activePatches++;
+      grassInstances += Math.round(480 * p.lastDensity);
+      flowerInstances += Math.round(32 * p.lastDensity);
+    }
+    return { activePatches, grassInstances, flowerInstances };
+  }
+
+  /** 計算所有手繪草叢實際最大世界高度（草葉與白花，單位：公尺） */
+  getMaxHeights(): { grassMaxM: number; flowerMaxM: number } {
+    let grassMaxM = 0;
+    let flowerMaxM = 0;
+    for (const p of this.patches) {
+      const gH = PRESET_GRASS_MAX_H * p.size * p.spec.scaleY;
+      const fH = PRESET_FLOWER_MAX_H * p.size * p.spec.scaleY;
+      if (gH > grassMaxM) grassMaxM = gH;
+      if (fH > flowerMaxM) flowerMaxM = fH;
+    }
+    return { grassMaxM, flowerMaxM };
+  }
+
+  /** 估算 painterly-grass 幾何屬性緩衝記憶體（bytes） */
+  estimateHeapBytes(): number {
+    // 每片約 512 實例 × 4 floats (seed) + 基礎幾何約 16 KB
+    return this.patches.length * 24_576;
   }
 
   /** 依畫質控制啟用片數與單片密度（low 大幅減量） */

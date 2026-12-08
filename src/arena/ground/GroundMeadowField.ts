@@ -1,0 +1,262 @@
+import { Color, Euler, Group, InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three';
+import type { QualityLevel } from '../../render/Quality';
+import { createSeededRng } from '../destruction/generators';
+import { islandEdgeRadius, sampleIslandHeight, sampleTerrainNormal } from '../islandGeo';
+import type { TerrainDeformEvent } from '../terrain/types';
+import {
+  buildMeadowTuftGeometry, createMeadowGrassMaterial, MEADOW_TUFT_MAX_HEIGHT, type MeadowMaterialBundle,
+} from './GroundMeadowGeo';
+import { curvedStonePathFactor, distToDeformStamp, isInsideBuildingFootprint } from './GroundPathField';
+
+/** 每個草叢實例在 Float32Array 中的步幅：[x, z, sx, sy, sz, yaw] */
+const TUFT_STRIDE = 6;
+
+interface MeadowQuad {
+  readonly mesh: InstancedMesh;
+  /** 緊湊連續浮點陣列（每實例 24 bytes），取代數千個 JS 物件與常駐 Matrix4 */
+  readonly data: Float32Array;
+  /** 0 = 完好，1 = 彈坑內隱藏，2 = 坑緣倒伏 */
+  readonly state: Uint8Array;
+  /** 僅於地形打窿時按需保存受影響實例之原始 16-float 矩陣，供 reset() 還原 */
+  readonly deformedOrig: Map<number, Float32Array>;
+  readonly maxCount: number;
+}
+
+const QUALITY_FRAC: Readonly<Record<QualityLevel, number>> = { low: 0.30, medium: 0.72, high: 1.0 };
+
+/** 陽光黃綠草色盤（亮面約 #9bb04a、暗面約 #4f6b2e，避免整體發黑或單調平綠） */
+const MEADOW_PALETTE: readonly string[] = [
+  '#8eb444', '#9eb94c', '#7aa43c', '#aec454', '#6f9a38', '#b5c858', '#84ad42',
+];
+
+/**
+ * 全主島手繪風草毯 InstancedMesh（4 象限 = 4 Draw Calls）：
+ * - 一般草高 0.36–0.57 m（不超過主角膝頭到大髀）、路邊／島邊最高 0.76 m（< 0.8 m）
+ * - 以緊湊 Float32Array + Uint8Array 儲存實例資料，消除數千個 JS 物件與 Matrix4 記憶體開銷
+ * - 與 TerrainDeformer 連動：打窿後坑內草消失、坑緣草倒伏貼地不懸空
+ */
+export class GroundMeadowField {
+  readonly group = new Group();
+  private readonly geo = buildMeadowTuftGeometry();
+  private readonly matBundle: MeadowMaterialBundle = createMeadowGrassMaterial();
+  private readonly quads: MeadowQuad[] = [];
+  private elapsed = 0;
+  private maxWorldHeight = 0;
+  private readonly tmpPos = new Vector3();
+  private readonly tmpNorm = new Vector3();
+  private readonly tmpScale = new Vector3();
+  private readonly tmpQuat = new Quaternion();
+  private readonly tmpYawQ = new Quaternion();
+  private readonly tmpMat = new Matrix4();
+  private readonly upAxis = new Vector3(0, 1, 0);
+  private readonly zeroMat = new Matrix4().makeScale(0, 0, 0);
+
+  constructor(seed = 20261209, initialQuality: QualityLevel = 'medium') {
+    this.group.name = 'groundMeadowField';
+    const rand = createSeededRng(seed);
+    // 每個象限用平鋪數值陣列暫存 [x, y, z, sx, sy, sz, yaw, tiltX, tiltZ, r, g, b]，構造完即釋放
+    const qRaw: number[][] = [[], [], [], []];
+    const tmpCol = new Color();
+
+    const pushTuft = (x: number, z: number, sx: number, sy: number, sz: number, colHex: string): void => {
+      const y = sampleIslandHeight(x, z) - 0.025;
+      const yaw = rand() * Math.PI * 2;
+      const tiltX = (rand() - 0.5) * 0.12;
+      const tiltZ = (rand() - 0.5) * 0.12;
+      const qi = (x >= 0 ? 1 : 0) | (z >= 0 ? 2 : 0);
+      tmpCol.set(colHex).offsetHSL((rand() - 0.5) * 0.022, (rand() - 0.5) * 0.05, (rand() - 0.5) * 0.05);
+      qRaw[qi]!.push(x, y, z, sx, sy, sz, yaw, tiltX, tiltZ, tmpCol.r, tmpCol.g, tmpCol.b);
+      const worldH = MEADOW_TUFT_MAX_HEIGHT * sy;
+      if (worldH > this.maxWorldHeight) this.maxWorldHeight = worldH;
+    };
+
+    // 1) 主草地覆蓋（1.04 m 抖動網格，近密遠疏）
+    const step = 1.04;
+    const maxG = 34;
+    for (let rz = -maxG; rz <= maxG; rz++) {
+      for (let cx = -maxG; cx <= maxG; cx++) {
+        const x = cx * step + (rand() - 0.5) * 0.82;
+        const z = rz * step + (rand() - 0.5) * 0.82;
+        const r = Math.hypot(x, z);
+        const edge = islandEdgeRadius(Math.atan2(z, x));
+        if (r > edge - 1.35) continue;
+        if (isInsideBuildingFootprint(x, z, 0.2)) continue;
+
+        const pf = curvedStonePathFactor(x, z);
+        // 石板縫隙細草：在石路區域內少量生出低矮嫩草（約 0.17–0.26 m）
+        if (pf > 0.44) {
+          if (rand() < 0.055 && r < 27) {
+            pushTuft(x, z, 0.55 + rand() * 0.25, 0.36 + rand() * 0.20, 0.55 + rand() * 0.25, '#8fb846');
+          }
+          continue;
+        }
+
+        const nearFocus = Math.hypot(x, z - 4);
+        const keepProb = nearFocus < 16 ? 0.94 : nearFocus < 26 ? 0.74 : 0.50;
+        if (rand() > keepProb) continue;
+
+        const isPathEdge = pf >= 0.04;
+        const isRimEdge = r > edge - 5.2;
+        // 一般草高 0.36..0.57 m；路邊／島邊高一圈嚴格限制在 0.57..0.75 m（< 0.8 m）
+        const sy = isPathEdge
+          ? 1.24 + rand() * 0.40
+          : isRimEdge
+            ? 1.18 + rand() * 0.36
+            : 0.78 + rand() * 0.46;
+        const sx = (0.82 + rand() * 0.32) * (isPathEdge ? 1.06 : 1.0);
+        const hex = MEADOW_PALETTE[Math.floor(rand() * MEADOW_PALETTE.length)] ?? '#8eb444';
+        pushTuft(x, z, sx, sy, sx, hex);
+      }
+    }
+
+    // 以索引陣列原地洗牌（避免畫質截斷時只剩單一角落），重用單一 Matrix4/Color 寫入 InstancedMesh
+    const names = ['NW', 'NE', 'SW', 'SE'];
+    const euler = new Euler();
+    const RAW_STRIDE = 12;
+    for (let qi = 0; qi < 4; qi++) {
+      const raw = qRaw[qi]!;
+      const count = raw.length / RAW_STRIDE;
+      if (count === 0) continue;
+      const order = new Uint32Array(count);
+      for (let i = 0; i < count; i++) order[i] = i;
+      for (let i = count - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1));
+        const tmp = order[i]!;
+        order[i] = order[j]!;
+        order[j] = tmp;
+      }
+
+      const mesh = new InstancedMesh(this.geo, this.matBundle.material, count);
+      mesh.name = `groundMeadow_${names[qi]}`;
+      mesh.receiveShadow = true;
+      mesh.castShadow = false;
+      const data = new Float32Array(count * TUFT_STRIDE);
+      const state = new Uint8Array(count);
+
+      for (let i = 0; i < count; i++) {
+        const src = order[i]! * RAW_STRIDE;
+        const x = raw[src]!, y = raw[src + 1]!, z = raw[src + 2]!;
+        const sx = raw[src + 3]!, sy = raw[src + 4]!, sz = raw[src + 5]!;
+        const yaw = raw[src + 6]!, tiltX = raw[src + 7]!, tiltZ = raw[src + 8]!;
+        euler.set(tiltX, yaw, tiltZ);
+        this.tmpQuat.setFromEuler(euler);
+        this.tmpPos.set(x, y, z);
+        this.tmpScale.set(sx, sy, sz);
+        this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+        mesh.setMatrixAt(i, this.tmpMat);
+        tmpCol.setRGB(raw[src + 9]!, raw[src + 10]!, raw[src + 11]!);
+        mesh.setColorAt(i, tmpCol);
+        const dst = i * TUFT_STRIDE;
+        data[dst] = x;
+        data[dst + 1] = z;
+        data[dst + 2] = sx;
+        data[dst + 3] = sy;
+        data[dst + 4] = sz;
+        data[dst + 5] = yaw;
+      }
+      raw.length = 0;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      mesh.frustumCulled = true;
+      this.quads.push({ mesh, data, state, deformedOrig: new Map(), maxCount: count });
+      this.group.add(mesh);
+    }
+    this.applyQuality(initialQuality);
+  }
+
+  setSunDirection(dir: Vector3): void {
+    this.matBundle.setSunDirection(dir);
+  }
+
+  applyQuality(level: QualityLevel): void {
+    const frac = QUALITY_FRAC[level];
+    for (const q of this.quads) {
+      q.mesh.count = Math.max(1, Math.round(q.maxCount * frac));
+    }
+  }
+
+  get activeInstanceCount(): number {
+    let total = 0;
+    for (const q of this.quads) total += q.mesh.count;
+    return total;
+  }
+
+  /** 回傳全草毯最大實際世界高度（公尺，供 debugGroundReport 驗證） */
+  getMaxWorldHeight(): number {
+    return this.maxWorldHeight;
+  }
+
+  /** 估算草毯常駐 JS TypedArray 記憶體大小（bytes） */
+  estimateHeapBytes(): number {
+    let bytes = 0;
+    for (const q of this.quads) {
+      bytes += q.data.byteLength + q.state.byteLength + q.mesh.instanceMatrix.array.byteLength;
+      if (q.mesh.instanceColor) bytes += q.mesh.instanceColor.array.byteLength;
+      bytes += q.deformedOrig.size * 64;
+    }
+    return bytes;
+  }
+
+  /** 打窿變形：坑內草消失、坑緣草倒伏並重採貼地高度（按需保存原始矩陣） */
+  applyDeformation(ev: TerrainDeformEvent): void {
+    const breakR = ev.radius * 0.96;
+    const rimR = ev.radius * 1.48;
+    for (const q of this.quads) {
+      let dirty = false;
+      const matArr = q.mesh.instanceMatrix.array as Float32Array;
+      for (let i = 0; i < q.maxCount; i++) {
+        if (q.state[i] === 1) continue;
+        const off = i * TUFT_STRIDE;
+        const x = q.data[off]!;
+        const z = q.data[off + 1]!;
+        if (x < ev.bounds.minX || x > ev.bounds.maxX || z < ev.bounds.minZ || z > ev.bounds.maxZ) continue;
+        const d = distToDeformStamp(x, z, ev);
+        if (d > rimR) continue;
+        if (!q.deformedOrig.has(i)) {
+          q.deformedOrig.set(i, matArr.slice(i * 16, i * 16 + 16));
+        }
+        if (d < breakR) {
+          q.state[i] = 1;
+          q.mesh.setMatrixAt(i, this.zeroMat);
+        } else {
+          q.state[i] = 2;
+          const newY = sampleIslandHeight(x, z) - 0.035;
+          sampleTerrainNormal(x, z, this.tmpNorm);
+          this.tmpQuat.setFromUnitVectors(this.upAxis, this.tmpNorm);
+          this.tmpYawQ.setFromAxisAngle(this.upAxis, q.data[off + 5]!);
+          this.tmpQuat.multiply(this.tmpYawQ);
+          this.tmpPos.set(x, newY, z);
+          this.tmpScale.set(q.data[off + 2]! * 1.06, q.data[off + 3]! * 0.42, q.data[off + 4]! * 1.06);
+          this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+          q.mesh.setMatrixAt(i, this.tmpMat);
+        }
+        dirty = true;
+      }
+      if (dirty) q.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  reset(): void {
+    for (const q of this.quads) {
+      if (q.deformedOrig.size === 0) continue;
+      const matArr = q.mesh.instanceMatrix.array as Float32Array;
+      for (const [idx, orig] of q.deformedOrig) {
+        matArr.set(orig, idx * 16);
+        q.state[idx] = 0;
+      }
+      q.deformedOrig.clear();
+      q.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  update(dt: number): void {
+    this.elapsed += Math.min(0.05, Math.max(0, dt));
+    this.matBundle.update(this.elapsed);
+  }
+
+  dispose(): void {
+    this.geo.dispose();
+    this.matBundle.dispose();
+  }
+}

@@ -7,6 +7,7 @@ import { applyDistantIslandsQuality } from './DistantIslands';
 import { DestructionSystem } from './destruction/DestructionSystem';
 import { ArenaGround } from './ground/ArenaGround';
 import { sampleIslandHeight } from './islandGeo';
+import { ArenaSetpieces } from './setpieces/ArenaSetpieces';
 import type { TerrainDeformer } from './terrain/TerrainDeformer';
 import type { TerrainDeformerStats, TerrainStampKind, TerrainStampResult } from './terrain/types';
 import type { ArenaTuning } from './tuning';
@@ -53,6 +54,7 @@ declare global {
 export class ArenaLevel {
   readonly terrain: ArenaTerrain;
   readonly ground: ArenaGround;
+  readonly setpieces: ArenaSetpieces;
   readonly cloudSea: CloudSea;
   readonly destruction: DestructionSystem;
   readonly playerStart: Vector3;
@@ -83,6 +85,7 @@ export class ArenaLevel {
     );
     this.terrain = new ArenaTerrain(physics, sunDir);
     this.ground = new ArenaGround(this.terrain.group);
+    this.setpieces = new ArenaSetpieces(sunDir, this.terrain.group);
     this.cloudSea = new CloudSea(tuning.clouds, sunDir);
     this.destruction = new DestructionSystem(physics, tuning.destruction);
 
@@ -125,6 +128,7 @@ export class ArenaLevel {
 
     scene.add(this.terrain.group);
     scene.add(this.ground.group);
+    scene.add(this.setpieces.group);
     scene.add(this.destruction.group);
     scene.add(this.cloudSea.group);
   }
@@ -149,6 +153,7 @@ export class ArenaLevel {
   applyQuality(level: QualityLevel): void {
     this.terrain.applyQuality(level);
     this.ground.applyQuality(level);
+    this.setpieces.applyQuality(level);
     this.destruction.setQuality(level);
     this.cloudSea.applyQuality(level);
     applyDistantIslandsQuality(level);
@@ -159,6 +164,8 @@ export class ArenaLevel {
     this.cloudSea.setSunDirection(sunDir);
     this.cloudSea.setFogColor(tuning.fog.color);
     this.terrain.setAtmosphere(sunDir, tuning.fog.color, tuning.fog.density);
+    this.ground.setSunDirection(sunDir);
+    this.setpieces.setAtmosphere(sunDir, tuning.fog.color, tuning.fog.density);
   }
 
   update(dt: number, elapsed: number, camera?: Camera): void {
@@ -168,6 +175,7 @@ export class ArenaLevel {
     this.cloudSea.update(dt, camera);
     this.terrain.update(dt, elapsed, camera);
     this.ground.update(dt, camera);
+    this.setpieces.update(dt);
     this.destruction.update(dt, camera);
   }
 
@@ -181,6 +189,7 @@ export class ArenaLevel {
   dispose(): void {
     this.destruction.setTerrainDeformer(null);
     this.destruction.dispose();
+    this.setpieces.dispose();
     this.ground.dispose();
     this.cloudSea.dispose();
     this.terrain.dispose();

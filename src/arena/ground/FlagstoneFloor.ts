@@ -5,9 +5,11 @@ import {
 import type { QualityLevel } from '../../render/Quality';
 import { createSeededRng } from '../destruction/generators';
 import { applyPainterlyDetailShader, applyStandardStoneShader } from '../destruction/StoneSurfacePatch';
-import { sampleIslandHeight, sampleTerrainNormal, stonePathFactor } from '../islandGeo';
-import { buildBeveledSlabGeo, buildSimpleSlabGeo, getStoneTextures } from '../ProceduralStoneTex';
+import { sampleIslandHeight, sampleTerrainNormal } from '../islandGeo';
+import { buildSimpleSlabGeo, getStoneTextures } from '../ProceduralStoneTex';
 import type { TerrainDeformEvent } from '../terrain/types';
+import { buildChippedSlabGeo } from './ChippedSlabGeo';
+import { curvedStonePathFactor, distToDeformStamp, isInsideBuildingFootprint } from './GroundPathField';
 
 /** 破裂地磚轉為物理碎塊的回呼（由 DestructionSystem 承接，重用既有 Voronoi 碎片池，零額外 draw call） */
 export type TileDebrisSpawner = (
@@ -17,29 +19,32 @@ export type TileDebrisSpawner = (
   vx: number, vy: number, vz: number,
 ) => void;
 
-interface TileInstanceMeta {
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-  readonly sx: number;
-  readonly sy: number;
-  readonly sz: number;
-  readonly yaw: number;
-  readonly colorHex: number;
-  readonly origMat: Matrix4;
+/** 單塊石板／青苔在 Float32Array 中的步幅：[x, y, z, sx, sy, sz, yaw] */
+const TILE_STRIDE = 7;
+
+/** 緊湊 TypedArray 儲存實例變形資料，免除數千個 JS 物件與常駐 Matrix4 佔用 V8 Heap */
+interface TileStore {
+  readonly data: Float32Array;
+  readonly colors: Uint32Array;
   /** 0 = 完好，1 = 已炸碎隱藏，2 = 隨坑緣傾斜抬升 */
-  state: 0 | 1 | 2;
+  readonly state: Uint8Array;
+  /** 僅於地形打窿時按需保存受影響實例之原始 16-float 矩陣 */
+  readonly deformedOrig: Map<number, Float32Array>;
+  readonly count: number;
+}
+
+function createTileStore(count: number): TileStore {
+  return {
+    data: new Float32Array(count * TILE_STRIDE),
+    colors: new Uint32Array(count),
+    state: new Uint8Array(count),
+    deformedOrig: new Map(),
+    count,
+  };
 }
 
 /** 計算 (x, z) 到地形印記中心（或溝槽／地裂線段）的水平距離 */
-function distToStamp(x: number, z: number, ev: TerrainDeformEvent): number {
-  const dx = x - ev.center.x;
-  const dz = z - ev.center.z;
-  if (ev.length <= 0.01) return Math.hypot(dx, dz);
-  const halfLen = ev.length * 0.5;
-  const along = Math.max(-halfLen, Math.min(halfLen, dx * ev.dirX + dz * ev.dirZ));
-  return Math.hypot(dx - ev.dirX * along, dz - ev.dirZ * along);
-}
+const distToStamp = distToDeformStamp;
 
 /** 不規則石板尺寸型態（長方主石板、近方石板、補縫小方石） */
 const FLAGSTONE_KINDS: readonly (readonly [number, number])[] = [
@@ -79,7 +84,7 @@ const MOSS_PALETTE: readonly string[] = [
 interface SlabQuadPatch {
   readonly mesh: InstancedMesh;
   readonly center: Vector3;
-  readonly metas: TileInstanceMeta[];
+  readonly store: TileStore;
 }
 
 export class FlagstoneFloor {
@@ -90,9 +95,9 @@ export class FlagstoneFloor {
   private readonly slabGeoSimple: BufferGeometry;
   private readonly slabPatches: SlabQuadPatch[] = [];
   private readonly curbMesh: InstancedMesh;
-  private readonly curbMetas: TileInstanceMeta[] = [];
+  private readonly curbStore: TileStore;
   private readonly mossMesh: InstancedMesh;
-  private readonly mossMetas: TileInstanceMeta[] = [];
+  private readonly mossStore: TileStore;
   private readonly maxMossCount: number;
   private quality: QualityLevel = 'medium';
   private readonly tmpCamPos = new Vector3();
@@ -109,99 +114,86 @@ export class FlagstoneFloor {
     this.group.name = 'standardFlagstoneFloor';
     const rand = createSeededRng(seed);
 
-    const quadMats: Matrix4[][] = [[], [], [], []];
-    const quadCols: Color[][] = [[], [], [], []];
-    const quadMetas: TileInstanceMeta[][] = [[], [], [], []];
-    const curbMatrices: Matrix4[] = [];
-    const curbColors: Color[] = [];
-    const mossSpots: { x: number; z: number; edge: boolean }[] = [];
+    // 暫存平鋪數值陣列 [x, y, z, sx, sy, sz, yaw, tx, tz, colorHex]，建構 InstancedMesh 後即刻清空
+    const RAW_STRIDE = 10;
+    const quadRaw: number[][] = [[], [], [], []];
+    const curbRaw: number[] = [];
+    const mossSpots: number[] = []; // 平鋪 [x, z, edgeFlag]
 
-    const p = new Vector3();
-    const q = new Quaternion();
-    const e = new Euler();
-    const sc = new Vector3();
+    const tmpCol = new Color();
     const mossLerpTarget = new Color('#58703b');
 
-    // 以 0.56 m 錯縫網格沿石板走道與廣場鋪設倒角石板（半徑 35 m 內）
-    const step = 0.56;
-    const maxGrid = 62;
+    // 以 0.58 m 錯縫網格沿自然彎曲石路與中心廣場鋪設缺角倒角石板（半徑 35 m 內）
+    const step = 0.58;
+    const maxGrid = 60;
     for (let row = -maxGrid; row <= maxGrid; row++) {
       const gz = row * step;
-      const shift = (row & 1) * (step * 0.48);
+      const shift = (row & 1) * (step * 0.46);
       for (let colIdx = -maxGrid; colIdx <= maxGrid; colIdx++) {
-        const x = colIdx * step + shift + (rand() - 0.5) * 0.07;
-        const z = gz + (rand() - 0.5) * 0.07;
+        const x = colIdx * step + shift + (rand() - 0.5) * 0.11;
+        const z = gz + (rand() - 0.5) * 0.11;
         if (Math.hypot(x, z) > 35.0) continue;
+        if (isInsideBuildingFootprint(x, z, -0.4)) continue;
 
-        const pf = stonePathFactor(x, z);
-        if (pf < 0.19) continue;
+        const pf = curvedStonePathFactor(x, z);
+        if (pf < 0.16) continue;
 
-        // 最外圈（pf ∈ [0.19, 0.31]）布置厚重磨損路緣石（curb stones）與碎石青苔
-        if (pf < 0.31) {
-          if (rand() < 0.32) {
+        // 最外圈（pf ∈ [0.16, 0.30]）布置厚重磨損路緣殘石（curb stones）與碎石青苔
+        if (pf < 0.30) {
+          if (rand() < 0.30) {
             const y = sampleIslandHeight(x, z);
-            const sx = 0.44 + rand() * 0.34;
-            const sy = 0.18 + rand() * 0.11;
-            const sz = 0.38 + rand() * 0.28;
+            const sx = 0.40 + rand() * 0.36;
+            const sy = 0.16 + rand() * 0.13;
+            const sz = 0.34 + rand() * 0.30;
             const yaw = rand() * Math.PI * 2;
-            e.set((rand() - 0.5) * 0.14, yaw, (rand() - 0.5) * 0.14);
-            q.setFromEuler(e);
-            p.set(x, y + sy * 0.24 - 0.02, z);
-            sc.set(sx, sy, sz);
-            const mat = new Matrix4().compose(p, q, sc);
-            curbMatrices.push(mat);
-            const cc = new Color(CURB_PALETTE[Math.floor(rand() * CURB_PALETTE.length)] ?? '#b4b0c5');
-            const tone = 0.88 + rand() * 0.22;
-            cc.multiplyScalar(tone);
-            curbColors.push(cc);
-            this.curbMetas.push({ x, y: p.y, z, sx, sy, sz, yaw, colorHex: cc.getHex(), origMat: mat, state: 0 });
-          } else if (rand() < 0.38) {
-            mossSpots.push({ x, z, edge: true });
+            const tx = (rand() - 0.5) * 0.18;
+            const tz = (rand() - 0.5) * 0.18;
+            const py = y + sy * 0.22 - 0.025 + (rand() - 0.5) * 0.04;
+            tmpCol.set(CURB_PALETTE[Math.floor(rand() * CURB_PALETTE.length)] ?? '#b4b0c5');
+            tmpCol.multiplyScalar(0.86 + rand() * 0.24);
+            curbRaw.push(x, py, z, sx, sy, sz, yaw, tx, tz, tmpCol.getHex());
+          } else if (rand() < 0.42) {
+            mossSpots.push(x, z, 1);
           }
           continue;
         }
 
-        const isOuter = pf < 0.46;
-        if (isOuter && rand() < 0.42) {
-          if (rand() < 0.45) mossSpots.push({ x, z, edge: true });
+        const isOuter = pf < 0.48;
+        if (isOuter && rand() < 0.46) {
+          if (rand() < 0.52) mossSpots.push(x, z, 1);
           continue;
         }
-        if (!isOuter && rand() < 0.05) {
-          mossSpots.push({ x, z, edge: false });
+        if (!isOuter && rand() < 0.09) {
+          mossSpots.push(x, z, 0);
           continue;
         }
 
         const kind = FLAGSTONE_KINDS[Math.floor(rand() * FLAGSTONE_KINDS.length)]!;
-        const sx = kind[0] * (0.88 + rand() * 0.22);
-        const sz = kind[1] * (0.88 + rand() * 0.22);
-        const sy = isOuter ? 0.14 + rand() * 0.07 : 0.10 + rand() * 0.04;
+        const sx = kind[0] * (0.82 + rand() * 0.28);
+        const sz = kind[1] * (0.82 + rand() * 0.28);
+        const sy = isOuter ? 0.14 + rand() * 0.08 : 0.10 + rand() * 0.055;
         const y = sampleIslandHeight(x, z);
-        const yaw = (rand() - 0.5) * 0.20;
-        e.set((rand() - 0.5) * 0.055, yaw, (rand() - 0.5) * 0.055);
-        q.setFromEuler(e);
-        p.set(x, y + sy * 0.24 + (rand() - 0.5) * 0.025, z);
-        sc.set(sx, sy, sz);
+        const yaw = Math.floor(rand() * 4) * (Math.PI * 0.5) + (rand() - 0.5) * 0.28;
+        const unevenLift = rand() < 0.24 ? (rand() * 0.055 - 0.012) : (rand() - 0.5) * 0.026;
+        const tx = (rand() - 0.5) * 0.085;
+        const tz = (rand() - 0.5) * 0.085;
+        const py = y + sy * 0.24 + unevenLift;
         const qi = (x >= 0 ? 1 : 0) | (z >= 0 ? 2 : 0);
-        const mat = new Matrix4().compose(p, q, sc);
-        quadMats[qi]!.push(mat);
 
-        const base = new Color(FLAGSTONE_PALETTE[Math.floor(rand() * FLAGSTONE_PALETTE.length)] ?? '#d2cee0');
-        // 00GameDevs assembleObject 逐塊 tone 差異（0.87..1.11）＋微幅冷暖偏移
-        const tone = 0.87 + rand() * 0.24;
-        base.multiplyScalar(tone);
-        base.offsetHSL((rand() - 0.5) * 0.022, (rand() - 0.5) * 0.03, (rand() - 0.5) * 0.04);
-        if (isOuter && rand() < 0.34) base.lerp(mossLerpTarget, 0.18 + rand() * 0.18);
-        quadCols[qi]!.push(base);
-        quadMetas[qi]!.push({ x, y: p.y, z, sx, sy, sz, yaw, colorHex: base.getHex(), origMat: mat, state: 0 });
+        tmpCol.set(FLAGSTONE_PALETTE[Math.floor(rand() * FLAGSTONE_PALETTE.length)] ?? '#d2cee0');
+        tmpCol.multiplyScalar(0.86 + rand() * 0.26);
+        tmpCol.offsetHSL((rand() - 0.5) * 0.024, (rand() - 0.5) * 0.03, (rand() - 0.5) * 0.045);
+        if (isOuter && rand() < 0.38) tmpCol.lerp(mossLerpTarget, 0.20 + rand() * 0.20);
+        quadRaw[qi]!.push(x, py, z, sx, sy, sz, yaw, tx, tz, tmpCol.getHex());
 
-        if (rand() < (isOuter ? 0.26 : 0.055)) {
-          mossSpots.push({ x: x + step * 0.44, z: z + step * 0.40, edge: isOuter });
+        if (rand() < (isOuter ? 0.30 : 0.08)) {
+          mossSpots.push(x + step * 0.44, z + step * 0.40, isOuter ? 1 : 0);
         }
       }
     }
 
     const tex = getStoneTextures();
-    this.slabGeoBeveled = buildBeveledSlabGeo();
+    this.slabGeoBeveled = buildChippedSlabGeo();
     this.slabGeoSimple = buildSimpleSlabGeo();
     this.geos.push(this.slabGeoBeveled);
 
@@ -228,25 +220,55 @@ export class FlagstoneFloor {
     });
     this.mats.push(slabMat);
 
-    const quadNames = ['NW', 'NE', 'SW', 'SE'];
-    for (let qi = 0; qi < 4; qi++) {
-      const mats = quadMats[qi]!;
-      const cols = quadCols[qi]!;
-      if (mats.length === 0) continue;
-      const mesh = new InstancedMesh(this.slabGeoBeveled, slabMat, mats.length);
-      mesh.name = `groundFlagstones_${quadNames[qi]}`;
-      mesh.receiveShadow = true;
-      mesh.castShadow = false;
-      for (let i = 0; i < mats.length; i++) {
-        mesh.setMatrixAt(i, mats[i]!);
-        mesh.setColorAt(i, cols[i]!);
+    const euler = new Euler();
+    const fillFromRaw = (mesh: InstancedMesh, raw: number[]): TileStore => {
+      const n = raw.length / RAW_STRIDE;
+      const store = createTileStore(n);
+      for (let i = 0; i < n; i++) {
+        const s = i * RAW_STRIDE;
+        const x = raw[s]!, y = raw[s + 1]!, z = raw[s + 2]!;
+        const sx = raw[s + 3]!, sy = raw[s + 4]!, sz = raw[s + 5]!;
+        const yaw = raw[s + 6]!, tx = raw[s + 7]!, tz = raw[s + 8]!;
+        const hex = raw[s + 9]!;
+        euler.set(tx, yaw, tz);
+        this.tmpQuat.setFromEuler(euler);
+        this.tmpPos.set(x, y, z);
+        this.tmpScale.set(sx, sy, sz);
+        this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+        mesh.setMatrixAt(i, this.tmpMat);
+        tmpCol.setHex(hex);
+        mesh.setColorAt(i, tmpCol);
+        const d = i * TILE_STRIDE;
+        store.data[d] = x;
+        store.data[d + 1] = y;
+        store.data[d + 2] = z;
+        store.data[d + 3] = sx;
+        store.data[d + 4] = sy;
+        store.data[d + 5] = sz;
+        store.data[d + 6] = yaw;
+        store.colors[i] = hex;
       }
+      raw.length = 0;
+      mesh.count = n;
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
       mesh.frustumCulled = true;
+      return store;
+    };
+
+    const quadNames = ['NW', 'NE', 'SW', 'SE'];
+    for (let qi = 0; qi < 4; qi++) {
+      const raw = quadRaw[qi]!;
+      const n = raw.length / RAW_STRIDE;
+      if (n === 0) continue;
+      const mesh = new InstancedMesh(this.slabGeoBeveled, slabMat, n);
+      mesh.name = `groundFlagstones_${quadNames[qi]}`;
+      mesh.receiveShadow = true;
+      mesh.castShadow = false;
+      const store = fillFromRaw(mesh, raw);
       const center = mesh.boundingSphere ? mesh.boundingSphere.center.clone() : new Vector3();
-      this.slabPatches.push({ mesh, center, metas: quadMetas[qi]! });
+      this.slabPatches.push({ mesh, center, store });
       this.group.add(mesh);
     }
 
@@ -273,25 +295,19 @@ export class FlagstoneFloor {
     });
     this.mats.push(curbMat);
 
-    const curbMesh = new InstancedMesh(this.slabGeoSimple, curbMat, Math.max(1, curbMatrices.length));
+    const curbCount = curbRaw.length / RAW_STRIDE;
+    const curbMesh = new InstancedMesh(this.slabGeoSimple, curbMat, Math.max(1, curbCount));
     curbMesh.name = 'groundCurbStones';
     curbMesh.receiveShadow = true;
     curbMesh.castShadow = false;
-    for (let i = 0; i < curbMatrices.length; i++) {
-      curbMesh.setMatrixAt(i, curbMatrices[i]!);
-      curbMesh.setColorAt(i, curbColors[i]!);
-    }
-    curbMesh.count = curbMatrices.length;
-    curbMesh.instanceMatrix.needsUpdate = true;
-    if (curbMesh.instanceColor) curbMesh.instanceColor.needsUpdate = true;
-    curbMesh.computeBoundingSphere();
-    curbMesh.frustumCulled = true;
+    this.curbStore = fillFromRaw(curbMesh, curbRaw);
     this.curbMesh = curbMesh;
     this.group.add(curbMesh);
 
     // 3) 石板縫隙與路緣青苔簇 InstancedMesh（改用 8 面八面體省 78% 三角形）
-    if (mossSpots.length === 0) mossSpots.push({ x: 0, z: 0, edge: false });
-    const mossCount = Math.min(420, mossSpots.length);
+    if (mossSpots.length === 0) mossSpots.push(0, 0, 0);
+    const totalMossSpots = mossSpots.length / 3;
+    const mossCount = Math.min(420, totalMossSpots);
     this.maxMossCount = mossCount;
     const mossGeo = new OctahedronGeometry(0.16, 0);
     this.geos.push(mossGeo);
@@ -313,27 +329,43 @@ export class FlagstoneFloor {
     const mossMesh = new InstancedMesh(mossGeo, mossMat, mossCount);
     mossMesh.name = 'groundGroutMoss';
     mossMesh.receiveShadow = true;
+    mossMesh.castShadow = false;
     const mossCols = MOSS_PALETTE.map((hex) => new Color(hex));
+    const mossStore = createTileStore(mossCount);
     for (let i = 0; i < mossCount; i++) {
-      const sp = mossSpots[Math.floor((i / mossCount) * mossSpots.length)]!;
-      const y = sampleIslandHeight(sp.x, sp.z);
-      const mul = sp.edge ? 1.18 : 0.64;
+      const spIdx = Math.floor((i / mossCount) * totalMossSpots) * 3;
+      const sx0 = mossSpots[spIdx]!, sz0 = mossSpots[spIdx + 1]!, isEdge = mossSpots[spIdx + 2]! > 0.5;
+      const y = sampleIslandHeight(sx0, sz0);
+      const mul = isEdge ? 1.18 : 0.64;
       const yaw = rand() * Math.PI * 2;
-      e.set(0, yaw, 0);
-      q.setFromEuler(e);
-      sc.set((0.46 + rand() * 0.68) * mul, (0.14 + rand() * 0.16) * mul, (0.46 + rand() * 0.68) * mul);
-      p.set(sp.x, y + sc.y * 0.22 + 0.012, sp.z);
-      const mMat = new Matrix4().compose(p, q, sc);
-      mossMesh.setMatrixAt(i, mMat);
+      euler.set(0, yaw, 0);
+      this.tmpQuat.setFromEuler(euler);
+      const scx = (0.46 + rand() * 0.68) * mul;
+      const scy = (0.14 + rand() * 0.16) * mul;
+      const scz = (0.46 + rand() * 0.68) * mul;
+      const py = y + scy * 0.22 + 0.012;
+      this.tmpPos.set(sx0, py, sz0);
+      this.tmpScale.set(scx, scy, scz);
+      this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+      mossMesh.setMatrixAt(i, this.tmpMat);
       const mCol = mossCols[i % mossCols.length]!;
       mossMesh.setColorAt(i, mCol);
-      this.mossMetas.push({ x: sp.x, y: p.y, z: sp.z, sx: sc.x, sy: sc.y, sz: sc.z, yaw, colorHex: mCol.getHex(), origMat: mMat, state: 0 });
+      const d = i * TILE_STRIDE;
+      mossStore.data[d] = sx0;
+      mossStore.data[d + 1] = py;
+      mossStore.data[d + 2] = sz0;
+      mossStore.data[d + 3] = scx;
+      mossStore.data[d + 4] = scy;
+      mossStore.data[d + 5] = scz;
+      mossStore.data[d + 6] = yaw;
+      mossStore.colors[i] = mCol.getHex();
     }
+    mossSpots.length = 0;
     mossMesh.instanceMatrix.needsUpdate = true;
     if (mossMesh.instanceColor) mossMesh.instanceColor.needsUpdate = true;
     mossMesh.computeBoundingSphere();
     mossMesh.frustumCulled = true;
-    mossMesh.castShadow = false;
+    this.mossStore = mossStore;
     this.mossMesh = mossMesh;
     this.group.add(mossMesh);
   }
@@ -369,48 +401,50 @@ export class FlagstoneFloor {
     let debrisBudget = ev.kind === 'crater' ? (this.quality === 'low' ? 12 : 22) : 8;
     let breakCursor = 0;
 
-    const processSet = (mesh: InstancedMesh, metas: TileInstanceMeta[], allowDebris: boolean): void => {
+    const processSet = (mesh: InstancedMesh, store: TileStore, allowDebris: boolean): void => {
       let dirty = false;
-      for (let i = 0; i < metas.length; i++) {
-        const m = metas[i]!;
-        if (m.state === 1) continue;
-        if (m.x < ev.bounds.minX || m.x > ev.bounds.maxX || m.z < ev.bounds.minZ || m.z > ev.bounds.maxZ) continue;
-        const d = distToStamp(m.x, m.z, ev);
+      const matArr = mesh.instanceMatrix.array as Float32Array;
+      for (let i = 0; i < store.count; i++) {
+        if (store.state[i] === 1) continue;
+        const off = i * TILE_STRIDE;
+        const x = store.data[off]!, y = store.data[off + 1]!, z = store.data[off + 2]!;
+        if (x < ev.bounds.minX || x > ev.bounds.maxX || z < ev.bounds.minZ || z > ev.bounds.maxZ) continue;
+        const d = distToStamp(x, z, ev);
         if (d > rimR) continue;
+        if (!store.deformedOrig.has(i)) {
+          store.deformedOrig.set(i, matArr.slice(i * 16, i * 16 + 16));
+        }
+        const sx = store.data[off + 3]!, sy = store.data[off + 4]!, sz = store.data[off + 5]!, yaw = store.data[off + 6]!;
 
         if (canBreak && d < breakR) {
-          m.state = 1;
+          store.state[i] = 1;
           mesh.setMatrixAt(i, this.zeroMat);
           dirty = true;
           if (allowDebris && spawnTileDebris && debrisBudget > 0) {
             breakCursor++;
-            // 均勻抽樣生成物理碎塊（避免密集地磚一次生成過多剛體造成卡頓）
             const stride = ev.kind === 'crater' ? 2 : 3;
             if (breakCursor % stride === 0) {
               debrisBudget--;
-              const dx = m.x - ev.center.x;
-              const dz = m.z - ev.center.z;
+              const dx = x - ev.center.x;
+              const dz = z - ev.center.z;
               const hLen = Math.hypot(dx, dz) || 1;
               const popSpd = Math.min(7.5, 1.8 + ev.depth * 1.35) * (0.45 + 0.55 * (d / Math.max(0.5, breakR)));
               const upSpd = 2.2 + Math.min(5.2, ev.depth * 1.45) * (1 - 0.35 * (d / Math.max(0.5, breakR)));
               spawnTileDebris(
-                m.x, m.y + 0.14, m.z,
-                m.sx, Math.max(0.14, m.sy), m.sz,
-                m.yaw, m.colorHex,
+                x, y + 0.14, z, sx, Math.max(0.14, sy), sz, yaw, store.colors[i] ?? 0xd2cee0,
                 (dx / hLen) * popSpd, upSpd, (dz / hLen) * popSpd,
               );
             }
           }
         } else {
-          // 坑緣石板隨隆起與坡度法線傾斜抬升
-          m.state = 2;
-          const newY = sampleIslandHeight(m.x, m.z);
-          sampleTerrainNormal(m.x, m.z, this.tmpNorm);
+          store.state[i] = 2;
+          const newY = sampleIslandHeight(x, z);
+          sampleTerrainNormal(x, z, this.tmpNorm);
           this.tmpQuat.setFromUnitVectors(this.upAxis, this.tmpNorm);
-          this.tmpYawQ.setFromAxisAngle(this.upAxis, m.yaw);
+          this.tmpYawQ.setFromAxisAngle(this.upAxis, yaw);
           this.tmpQuat.multiply(this.tmpYawQ);
-          this.tmpPos.set(m.x, newY + m.sy * 0.24, m.z);
-          this.tmpScale.set(m.sx, m.sy, m.sz);
+          this.tmpPos.set(x, newY + sy * 0.24, z);
+          this.tmpScale.set(sx, sy, sz);
           this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
           mesh.setMatrixAt(i, this.tmpMat);
           dirty = true;
@@ -419,27 +453,33 @@ export class FlagstoneFloor {
       if (dirty) mesh.instanceMatrix.needsUpdate = true;
     };
 
-    for (const p of this.slabPatches) processSet(p.mesh, p.metas, true);
-    processSet(this.curbMesh, this.curbMetas, true);
+    for (const p of this.slabPatches) processSet(p.mesh, p.store, true);
+    processSet(this.curbMesh, this.curbStore, true);
 
     // 青苔：彈坑內直接移除，坑緣貼合新地面
     let mossDirty = false;
     const mossBreakR = ev.radius * 1.08;
-    for (let i = 0; i < this.mossMetas.length; i++) {
-      const m = this.mossMetas[i]!;
-      if (m.state === 1) continue;
-      if (m.x < ev.bounds.minX || m.x > ev.bounds.maxX || m.z < ev.bounds.minZ || m.z > ev.bounds.maxZ) continue;
-      const d = distToStamp(m.x, m.z, ev);
+    const ms = this.mossStore;
+    const mossArr = this.mossMesh.instanceMatrix.array as Float32Array;
+    for (let i = 0; i < ms.count; i++) {
+      if (ms.state[i] === 1) continue;
+      const off = i * TILE_STRIDE;
+      const x = ms.data[off]!, z = ms.data[off + 2]!;
+      if (x < ev.bounds.minX || x > ev.bounds.maxX || z < ev.bounds.minZ || z > ev.bounds.maxZ) continue;
+      const d = distToStamp(x, z, ev);
       if (d > rimR) continue;
+      if (!ms.deformedOrig.has(i)) {
+        ms.deformedOrig.set(i, mossArr.slice(i * 16, i * 16 + 16));
+      }
       if (d < mossBreakR) {
-        m.state = 1;
+        ms.state[i] = 1;
         this.mossMesh.setMatrixAt(i, this.zeroMat);
       } else {
-        m.state = 2;
-        const newY = sampleIslandHeight(m.x, m.z);
-        this.tmpQuat.setFromAxisAngle(this.upAxis, m.yaw);
-        this.tmpPos.set(m.x, newY + m.sy * 0.22 + 0.012, m.z);
-        this.tmpScale.set(m.sx, m.sy, m.sz);
+        ms.state[i] = 2;
+        const sy = ms.data[off + 4]!;
+        this.tmpQuat.setFromAxisAngle(this.upAxis, ms.data[off + 6]!);
+        this.tmpPos.set(x, sampleIslandHeight(x, z) + sy * 0.22 + 0.012, z);
+        this.tmpScale.set(ms.data[off + 3]!, sy, ms.data[off + 5]!);
         this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
         this.mossMesh.setMatrixAt(i, this.tmpMat);
       }
@@ -450,20 +490,38 @@ export class FlagstoneFloor {
 
   /** 對局重開時還原所有受損或傾斜的石板、路緣石與青苔 */
   reset(): void {
-    const restoreSet = (mesh: InstancedMesh, metas: TileInstanceMeta[]): void => {
-      let dirty = false;
-      for (let i = 0; i < metas.length; i++) {
-        const m = metas[i]!;
-        if (m.state === 0) continue;
-        m.state = 0;
-        mesh.setMatrixAt(i, m.origMat);
-        dirty = true;
+    const restoreSet = (mesh: InstancedMesh, store: TileStore): void => {
+      if (store.deformedOrig.size === 0) return;
+      const matArr = mesh.instanceMatrix.array as Float32Array;
+      for (const [idx, orig] of store.deformedOrig) {
+        matArr.set(orig, idx * 16);
+        store.state[idx] = 0;
       }
-      if (dirty) mesh.instanceMatrix.needsUpdate = true;
+      store.deformedOrig.clear();
+      mesh.instanceMatrix.needsUpdate = true;
     };
-    for (const p of this.slabPatches) restoreSet(p.mesh, p.metas);
-    restoreSet(this.curbMesh, this.curbMetas);
-    restoreSet(this.mossMesh, this.mossMetas);
+    for (const p of this.slabPatches) restoreSet(p.mesh, p.store);
+    restoreSet(this.curbMesh, this.curbStore);
+    restoreSet(this.mossMesh, this.mossStore);
+  }
+
+  /** 回傳石板、路緣石與石縫青苔實例數量（供 debugGroundReport 使用） */
+  getStats(): { flagstones: number; curbs: number; moss: number } {
+    let flagstones = 0;
+    for (const p of this.slabPatches) flagstones += p.mesh.count;
+    return { flagstones, curbs: this.curbMesh.count, moss: this.mossMesh.count };
+  }
+
+  /** 估算石板／路緣石／青苔常駐 JS TypedArray 記憶體大小（bytes） */
+  estimateHeapBytes(): number {
+    const measure = (mesh: InstancedMesh, s: TileStore): number =>
+      s.data.byteLength + s.colors.byteLength + s.state.byteLength
+      + mesh.instanceMatrix.array.byteLength
+      + (mesh.instanceColor ? mesh.instanceColor.array.byteLength : 0)
+      + s.deformedOrig.size * 64;
+    let total = measure(this.curbMesh, this.curbStore) + measure(this.mossMesh, this.mossStore);
+    for (const p of this.slabPatches) total += measure(p.mesh, p.store);
+    return total;
   }
 
   dispose(): void {

@@ -1,6 +1,9 @@
-import { Scene, Vector3 } from 'three';
+import { InstancedMesh, Matrix4, Scene, Vector3 } from 'three';
 import { ArenaLevel } from './arena/ArenaLevel';
+import { runGroundDebugReport, type GroundDebugReport } from './arena/ground/GroundDebugReport';
 import { sampleIslandHeight } from './arena/islandGeo';
+import type { SetpieceCameraStop, SetpieceDebugReport } from './arena/setpieces/types';
+import { runShaderCheck } from './arena/sky/ShaderCheck';
 import { setupArenaDebugGui, type DebugGuiHandle } from './arena/debugGui';
 import { createTuning, type ArenaTuning } from './arena/tuning';
 import type { GameBus } from './core/Events';
@@ -121,13 +124,36 @@ export interface StoneSampleRegion {
   color: ColorSampleResult;
 }
 
+export interface StoneRockLibSample extends StoneSampleRegion {
+  worldPos?: { x: number; y: number; z: number };
+  distance?: number;
+  aimed?: boolean;
+}
+
 export interface StoneDebugReport {
   playerPos: { x: number; y: number; z: number };
   camera: { yaw: number; pitch: number };
   viewport: { w: number; h: number };
   towerShadow: StoneSampleRegion;
   rock: StoneSampleRegion;
+  rockLib: StoneRockLibSample;
   ground: StoneSampleRegion;
+}
+
+export interface CloudDebugReport {
+  camera: { pos: { x: number; y: number; z: number }; lookAt: { x: number; y: number; z: number } };
+  viewport: { w: number; h: number };
+  quality: string;
+  cloudDrawCalls: number;
+  totalDrawCalls: number;
+  shaderFailures: number;
+  cloudAverage: ColorSampleResult;
+  regions: {
+    sunlitCloud: StoneSampleRegion;
+    shadowCloud: StoneSampleRegion;
+    islandMist: StoneSampleRegion;
+    lowerSea: StoneSampleRegion;
+  };
 }
 
 /**
@@ -193,6 +219,7 @@ export class Game {
   private wasPlayerDashing = false;
   private skillDemoWatch: SkillDemoWatch | null = null;
   private lastFirstUsePrograms: FirstUseProgramsReport | null = null;
+  private setpieceCamStop: SetpieceCameraStop | null = null;
   private readonly lightMonitor = new LightCountMonitor();
 
   constructor(
@@ -341,6 +368,8 @@ export class Game {
     // 預熱建築破壞系統（全部 archParts / fractureShards / 煙塵裂紋與陰影 depth program）與 Boss 材質／核心／粒子池
     const r = this.pipeline.renderer;
     this.level.destruction.prewarm(r, this.camera.camera, this.scene);
+    this.level.ground.prewarm(r, this.camera.camera, this.scene);
+    this.level.setpieces.prewarm(r, this.camera.camera, this.scene);
     this.opponent.prewarm(r, this.camera.camera, this.scene);
 
     // 預熱 Boss 碎片池、塵土碎石火星池、投石巨岩與地形裂縫變形路徑（CraterEjecta＋DeformableTerrainMaterial＋Rapier 地形塊）
@@ -804,6 +833,11 @@ export class Game {
       this.speedLines.update(realDt, this.uiState.isFlying && this.uiState.isBoosting);
     } else if (this.state === 'title' || this.state === 'loading') {
       this.updateTitleCamera(realDt);
+    }
+    if (this.setpieceCamStop) {
+      this.camera.camera.position.copy(this.setpieceCamStop.camPos);
+      this.camera.camera.lookAt(this.setpieceCamStop.target);
+      this.camera.camera.updateMatrixWorld(true);
     }
 
     this.vfx.update(simulating ? gameDt : realDt, realDt, this.camera.camera);
@@ -1536,6 +1570,7 @@ export class Game {
     this.physics.interpolate(1);
     this.camera.update(0, { x: 0, y: 0 }, this.avatar.root.position);
     this.camera.camera.updateMatrixWorld(true);
+    this.level.update(0, this.time.elapsed, this.camera.camera);
     this.pipeline.render(0);
 
     const w = Math.max(1, this.canvasEl.clientWidth || window.innerWidth);
@@ -1550,16 +1585,220 @@ export class Game {
       return { rect, color: this.debugSampleColor(rect.x, rect.y, rect.w, rect.h) };
     };
 
+    const towerShadow = sampleRegion(0.44, 0.34, 0.08, 0.12);
+    const rock = sampleRegion(0.68, 0.56, 0.08, 0.08);
+    const ground = sampleRegion(0.46, 0.78, 0.10, 0.08);
+
+    // T10a2：對準最近嘅 lib-angular-rock 取樣（優先同一機位視野內最近實例，無則暫時轉鏡對準後還原）
+    const rockLib = this.sampleNearestLibRock(sampleRegion);
+
     const report: StoneDebugReport = {
       playerPos: { x: -14, y: 3, z: 8 },
       camera: { yaw: Number(this.camera.yaw.toFixed(3)), pitch: Number(this.camera.pitch.toFixed(3)) },
       viewport: { w, h },
-      towerShadow: sampleRegion(0.44, 0.34, 0.08, 0.12),
-      rock: sampleRegion(0.68, 0.56, 0.08, 0.08),
-      ground: sampleRegion(0.46, 0.78, 0.10, 0.08),
+      towerShadow,
+      rock,
+      rockLib,
+      ground,
     };
     console.log(
-      `[debugStoneReport] 塔身暗面=${report.towerShadow.color.hex} | 岩石=${report.rock.color.hex} | 地面=${report.ground.color.hex}`,
+      `[debugStoneReport] 塔身暗面=${report.towerShadow.color.hex} | 岩石=${report.rock.color.hex} | lib岩=${report.rockLib.color.hex} | 地面=${report.ground.color.hex}`,
+      report,
+    );
+    return report;
+  }
+
+  private sampleNearestLibRock(
+    sampleRegion: (rx: number, ry: number, rw: number, rh: number) => StoneSampleRegion,
+  ): StoneRockLibSample {
+    let rockMesh: InstancedMesh | null = null;
+    this.scene.traverse((o) => {
+      if (rockMesh || !(o instanceof InstancedMesh) || o.count <= 0) return;
+      if (o.name === 'lib-angular-rock-0' || o.name.startsWith('lib-angular-rock-')) rockMesh = o;
+    });
+    if (!rockMesh) return sampleRegion(0.68, 0.56, 0.08, 0.08);
+
+    const mesh = rockMesh as InstancedMesh;
+    mesh.updateMatrixWorld(true);
+    const cam = this.camera.camera;
+    const camPos = cam.position;
+    const m = new Matrix4();
+    const wp = new Vector3();
+    const ndc = new Vector3();
+    let bestInView: { pos: Vector3; dist: number; rx: number; ry: number } | null = null;
+    let bestGlobal: { pos: Vector3; dist: number } | null = null;
+
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      wp.setFromMatrixPosition(m).applyMatrix4(mesh.matrixWorld);
+      wp.y += 0.55;
+      const dist = wp.distanceTo(camPos);
+      if (!bestGlobal || dist < bestGlobal.dist) bestGlobal = { pos: wp.clone(), dist };
+      ndc.copy(wp).project(cam);
+      if (ndc.z > -1 && ndc.z < 1 && Math.abs(ndc.x) < 0.88 && Math.abs(ndc.y) < 0.88) {
+        if (!bestInView || dist < bestInView.dist) {
+          bestInView = { pos: wp.clone(), dist, rx: (ndc.x + 1) * 0.5, ry: (1 - ndc.y) * 0.5 };
+        }
+      }
+    }
+
+    if (bestInView) {
+      const rw = 0.045;
+      const rh = 0.055;
+      const s = sampleRegion(
+        Math.max(0.02, Math.min(1 - rw - 0.02, bestInView.rx - rw * 0.5)),
+        Math.max(0.02, Math.min(1 - rh - 0.02, bestInView.ry - rh * 0.5)),
+        rw,
+        rh,
+      );
+      return {
+        ...s,
+        worldPos: { x: Number(bestInView.pos.x.toFixed(2)), y: Number(bestInView.pos.y.toFixed(2)), z: Number(bestInView.pos.z.toFixed(2)) },
+        distance: Number(bestInView.dist.toFixed(2)),
+        aimed: false,
+      };
+    }
+
+    if (bestGlobal) {
+      const prevPos = cam.position.clone();
+      const prevQuat = cam.quaternion.clone();
+      const dir = camPos.clone().sub(bestGlobal.pos).normalize();
+      cam.position.copy(bestGlobal.pos).addScaledVector(dir, 4.2);
+      cam.position.y = Math.max(cam.position.y, bestGlobal.pos.y + 0.8);
+      cam.lookAt(bestGlobal.pos);
+      cam.updateMatrixWorld(true);
+      this.pipeline.render(0);
+      const s = sampleRegion(0.47, 0.47, 0.06, 0.06);
+      cam.position.copy(prevPos);
+      cam.quaternion.copy(prevQuat);
+      cam.updateMatrixWorld(true);
+      this.pipeline.render(0);
+      return {
+        ...s,
+        worldPos: { x: Number(bestGlobal.pos.x.toFixed(2)), y: Number(bestGlobal.pos.y.toFixed(2)), z: Number(bestGlobal.pos.z.toFixed(2)) },
+        distance: Number(bestGlobal.dist.toFixed(2)),
+        aimed: true,
+      };
+    }
+    return sampleRegion(0.68, 0.56, 0.08, 0.08);
+  }
+
+  /**
+   * T10d 雲海柔化固定機位驗收（?debug 下呼叫 window.__game.debugCloudReport()）：
+   * 固定俯瞰主島與雲海鏡頭，同步渲染並回傳雲區域平均色、分區色樣、雲海與全場景 draw calls。
+   */
+  debugCloudReport(): CloudDebugReport {
+    this.ensureDebugPlaying(true);
+    const cam = this.camera.camera;
+    const prevPos = cam.position.clone();
+    const prevQuat = cam.quaternion.clone();
+    const camPos = { x: 0, y: 34, z: 62 };
+    const lookTarget = { x: 0, y: -7, z: -14 };
+    cam.position.set(camPos.x, camPos.y, camPos.z);
+    cam.lookAt(lookTarget.x, lookTarget.y, lookTarget.z);
+    cam.updateMatrixWorld(true);
+    this.pipeline.render(0);
+
+    const w = Math.max(1, this.canvasEl.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.canvasEl.clientHeight || window.innerHeight);
+    const sampleRegion = (rx: number, ry: number, rw: number, rh: number): StoneSampleRegion => {
+      const rect = {
+        x: Math.round(w * rx),
+        y: Math.round(h * ry),
+        w: Math.max(8, Math.round(w * rw)),
+        h: Math.max(8, Math.round(h * rh)),
+      };
+      return { rect, color: this.debugSampleColor(rect.x, rect.y, rect.w, rect.h) };
+    };
+
+    const sunlitCloud = sampleRegion(0.08, 0.36, 0.18, 0.22);
+    const shadowCloud = sampleRegion(0.74, 0.42, 0.18, 0.22);
+    const islandMist = sampleRegion(0.28, 0.62, 0.16, 0.16);
+    const lowerSea = sampleRegion(0.18, 0.78, 0.64, 0.18);
+    const cloudAverage = this.debugSampleColor(
+      Math.round(w * 0.08),
+      Math.round(h * 0.72),
+      Math.max(16, Math.round(w * 0.84)),
+      Math.max(16, Math.round(h * 0.24)),
+    );
+    const cloudDrawCalls = this.level.cloudSea.getActiveDrawCalls();
+    const totalDrawCalls = this.pipeline.stats.drawCalls;
+    const shaderFailures = this.debugMode ? runShaderCheck(this.pipeline.renderer, this.scene, cam).length : 0;
+
+    // 保留固定鏡頭一幀供截圖檢視後若需要可由遊戲迴圈自動接回
+    cam.position.copy(prevPos);
+    cam.quaternion.copy(prevQuat);
+    cam.updateMatrixWorld(true);
+
+    const report: CloudDebugReport = {
+      camera: { pos: camPos, lookAt: lookTarget },
+      viewport: { w, h },
+      quality: this.pipeline.level,
+      cloudDrawCalls,
+      totalDrawCalls,
+      shaderFailures,
+      cloudAverage,
+      regions: { sunlitCloud, shadowCloud, islandMist, lowerSea },
+    };
+    console.log(
+      `[debugCloudReport] quality=${report.quality} | cloudAvg=${report.cloudAverage.hex} | sunlit=${sunlitCloud.color.hex} | shadow=${shadowCloud.color.hex} | cloudDC=${cloudDrawCalls} | totalDC=${totalDrawCalls} | shaderErr=${shaderFailures}`,
+      report,
+    );
+    return report;
+  }
+
+  /**
+   * 除錯地面細節報告（window.__game.debugGroundReport()）：
+   * 切換至固定近景與俯瞰鏡頭取樣地面／草地／石路平均色，並回傳草、花、細節實例數與 draw calls。
+   */
+  debugGroundReport(): GroundDebugReport {
+    const report = runGroundDebugReport({
+      camera: this.camera.camera,
+      renderer: this.pipeline.renderer,
+      ground: this.level.ground,
+      quality: this.pipeline.level,
+      renderOnce: () => this.pipeline.render(0),
+      sampleColor: (x, y, w, h) => this.debugSampleColor(x, y, w, h),
+    });
+    console.log(
+      `[debugGroundReport] quality=${report.quality} | nearGround=${report.near.groundAvgColor.hex} | benchGround=${report.playerBench.groundAvgColor.hex} | nearGrass=${report.near.grassPatchColor.hex} | overview=${report.overview.islandAvgColor.hex} | maxGrass=${report.maxHeight.grassOverallMaxM}m | maxFlower=${report.maxHeight.flowerMaxM}m | heap=${report.memory.jsHeapUsedMB ?? 'n/a'}MB (groundBuf=${report.memory.groundBuffersKB.totalKB}KB) | nearDC=${report.drawCalls.nearFrameDrawCalls}`,
+      report,
+    );
+    return report;
+  }
+
+  /**
+   * 除錯場景佈置巡覽（window.__game.debugSetpieces()）：
+   * 鏡頭依次由主島中心玩家視角出發，並於 25–40 m 遠觀各條瀑布與石拱橋，回傳數量、Draw Calls 與三角形數。
+   */
+  async debugSetpieces(holdMs = 1000): Promise<SetpieceDebugReport> {
+    const stops = this.level.setpieces.getDebugStops();
+    const visited: string[] = [];
+    const cam = this.camera.camera;
+    const prevPos = cam.position.clone();
+    const prevQuat = cam.quaternion.clone();
+    try {
+      for (const stop of stops) {
+        this.setpieceCamStop = stop;
+        cam.position.copy(stop.camPos);
+        cam.lookAt(stop.target);
+        cam.updateMatrixWorld(true);
+        visited.push(stop.id);
+        const dist = stop.camPos.distanceTo(stop.target).toFixed(1);
+        console.log(
+          `[debugSetpieces] ${stop.kind}: ${stop.label} (${stop.id}) | dist=${dist}m | target=(${stop.target.x.toFixed(1)}, ${stop.target.y.toFixed(1)}, ${stop.target.z.toFixed(1)})`,
+        );
+        await new Promise<void>((resolve) => window.setTimeout(resolve, Math.max(0, holdMs)));
+      }
+    } finally {
+      this.setpieceCamStop = null;
+      cam.position.copy(prevPos);
+      cam.quaternion.copy(prevQuat);
+      cam.updateMatrixWorld(true);
+    }
+    const report = this.level.setpieces.buildDebugReport(visited);
+    console.log(
+      `[debugSetpieces] quality=${report.quality} | 瀑布=${report.waterfalls.count} (${report.waterfalls.drawCalls} DC) | 石橋=${report.bridges.count} (${report.bridges.drawCalls} DC) | 島邊霧層=${report.edgeMist.count} (${report.edgeMist.drawCalls} DC) | 總DC=${report.totalDrawCalls} | 總三角形=${report.totalTriangles}`,
       report,
     );
     return report;
