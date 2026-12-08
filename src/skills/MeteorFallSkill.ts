@@ -19,18 +19,18 @@ import type { SkillCastContext, SkillEffect } from './types';
 import type { SparkParticlePool } from './VfxPools';
 
 const MAX_ACTIVE = 3;
-const TELEGRAPH_SEC = 1.2;
-const FALL_SEC = 0.62;
+const TELEGRAPH_SEC = 1.1;
+const FALL_SEC = 0.72;
 const CIRCLE_DIAMETER = 14.0; // 半徑 7 m（貼合爆區）
 const CRATER_SEC = 5.0;
 const UP = new Vector3(0, 1, 0);
 const DEFAULT_CAM = new Vector3(0, 6, 16);
 
-const FIRE_HOT = new Color(3.1, 2.35, 0.78);
-const FIRE_ORANGE = new Color(2.35, 0.72, 0.08);
-const SMOKE_DARK = new Color(0.14, 0.10, 0.13);
-const SMOKE_WARM = new Color(0.36, 0.21, 0.14);
-const DUST_TAN = new Color(0.48, 0.34, 0.24);
+const FIRE_HOT = new Color(2.65, 1.95, 0.58);
+const FIRE_ORANGE = new Color(2.15, 0.58, 0.06);
+const SMOKE_DARK = new Color(0.065, 0.050, 0.048);
+const SMOKE_BROWN = new Color(0.16, 0.11, 0.09);
+const DUST_TAN = new Color(0.28, 0.20, 0.15);
 
 interface MeteorInstance {
   active: boolean;
@@ -67,7 +67,7 @@ export class MeteorFallSkill implements SkillEffect {
   private readonly rockGeo = buildMeteorRockGeometry();
   private readonly tailOuterGeo = buildMeteorTailGeometry();
   private readonly tailCoreGeo = buildMeteorTailCoreGeometry();
-  private readonly heatHaloGeo = new PlaneGeometry(11.5, 11.5);
+  private readonly heatHaloGeo = new PlaneGeometry(8.2, 8.2);
   private readonly rockMat = createMeteorRockMaterial();
   private readonly circles: MeteorFlatPool = createMeteorCirclePool();
   private readonly warnings = new MeteorWarningPool();
@@ -118,9 +118,9 @@ export class MeteorFallSkill implements SkillEffect {
       const heatHaloMat = createMeteorHeatHaloMaterial();
       const heatHaloMesh = new Mesh(this.heatHaloGeo, heatHaloMat);
       heatHaloMesh.frustumCulled = false;
-      heatHaloMesh.renderOrder = 8;
+      heatHaloMesh.renderOrder = 4;
 
-      root.add(tailOuterMesh, rockMesh, tailCoreMesh, heatHaloMesh);
+      root.add(heatHaloMesh, tailOuterMesh, tailCoreMesh, rockMesh);
       this.group.add(root);
 
       this.pool.push({
@@ -158,13 +158,13 @@ export class MeteorFallSkill implements SkillEffect {
     inst.ctx = ctx;
     inst.targetPos.set(tx, ty, tz);
 
-    // 由高空斜向砸落（高 +32 m、斜距 ~14 m），令 21 m 闊大火焰尾清楚貫穿畫面
+    // 精算過肩視錐下落路徑（自目標後方高 +11.8 m 斜掠而下），確保落地前完整 0.6 秒於畫面清楚見到深色熔岩巨岩
     this.tmpCastSide.set(-this.tmpCastDir.z, 0, this.tmpCastDir.x);
-    const sideBias = ctx.hand === 'left' ? -6.0 : 6.0;
+    const sideBias = ctx.hand === 'left' ? -5.8 : 5.8;
     inst.startPos.set(
-      tx - this.tmpCastDir.x * 12.0 + this.tmpCastSide.x * sideBias,
-      ty + 32.0,
-      tz - this.tmpCastDir.z * 12.0 + this.tmpCastSide.z * sideBias,
+      tx + this.tmpCastDir.x * 6.5 + this.tmpCastSide.x * sideBias,
+      ty + 11.8,
+      tz + this.tmpCastDir.z * 6.5 + this.tmpCastSide.z * sideBias,
     );
     inst.fallDir.copy(inst.targetPos).sub(inst.startPos).normalize();
     this.tmpBack.copy(inst.fallDir).negate();
@@ -214,23 +214,22 @@ export class MeteorFallSkill implements SkillEffect {
         continue;
       }
 
-      // 2) 1.2 秒後 5.6 m 巨型燃燒隕石斜落，拖出 21 m 火焰尾、濃煙與熱扭曲光暈
+      // 2) 1.1 秒後 5.6 m 暗色熔岩巨岩清楚斜落 0.72 秒（落地前 0.6 秒全程位於畫面內）
       const fallAge = inst.age - TELEGRAPH_SEC;
       const p = Math.min(1, fallAge / FALL_SEC);
-      const ease = p * 0.54 + p * p * 0.46;
+      const ease = p * 0.72 + p * p * 0.28;
 
       inst.root.visible = true;
       this.tmpPos.lerpVectors(inst.startPos, inst.targetPos, ease);
-      this.tmpPos.y += 2.2 * (1 - p);
       inst.root.position.copy(this.tmpPos);
       inst.rockMesh.rotation.x += dt * 3.0;
       inst.rockMesh.rotation.y += dt * 2.4;
       inst.tailOuterMat.uniforms['uTime']!.value = elapsed;
-      inst.tailOuterMat.uniforms['uOpacity']!.value = 0.96;
+      inst.tailOuterMat.uniforms['uOpacity']!.value = 0.88;
       inst.tailCoreMat.uniforms['uTime']!.value = elapsed;
-      inst.tailCoreMat.uniforms['uOpacity']!.value = 0.92;
+      inst.tailCoreMat.uniforms['uOpacity']!.value = 0.84;
       inst.heatHaloMat.uniforms['uTime']!.value = elapsed;
-      inst.heatHaloMat.uniforms['uOpacity']!.value = 0.95;
+      inst.heatHaloMat.uniforms['uOpacity']!.value = 0.36;
       // 熱扭曲光暈 Billboard 始終面向鏡頭
       inst.heatHaloMesh.lookAt(cam);
 
@@ -268,12 +267,12 @@ export class MeteorFallSkill implements SkillEffect {
     for (let s = 0; s < 4; s++) {
       const back = 2.8 + Math.random() * 7.5;
       this.smoke.spawn(
-        pos.x - fallDir.x * back + (Math.random() - 0.5) * 3.4,
-        pos.y - fallDir.y * back + (Math.random() - 0.5) * 3.4,
-        pos.z - fallDir.z * back + (Math.random() - 0.5) * 3.4,
-        (Math.random() - 0.5) * 3.4, 1.6 + Math.random() * 2.6, (Math.random() - 0.5) * 3.4,
-        s % 2 === 0 ? SMOKE_DARK : SMOKE_WARM,
-        2.6 + Math.random() * 2.0, 1.05 + Math.random() * 0.70,
+        pos.x - fallDir.x * back + (Math.random() - 0.5) * 3.0,
+        pos.y - fallDir.y * back + (Math.random() - 0.5) * 3.0,
+        pos.z - fallDir.z * back + (Math.random() - 0.5) * 3.0,
+        (Math.random() - 0.5) * 3.0, 1.4 + Math.random() * 2.2, (Math.random() - 0.5) * 3.0,
+        s % 2 === 0 ? SMOKE_DARK : SMOKE_BROWN,
+        2.2 + Math.random() * 1.6, 1.05 + Math.random() * 0.65,
       );
     }
   }
@@ -286,38 +285,39 @@ export class MeteorFallSkill implements SkillEffect {
     const preset = EXPLOSION_PRESETS.ultimate;
     const broken = ctx.destruction.explode(hit, preset.radius, 13.0, 0.45);
 
-    this.fireballs.spawn(hit.x, hit.y, hit.z, 9.6, 0.62);
-    this.shockwaves.spawn(hit.x, hit.y + 0.30, hit.z, 4.0, 29.0, 0.68, 0.5, 1.25);
+    // 實感翻滾火球（0.85s：白黃→橙→深紅→深灰啡濃煙）＋單條高光衝擊波圈＋3D 暗濃煙蘑菇雲
+    this.fireballs.spawn(hit.x, hit.y, hit.z, 9.6, 0.85);
+    this.shockwaves.spawn(hit.x, hit.y + 0.34, hit.z, 3.6, 29.0, 0.68, 0.4, 1.05);
     this.mushrooms.spawn(hit.x, hit.y, hit.z, 15.0, 3.0);
     this.craters.spawn(hit.x, hit.y + 0.09, hit.z, 15.0, 16.8, CRATER_SEC, 0, 1.05);
     this.rocks.spawnBurst(hit, 64);
 
-    // 大量飛濺熾熱火星
-    for (let k = 0; k < 92; k++) {
+    // 銳利飛濺熾熱火星（縮細光點避免糊住火球與暗煙輪廓）
+    for (let k = 0; k < 76; k++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = 6.5 + Math.random() * 16.5;
+      const spd = 7.0 + Math.random() * 17.5;
       this.sparks.spawn(
         hit.x + Math.cos(a) * (Math.random() * 3.0),
-        hit.y + 0.5 + Math.random() * 1.8,
+        hit.y + 0.5 + Math.random() * 1.6,
         hit.z + Math.sin(a) * (Math.random() * 3.0),
-        Math.cos(a) * spd, 5.2 + Math.random() * 13.5, Math.sin(a) * spd,
+        Math.cos(a) * spd, 5.5 + Math.random() * 13.5, Math.sin(a) * spd,
         k % 3 === 0 ? FIRE_HOT : FIRE_ORANGE,
-        0.42 + Math.random() * 0.56, 0.60 + Math.random() * 0.65, 11.5, 0.72,
+        0.24 + Math.random() * 0.30, 0.55 + Math.random() * 0.60, 12.0, 0.68,
       );
     }
-    // 地面衝擊波塵土環（向 14 m 外橫掃）＋蘑菇雲周圍翻捲濃煙
-    for (let s = 0; s < 36; s++) {
-      const a = (s / 36) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
-      const isDust = s < 22;
-      const spd = isDust ? 10.5 + Math.random() * 9.5 : 2.2 + Math.random() * 4.8;
+    // 貼地衝擊波塵土環（隨光亮圈橫掃 14 m）＋外圍深灰啡濃煙拉出明暗對比
+    for (let s = 0; s < 40; s++) {
+      const a = (s / 40) * Math.PI * 2 + (Math.random() - 0.5) * 0.16;
+      const isDust = s < 24;
+      const spd = isDust ? 12.5 + Math.random() * 7.0 : 2.6 + Math.random() * 5.2;
       this.smoke.spawn(
-        hit.x + Math.cos(a) * (isDust ? 2.4 + Math.random() * 2.0 : Math.random() * 3.2),
-        hit.y + (isDust ? 0.6 + Math.random() * 0.8 : 2.2 + Math.random() * 4.5),
-        hit.z + Math.sin(a) * (isDust ? 2.4 + Math.random() * 2.0 : Math.random() * 3.2),
-        Math.cos(a) * spd, isDust ? 1.4 + Math.random() * 2.2 : 5.5 + Math.random() * 5.8, Math.sin(a) * spd,
-        isDust ? DUST_TAN : (s % 2 === 0 ? SMOKE_DARK : SMOKE_WARM),
-        isDust ? 3.2 + Math.random() * 2.0 : 3.8 + Math.random() * 2.4,
-        isDust ? 1.4 + Math.random() * 0.8 : 2.2 + Math.random() * 1.0,
+        hit.x + Math.cos(a) * (isDust ? 3.2 + Math.random() * 1.6 : 1.5 + Math.random() * 3.2),
+        hit.y + (isDust ? 0.35 + Math.random() * 0.45 : 2.4 + Math.random() * 4.2),
+        hit.z + Math.sin(a) * (isDust ? 3.2 + Math.random() * 1.6 : 1.5 + Math.random() * 3.2),
+        Math.cos(a) * spd, isDust ? 0.7 + Math.random() * 1.2 : 5.2 + Math.random() * 5.4, Math.sin(a) * spd,
+        isDust ? DUST_TAN : (s % 2 === 0 ? SMOKE_DARK : SMOKE_BROWN),
+        isDust ? 2.2 + Math.random() * 1.2 : 3.2 + Math.random() * 1.8,
+        isDust ? 1.15 + Math.random() * 0.6 : 2.2 + Math.random() * 0.9,
       );
     }
 
@@ -350,10 +350,10 @@ export class MeteorFallSkill implements SkillEffect {
       });
     }
 
-    // 全畫面暖色閃光＋鏡頭重震＋0.3 秒慢動作＋強 Bloom 閃
-    ctx.onScreenFlash?.(0.74, 'earth');
+    // 暖色全畫面閃光壓至 ≤0.4（0.18 秒內消退）＋克制 Bloom 疊加，保留清晰火球與暗煙對比
+    ctx.onScreenFlash?.(0.36, 'earth');
     ctx.onSlowMo?.(0.3, 0.28);
-    ctx.onImpact(broken, 0.96, 0.82);
+    ctx.onImpact(broken, 0.86, 0.34);
   }
 
   /** 收集預警法陣與墜落中隕石作為 AI 閃避威脅 */
@@ -369,6 +369,35 @@ export class MeteorFallSkill implements SkillEffect {
         remainingRange: 2.0,
       });
     }
+  }
+
+  /** 預熱隕石巨岩、雙層火焰尾、熱光暈、法陣、預警圈、火球、蘑菇雲、衝擊波、焦坑、碎石與濃煙池 */
+  warmup(anchor: Vector3, cameraPos: Vector3): void {
+    const inst = this.pool[0];
+    if (inst) {
+      inst.root.position.set(anchor.x, anchor.y + 2.5, anchor.z);
+      inst.root.visible = true;
+      inst.heatHaloMesh.lookAt(cameraPos);
+      inst.tailOuterMat.uniforms['uOpacity']!.value = 0.8;
+      inst.tailCoreMat.uniforms['uOpacity']!.value = 0.8;
+      inst.heatHaloMat.uniforms['uOpacity']!.value = 0.6;
+    }
+    this.circles.spawn(anchor.x, anchor.y + 4.0, anchor.z, 6.0, 8.0, 1.0, 1.0, 1.0);
+    this.warnings.spawn(anchor.x, anchor.y + 0.16, anchor.z, 8.0, 1.0);
+    this.shockwaves.spawn(anchor.x, anchor.y + 0.3, anchor.z, 4.0, 12.0, 0.6, 0.5, 1.0);
+    this.craters.spawn(anchor.x, anchor.y + 0.09, anchor.z, 6.0, 8.0, 2.0, 0, 1.0);
+    this.fireballs.spawn(anchor.x, anchor.y, anchor.z, 6.0, 0.8);
+    this.mushrooms.spawn(anchor.x, anchor.y, anchor.z, 10.0, 2.5);
+    this.rocks.spawnBurst(anchor, 6);
+    this.smoke.spawn(anchor.x, anchor.y + 1.0, anchor.z, 0, 1, 0, SMOKE_DARK, 2.4, 1.0);
+    this.circles.update(0.05, 0.25);
+    this.warnings.update(0.05, 0.25);
+    this.shockwaves.update(0.05, 0.25);
+    this.craters.update(0.05, 0.25);
+    this.fireballs.update(0.05, 0.25);
+    this.mushrooms.update(0.05, 0.25);
+    this.rocks.update(0.05);
+    this.smoke.update(0.05);
   }
 
   reset(): void {

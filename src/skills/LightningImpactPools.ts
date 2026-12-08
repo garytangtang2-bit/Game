@@ -1,9 +1,11 @@
 import {
-  BoxGeometry, Color, CylinderGeometry, InstancedBufferAttribute, InstancedMesh,
+  BoxGeometry, Color, CylinderGeometry, Group, InstancedBufferAttribute, InstancedMesh,
   Matrix4, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3,
 } from 'three';
 import { sampleIslandHeight } from '../arena/islandGeo';
-import { createLightningDomeMaterial, createSkyPillarMaterial } from './LightningImpactShaders';
+import {
+  createLightningDomeCoreMaterial, createLightningDomeMaterial, createSkyPillarMaterial,
+} from './LightningImpactShaders';
 
 interface PulseSlot {
   active: boolean;
@@ -106,14 +108,19 @@ export class SkyLightningPillarPool {
 }
 
 /**
- * 雷龍落點紫白半球爆閃池（1 draw call InstancedMesh）：
- * 快速擴張至 8.8 m 半徑，確保 15 m 外過肩鏡頭爆炸高度 ≥ 35% 畫面。
+ * 雷龍落點紫白半球爆閃池（外層清晰紫電邊緣殼＋內層緊湊白紫核心 = 2 draw calls，零每幀 GC）：
+ * 快速擴張至 8.8 m 半徑，保持銳利邊界與清晰核心，不再白霧化畫面。
  */
 export class LightningDomePool {
+  readonly group = new Group();
   readonly mesh: InstancedMesh;
+  private readonly coreMesh: InstancedMesh;
   private readonly mat = createLightningDomeMaterial();
+  private readonly coreMat = createLightningDomeCoreMaterial();
   private readonly alphas = new Float32Array(MAX_IMPACTS);
+  private readonly coreAlphas = new Float32Array(MAX_IMPACTS);
   private readonly alphaAttr: InstancedBufferAttribute;
+  private readonly coreAlphaAttr: InstancedBufferAttribute;
   private readonly slots: PulseSlot[] = [];
   private cursor = 0;
   private readonly m4 = new Matrix4();
@@ -122,20 +129,31 @@ export class LightningDomePool {
   private readonly sc = new Vector3();
 
   constructor() {
-    const geo = new SphereGeometry(1, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    const geo = new SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5);
     this.alphaAttr = new InstancedBufferAttribute(this.alphas, 1);
     geo.setAttribute('aAlpha', this.alphaAttr);
     this.mesh = new InstancedMesh(geo, this.mat, MAX_IMPACTS);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 8;
+
+    const coreGeo = new SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    this.coreAlphaAttr = new InstancedBufferAttribute(this.coreAlphas, 1);
+    coreGeo.setAttribute('aAlpha', this.coreAlphaAttr);
+    this.coreMesh = new InstancedMesh(coreGeo, this.coreMat, MAX_IMPACTS);
+    this.coreMesh.frustumCulled = false;
+    this.coreMesh.renderOrder = 9;
+    this.group.add(this.mesh, this.coreMesh);
+
     for (let i = 0; i < MAX_IMPACTS; i++) {
-      this.slots.push({ active: false, pos: new Vector3(), age: 0, duration: 0.44, startR: 1.8, endR: 8.8, height: 1 });
+      this.slots.push({ active: false, pos: new Vector3(), age: 0, duration: 0.42, startR: 1.8, endR: 8.8, height: 1 });
       this.mesh.setMatrixAt(i, this.zero);
+      this.coreMesh.setMatrixAt(i, this.zero);
     }
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.coreMesh.instanceMatrix.needsUpdate = true;
   }
 
-  spawn(x: number, y: number, z: number, endRadius = 8.8, duration = 0.44): void {
+  spawn(x: number, y: number, z: number, endRadius = 8.8, duration = 0.42): void {
     const s = this.slots[this.cursor]!;
     this.cursor = (this.cursor + 1) % MAX_IMPACTS;
     s.active = true;
@@ -149,6 +167,7 @@ export class LightningDomePool {
 
   update(dt: number, elapsed: number): void {
     this.mat.uniforms['uTime']!.value = elapsed;
+    this.coreMat.uniforms['uTime']!.value = elapsed;
     let dirty = false;
     for (let i = 0; i < MAX_IMPACTS; i++) {
       const s = this.slots[i]!;
@@ -158,21 +177,33 @@ export class LightningDomePool {
       if (s.age >= s.duration) {
         s.active = false;
         this.alphas[i] = 0;
+        this.coreAlphas[i] = 0;
         this.mesh.setMatrixAt(i, this.zero);
+        this.coreMesh.setMatrixAt(i, this.zero);
         continue;
       }
       const p = s.age / s.duration;
       const easeOut = 1 - Math.pow(1 - p, 2.8);
       const r = s.startR + (s.endR - s.startR) * easeOut;
       this.quat.setFromAxisAngle(UP, elapsed * 3.5 + i);
-      this.sc.set(r, r * 1.06, r);
+      this.sc.set(r, r * 1.04, r);
       this.m4.compose(s.pos, this.quat, this.sc);
       this.mesh.setMatrixAt(i, this.m4);
-      this.alphas[i] = Math.pow(1 - p, 1.15) * 1.2;
+
+      // 核心保持緊湊（外殼 34% 半徑）並更快收束，避免糊成一片白光
+      const coreR = Math.max(0.8, r * (0.36 - p * 0.14));
+      this.sc.set(coreR, coreR * 1.08, coreR);
+      this.m4.compose(s.pos, this.quat, this.sc);
+      this.coreMesh.setMatrixAt(i, this.m4);
+
+      this.alphas[i] = Math.pow(1 - p, 1.1) * 0.96;
+      this.coreAlphas[i] = Math.pow(Math.max(0, 1 - p * 1.65), 1.35) * 0.95;
     }
     if (dirty) {
       this.mesh.instanceMatrix.needsUpdate = true;
+      this.coreMesh.instanceMatrix.needsUpdate = true;
       this.alphaAttr.needsUpdate = true;
+      this.coreAlphaAttr.needsUpdate = true;
     }
   }
 
@@ -180,15 +211,21 @@ export class LightningDomePool {
     for (let i = 0; i < MAX_IMPACTS; i++) {
       this.slots[i]!.active = false;
       this.alphas[i] = 0;
+      this.coreAlphas[i] = 0;
       this.mesh.setMatrixAt(i, this.zero);
+      this.coreMesh.setMatrixAt(i, this.zero);
     }
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.coreMesh.instanceMatrix.needsUpdate = true;
     this.alphaAttr.needsUpdate = true;
+    this.coreAlphaAttr.needsUpdate = true;
   }
 
   dispose(): void {
     this.mesh.geometry.dispose();
+    this.coreMesh.geometry.dispose();
     this.mat.dispose();
+    this.coreMat.dispose();
   }
 }
 

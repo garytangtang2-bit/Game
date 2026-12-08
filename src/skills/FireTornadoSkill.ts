@@ -253,6 +253,21 @@ export class FireTornadoSkill implements SkillEffect {
     }
   }
 
+  /** 預熱全部火龍捲 4 層材質與焦痕池（不觸發物理破壞與傷害） */
+  warmup(anchor: Vector3): void {
+    const inst = this.pool[0];
+    if (!inst) return;
+    inst.root.position.copy(anchor);
+    inst.root.scale.setScalar(0.6);
+    inst.root.visible = true;
+    for (let l = 0; l < inst.mats.length; l++) {
+      inst.mats[l]!.uniforms['uTime']!.value = 0.2;
+      inst.mats[l]!.uniforms['uOpacity']!.value = 0.5;
+    }
+    this.scorch.spawn(anchor.x, anchor.z, 2.2);
+    this.scorch.update(0.02);
+  }
+
   reset(): void {
     for (const inst of this.pool) {
       inst.active = false;

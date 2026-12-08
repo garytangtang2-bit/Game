@@ -320,6 +320,29 @@ export class GlacierSpikeSkill implements SkillEffect {
     }
   }
 
+  /** 預熱冰柱、冰霜貼花與飛散冰片池（不觸發物理切割與傷害） */
+  warmup(anchor: Vector3): void {
+    const s = this.slots[0];
+    if (s) {
+      s.active = true;
+      s.pos.copy(anchor);
+      s.height = 2.6;
+      s.radius = 0.8;
+      s.growAge = 0.16;
+      s.frostRadius = 2.2;
+      this.scale.set(s.radius, s.height, s.radius);
+      this.mat.compose(s.pos, s.quat, this.scale);
+      this.spikeMesh.setMatrixAt(0, this.mat);
+      this.scale.set(s.frostRadius * 2, 1, s.frostRadius * 2);
+      this.mat.compose(s.pos, this.frostQuat, this.scale);
+      this.frostMesh.setMatrixAt(0, this.mat);
+      this.spikeMesh.instanceMatrix.needsUpdate = true;
+      this.frostMesh.instanceMatrix.needsUpdate = true;
+    }
+    for (let k = 0; k < 4; k++) this.shardPool.spawn(anchor, 2.2);
+    this.shardPool.update(0.02);
+  }
+
   reset(): void {
     this.waves.length = 0;
     this.lastHitTime.clear();

@@ -141,6 +141,10 @@ export interface SkillTuning {
   slowMoBrickThreshold: number;
   /** 強光閃 Bloom 疊加峰值 */
   bloomFlashPeak: number;
+  /** 玩家技能瞄準輔助開關（準星錐形內自動吸附對手腳下並預判） */
+  aimAssistEnabled: boolean;
+  /** 瞄準輔助錐形半角（度，預設 ±12°） */
+  aimAssistAngleDeg: number;
 }
 
 export interface CameraTuning {
@@ -269,6 +273,8 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
     slowMoEnabled: true,
     slowMoBrickThreshold: 12,
     bloomFlashPeak: 0.42,
+    aimAssistEnabled: true,
+    aimAssistAngleDeg: 12,
   },
   camera: {
     shoulderOffset: 1.18,

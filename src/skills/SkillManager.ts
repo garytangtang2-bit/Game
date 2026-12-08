@@ -1,4 +1,4 @@
-import { Group, Vector3, type PerspectiveCamera } from 'three';
+import { Color, Group, Vector3, type PerspectiveCamera } from 'three';
 import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
 import { sampleIslandHeight } from '../arena/islandGeo';
 import type { SkillTuning } from '../arena/tuning';
@@ -20,7 +20,7 @@ import { LightningDragonSkill } from './LightningDragonSkill';
 import { MagicCircle } from './MagicCircle';
 import { MeteorFallSkill } from './MeteorFallSkill';
 import {
-  ELEMENT_META, ELEMENT_ORDER, type ElementId, type HandSide,
+  ELEMENT_META, ELEMENT_ORDER, type AimResult, type ElementId, type HandSide,
   type SkillEffect, type SkillsHudSnapshot,
 } from './types';
 import { SparkParticlePool } from './VfxPools';
@@ -50,6 +50,7 @@ export class SkillManager {
 
   energy: number;
   private aimHit = false;
+  private aimLocked = false;
   private castGen = 0;
   private targets: readonly CombatTarget[] = [];
   private damageHandler: (ev: DamageEvent) => void = () => {};
@@ -100,8 +101,9 @@ export class SkillManager {
       if (input.consumePress('light', 0.16)) this.tryCast('left');
       if (input.consumePress('heavy', 0.16)) this.tryCast('right');
 
-      const aimNow = this.aim.sample(this.camera.camera);
+      const aimNow = this.samplePlayerAim(this.camera.camera);
       this.aimHit = aimNow.hit;
+      this.aimLocked = Boolean(aimNow.locked);
     }
 
     this.magicCircle.update(gameDt);
@@ -183,8 +185,8 @@ export class SkillManager {
       slot.cooldownMax = cd;
     }
 
-    // 施法前立即面向準星方向、點亮雙手魔光並展開腳底法陣（雷龍 0.3 秒蓄力期間手部電光、法陣與天色同步急速升亮／壓暗）
-    const aimPre = this.aim.sample(this.camera.camera);
+    // 施法前立即面向準星／鎖定目標方向、點亮雙手魔光並展開腳底法陣（雷龍 0.3 秒蓄力期間手部電光、法陣與天色同步急速升亮／壓暗）
+    const aimPre = this.samplePlayerAim(this.camera.camera);
     const faceYaw = Math.atan2(-aimPre.flatDirection.x, -aimPre.flatDirection.z);
     this.player.faceYaw(faceYaw);
     const isLightning = slot.element === 'lightning';
@@ -206,7 +208,7 @@ export class SkillManager {
     const maxReleaseSec = isLightning ? 0.30 : undefined;
     void this.avatar.cast(meta.castKind, maxReleaseSec).then(() => {
       if (token !== this.castGen) return;
-      const aimRelease = this.aim.sample(this.camera.camera);
+      const aimRelease = this.samplePlayerAim(this.camera.camera);
       this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
       if (isLightning) this.avatar.pulseHandGlow(hand, 3.0);
       // 出招位置地面同步展開發光元素法陣
@@ -214,7 +216,7 @@ export class SkillManager {
       spawnSpot.y = sampleIslandHeight(spawnSpot.x, spawnSpot.z);
       this.magicCircle.trigger(spawnSpot, isLightning ? '#9b5cff' : meta.glowColor, 1.05, isLightning ? 4.6 : 3.4);
       const castTrauma = slot.element === 'earth' ? 0.36 : isLightning ? 0.42 : 0.26;
-      this.juice.triggerCast(castTrauma, isLightning ? 1.35 : 0.9);
+      this.juice.triggerCast(castTrauma, isLightning ? 0.72 : 0.78);
       effect.cast({
         casterId: 'player',
         hand,
@@ -284,6 +286,19 @@ export class SkillManager {
     });
   }
 
+  /** 除錯驗證用：無視魔力與冷卻，透過正式玩家瞄準輔助管線施放指定技能 */
+  castDemoSkill(element: CombatSkillKind): AimResult {
+    const hand: HandSide = element === 'fire' || element === 'lightning' ? 'left' : 'right';
+    const slot = hand === 'left' ? this.leftHand : this.rightHand;
+    slot.element = element;
+    this.syncHandColors();
+    const aim = this.samplePlayerAim(this.camera.camera);
+    this.aimHit = aim.hit;
+    this.aimLocked = Boolean(aim.locked);
+    this.tryCast(hand, true);
+    return aim;
+  }
+
   /** 除錯效能測試：無視冷卻與能量，在 2 秒內輪流連放 10 招（含火／冰／雷龍／隕石）壓測 FPS */
   triggerBurstTest(camera: PerspectiveCamera): void {
     const token = this.castGen;
@@ -295,7 +310,7 @@ export class SkillManager {
         const elem = elems[i % elems.length]!;
         const effect = this.skills.get(elem);
         if (!effect) return;
-        const aim = this.aim.sample(camera);
+        const aim = this.samplePlayerAim(camera);
         this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
         effect.cast({
           casterId: 'player',
@@ -322,6 +337,20 @@ export class SkillManager {
     }
   }
 
+  /** 統一玩家瞄準取樣：套用 ±aimAssistAngleDeg 錐形吸附（30 m 內、0.3 秒速度預判）與 8 m 最小落距保護 */
+  samplePlayerAim(camera: PerspectiveCamera) {
+    return this.aim.sample(camera, 85, 36, {
+      casterId: 'player',
+      casterPos: this.player.position,
+      targets: this.targets,
+      enabled: this.tuning.aimAssistEnabled,
+      angleDeg: this.tuning.aimAssistAngleDeg,
+      maxAssistDist: 30,
+      leadSec: 0.3,
+      minGroundDist: 8,
+    });
+  }
+
   getHudSnapshot(): SkillsHudSnapshot {
     return {
       energy: this.energy,
@@ -329,6 +358,7 @@ export class SkillManager {
       left: { ...this.leftHand },
       right: { ...this.rightHand },
       aimHit: this.aimHit,
+      aimLocked: this.aimLocked,
     };
   }
 
@@ -339,11 +369,31 @@ export class SkillManager {
     );
   }
 
+  /**
+   * 預熱全部技能材質與物件池：在鏡頭前方不觸發破壞／傷害地啟用每一招的網格與緩衝，
+   * 供 renderer.compile 與首幀管線渲染一次完成 GPU 著色器編譯與 VBO/VAO 上傳。
+   */
+  prepareWarmup(camera: PerspectiveCamera): void {
+    const camPos = camera.position.clone();
+    const fwd = new Vector3();
+    camera.getWorldDirection(fwd);
+    const anchor = camPos.clone().addScaledVector(fwd, 12);
+    anchor.y = sampleIslandHeight(anchor.x, anchor.z);
+
+    this.magicCircle.trigger(anchor, '#a855ff', 1.0, 3.6);
+    this.magicCircle.update(0.05);
+    this.sparks.spawn(anchor.x, anchor.y + 1.2, anchor.z, 0, 2, 0, new Color(2.0, 1.4, 2.5), 0.4, 0.5, 1, 1);
+    this.sparks.update(0.02);
+    for (const s of this.skills.values()) s.warmup?.(anchor, camPos);
+  }
+
   reset(): void {
     this.castGen++;
     this.energy = this.tuning.energyMax;
     this.leftHand.cooldown = 0;
     this.rightHand.cooldown = 0;
+    this.aimHit = false;
+    this.aimLocked = false;
     this.juice.reset();
     this.magicCircle.reset();
     this.sparks.reset();

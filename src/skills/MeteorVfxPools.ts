@@ -20,7 +20,7 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
   float dist = max(1.8, -mv.z);
-  gl_PointSize = clamp(aSize * (420.0 / dist), 4.0, 140.0);
+  gl_PointSize = clamp(aSize * (340.0 / dist), 4.0, 92.0);
 }
 `;
 
@@ -30,10 +30,13 @@ varying vec3 vColor;
 void main() {
   if (vAlpha <= 0.008) discard;
   vec2 p = gl_PointCoord * 2.0 - 1.0;
-  float r2 = dot(p, p);
-  if (r2 > 1.0) discard;
-  float soft = pow(1.0 - r2, 1.65);
-  gl_FragColor = vec4(vColor, soft * vAlpha);
+  float ang = atan(p.y, p.x);
+  // 翻滾雲團邊緣而非均勻圓霧，加上上下明暗立體層次
+  float r = length(p) + 0.12 * sin(ang * 4.0) + 0.07 * cos(ang * 7.0);
+  if (r > 1.0) discard;
+  float edge = smoothstep(1.0, 0.28, r);
+  float shade = 0.72 + 0.36 * clamp(-p.y * 0.65 + 0.35, 0.0, 1.0);
+  gl_FragColor = vec4(vColor * shade, edge * vAlpha);
 }
 `;
 

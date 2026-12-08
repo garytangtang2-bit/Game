@@ -43,7 +43,7 @@ export class Hud {
   private readonly ultPctText: HTMLSpanElement;
 
   constructor(parent: HTMLElement) {
-    this.crosshair = h('div', { class: 'hud-crosshair' });
+    this.crosshair = h('div', { class: 'hud-crosshair' }, h('span', { class: 'hud-crosshair-lock' }));
     this.playerHpFill = h('div', { class: 'hud-hp-fill player' });
     this.playerHpText = h('span', { class: 'hud-hp-num' }, '4200 / 4200');
     this.oppHpFill = h('div', { class: 'hud-hp-fill opponent' });
@@ -133,6 +133,7 @@ export class Hud {
 
     const sk = s.skills;
     this.crosshair.classList.toggle('hit', sk.aimHit);
+    this.crosshair.classList.toggle('locked', sk.aimLocked);
     this.updateOrb(this.leftOrb, sk.left.element, sk.left.cooldown, sk.left.cooldownMax);
     this.updateOrb(this.rightOrb, sk.right.element, sk.right.cooldown, sk.right.cooldownMax);
 

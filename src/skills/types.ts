@@ -50,6 +50,10 @@ export interface AimResult {
   readonly flatDirection: Vector3;
   readonly hit: boolean;
   readonly distance: number;
+  /** 是否已透過瞄準輔助鎖定至敵方目標 */
+  readonly locked?: boolean;
+  /** 鎖定目標 ID */
+  readonly lockedTargetId?: FighterId;
 }
 
 /** 施法生效時交給各技能實例的共用上下文 */
@@ -75,6 +79,8 @@ export interface SkillEffect {
   readonly group: Group;
   cast(ctx: SkillCastContext): void;
   update(dt: number, elapsed: number, cameraPos?: Vector3): void;
+  /** 預熱：不觸發傷害與建築破壞，僅啟用所有物件池與材質供 GPU 編譯與上傳緩衝 */
+  warmup?(anchor: Vector3, cameraPos: Vector3): void;
   collectHazards?(out: SkillHazard[]): void;
   reset(): void;
   dispose(): void;
@@ -93,4 +99,6 @@ export interface SkillsHudSnapshot {
   readonly left: HandHudState;
   readonly right: HandHudState;
   readonly aimHit: boolean;
+  /** 準星是否處於瞄準輔助鎖定狀態（HUD 轉紅加鎖定框） */
+  readonly aimLocked: boolean;
 }

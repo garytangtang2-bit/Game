@@ -31,6 +31,8 @@ export interface SkillHazard {
 export interface CombatTarget {
   readonly id: FighterId;
   readonly position: Vector3;
+  /** 角色當前移動速度（供瞄準輔助做 0.3 秒落點預判） */
+  readonly velocity: Vector3;
   readonly alive: boolean;
   readonly radius: number;
   readonly height: number;

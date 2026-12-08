@@ -293,6 +293,38 @@ html, body {
   background: rgba(255, 255, 255, 0.9);
 }
 .hud-crosshair.hit { border-color: #ffbe55; transform: translate(-50%, -50%) scale(1.18); }
+/* 瞄準輔助鎖定對手時：準星轉紅並顯示細鎖定方框 */
+.hud-crosshair.locked {
+  border-color: #ff3842;
+  box-shadow: 0 0 8px rgba(255, 42, 54, 0.85);
+  transform: translate(-50%, -50%) scale(1.22);
+}
+.hud-crosshair.locked::after {
+  background: #ff424c;
+  box-shadow: 0 0 6px rgba(255, 50, 60, 0.95);
+}
+.hud-crosshair-lock {
+  position: absolute;
+  inset: -8px;
+  opacity: 0;
+  transform: scale(1.35) rotate(45deg);
+  transition: opacity 0.12s var(--ease-out), transform 0.14s var(--ease-out);
+  pointer-events: none;
+  background:
+    linear-gradient(#ff3842, #ff3842) left top / 6px 2px no-repeat,
+    linear-gradient(#ff3842, #ff3842) left top / 2px 6px no-repeat,
+    linear-gradient(#ff3842, #ff3842) right top / 6px 2px no-repeat,
+    linear-gradient(#ff3842, #ff3842) right top / 2px 6px no-repeat,
+    linear-gradient(#ff3842, #ff3842) left bottom / 6px 2px no-repeat,
+    linear-gradient(#ff3842, #ff3842) left bottom / 2px 6px no-repeat,
+    linear-gradient(#ff3842, #ff3842) right bottom / 6px 2px no-repeat,
+    linear-gradient(#ff3842, #ff3842) right bottom / 2px 6px no-repeat;
+  filter: drop-shadow(0 0 4px rgba(255, 36, 48, 0.85));
+}
+.hud-crosshair.locked .hud-crosshair-lock {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
 .hud-bottom { display: flex; align-items: flex-end; gap: 14px; }
 .hud-hands { display: flex; gap: 8px; }
 .hud-hand {

@@ -34,18 +34,19 @@ float noise3(vec3 p) {
 }
 
 void main() {
-  // 低多邊形 5.6 m 玄武岩表面炙熱熔岩裂紋：強對比焦黑岩殼＋高 HDR 熔岩火脈觸發 Bloom
-  float nA = noise3(vLocal * 3.8 + vec3(0.0, uTime * 0.25, 0.0));
-  float nB = noise3(vLocal * 8.6 - vec3(uTime * 0.45, 0.0, 0.0));
+  // 低多邊形 5.6 m 深色玄武岩＋銳利發光熔岩裂紋，確保落地前 0.6 秒高對比清晰可見
+  float nA = noise3(vLocal * 4.2 + vec3(0.0, uTime * 0.2, 0.0));
+  float nB = noise3(vLocal * 9.5 - vec3(uTime * 0.35, 0.0, 0.0));
   float ridge = 1.0 - abs(nA * 2.0 - 1.0);
-  float crack = smoothstep(0.68, 0.92, ridge + (nB - 0.5) * 0.28);
-  float deepCrack = smoothstep(0.84, 0.98, ridge + (nB - 0.5) * 0.18);
+  float crack = smoothstep(0.75, 0.92, ridge + (nB - 0.5) * 0.22);
+  float deepCrack = smoothstep(0.86, 0.97, ridge + (nB - 0.5) * 0.14);
 
   vec3 keyDir = normalize(vec3(-0.62, 0.56, 0.55));
   float ndl = max(dot(normalize(vNormal), keyDir), 0.0);
-  vec3 rockCol = mix(vec3(0.09, 0.06, 0.10), vec3(0.28, 0.16, 0.12), ndl);
-  float pulse = 0.88 + 0.22 * sin(uTime * 11.0 + nA * 7.0);
-  vec3 lavaCol = mix(vec3(2.25, 0.48, 0.04), vec3(3.65, 2.55, 0.78), deepCrack) * pulse;
+  // 深灰黑火山岩體（強剪影反差，唔會被橘紅尾焰洗淡）
+  vec3 rockCol = mix(vec3(0.035, 0.025, 0.032), vec3(0.15, 0.095, 0.085), ndl);
+  float pulse = 0.90 + 0.18 * sin(uTime * 10.0 + nA * 7.0);
+  vec3 lavaCol = mix(vec3(2.35, 0.45, 0.03), vec3(3.6, 2.35, 0.55), deepCrack) * pulse;
 
   vec3 col = mix(rockCol, lavaCol, crack);
   gl_FragColor = vec4(col, 1.0);
@@ -115,17 +116,17 @@ export function buildMeteorRockGeometry(): IcosahedronGeometry {
   return geo;
 }
 
-/** 建立闊大 21 m 外層火焰尾錐幾何（+Y 方向拖尾，包覆 5.6 m 隕石巨岩） */
+/** 建立闊大 20 m 外層火焰尾錐幾何（由岩石後方延伸，避免遮擋前方深色岩體） */
 export function buildMeteorTailGeometry(): CylinderGeometry {
-  const geo = new CylinderGeometry(0.55, 3.45, 21.0, 16, 8, true);
-  geo.translate(0, 10.5, 0);
+  const geo = new CylinderGeometry(0.45, 2.55, 20.0, 16, 8, true);
+  geo.translate(0, 11.8, 0);
   return geo;
 }
 
-/** 建立內層白黃高熱尾焰芯（長 16.5 m，與外層組成橙到黃白漸變火尾） */
+/** 建立內層白黃高熱尾焰芯（由岩石後方延伸，與外層組成橙到黃白漸變火尾） */
 export function buildMeteorTailCoreGeometry(): CylinderGeometry {
-  const geo = new CylinderGeometry(0.22, 2.25, 16.5, 14, 6, true);
-  geo.translate(0, 8.25, 0);
+  const geo = new CylinderGeometry(0.18, 1.72, 15.5, 14, 6, true);
+  geo.translate(0, 9.6, 0);
   return geo;
 }
 
@@ -199,13 +200,17 @@ void main() {
   vec2 p = vUv * 2.0 - 1.0;
   float r = length(p);
   if (r > 1.0) discard;
-  float band = smoothstep(0.16, 0.0, abs(r - 0.88));
-  float dustBand = smoothstep(0.24, 0.0, abs(r - 0.72)) * 0.72;
-  float innerRim = smoothstep(0.10, 0.0, abs(r - 0.56)) * 0.45;
-  float mask = band * 1.25 + dustBand + innerRim;
-  float alpha = clamp(mask * vAlpha, 0.0, 1.0);
+  // 清晰單條高光衝擊波外圈＋緊隨其後的暖橙塵帶，輪廓分明不糊成一片霧
+  float mainRing = smoothstep(0.055, 0.009, abs(r - 0.92));
+  float coreLine = smoothstep(0.022, 0.004, abs(r - 0.92));
+  float dustWake = smoothstep(0.11, 0.015, abs(r - 0.82)) * 0.42;
+  float alpha = clamp((mainRing * 1.15 + dustWake) * vAlpha, 0.0, 0.96);
   if (alpha < 0.015) discard;
-  vec3 col = mix(vec3(2.15, 0.78, 0.14), vec3(3.35, 2.75, 1.35), clamp(band * 1.1, 0.0, 1.0));
+  vec3 wakeCol = vec3(1.15, 0.42, 0.08);
+  vec3 ringCol = vec3(2.85, 2.15, 0.95);
+  vec3 whitePeak = vec3(3.4, 3.0, 2.0);
+  vec3 col = mix(wakeCol, ringCol, clamp(mainRing * 1.1, 0.0, 1.0));
+  col = mix(col, whitePeak, coreLine * 0.85);
   gl_FragColor = vec4(col, alpha);
 }
 `;

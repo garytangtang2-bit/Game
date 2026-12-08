@@ -142,7 +142,7 @@ export class MeteorFireballPool {
   private readonly sc = new Vector3();
 
   constructor() {
-    const outerGeo = new SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    const outerGeo = new SphereGeometry(1, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.52);
     this.outerAlphaAttr = new InstancedBufferAttribute(this.outerAlphas, 1);
     this.outerProgAttr = new InstancedBufferAttribute(this.progresses, 1);
     outerGeo.setAttribute('aAlpha', this.outerAlphaAttr);
@@ -151,7 +151,7 @@ export class MeteorFireballPool {
     this.outerMesh.frustumCulled = false;
     this.outerMesh.renderOrder = 7;
 
-    const coreGeo = new SphereGeometry(1, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    const coreGeo = new SphereGeometry(1, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
     this.coreAlphaAttr = new InstancedBufferAttribute(this.coreAlphas, 1);
     this.coreProgAttr = new InstancedBufferAttribute(this.progresses, 1);
     coreGeo.setAttribute('aAlpha', this.coreAlphaAttr);
@@ -206,14 +206,15 @@ export class MeteorFireballPool {
       this.m4.compose(s.pos, this.quat, this.sc);
       this.outerMesh.setMatrixAt(i, this.m4);
 
-      const coreR = r * 0.78;
-      this.sc.set(coreR, coreR * 0.95, coreR);
+      // 中心白黃熱核包覆於外球前表（1.02x），僅靠高次 Fresnel 聚焦中心並於前 0.35 進度快速收束
+      const coreR = r * 1.02;
+      this.sc.set(coreR, coreR * (1.02 + p * 0.12), coreR);
       this.m4.compose(s.pos, this.quat, this.sc);
       this.coreMesh.setMatrixAt(i, this.m4);
 
       this.progresses[i] = p;
-      this.outerAlphas[i] = Math.min(1, p * 14.0) * Math.pow(1 - p, 0.75);
-      this.coreAlphas[i] = Math.pow(Math.max(0, 1 - p * 1.35), 1.2) * 1.25;
+      this.outerAlphas[i] = Math.min(1, p * 16.0) * Math.pow(1 - p, 0.55);
+      this.coreAlphas[i] = Math.pow(Math.max(0, 1 - p * 2.5), 1.35) * 0.92;
     }
     if (dirty) {
       this.outerMesh.instanceMatrix.needsUpdate = true;

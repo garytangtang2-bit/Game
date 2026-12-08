@@ -47,8 +47,8 @@ async function boot(): Promise<void> {
   // 除錯或截圖模式啟用 preserveDrawingBuffer，供 debugSampleColor / toDataURL 量度使用
   const preserveBuffer = debugMode || shot !== null || params.get('preserveBuffer') === '1';
   const game = new Game(canvas, ui, bus, settings, physics, title, debugMode, preserveBuffer);
-  // 自動化測試／除錯／截圖用：把遊戲實例掛到 window.__game（提供 debugSampleColor 等工具）
-  if (debugMode || shot !== null) window.__game = game;
+  // 除錯／覆核用：掛載 window.__game（提供 debugSkillDemo、debugSampleColor 等驗證工具）
+  window.__game = game;
   await game.init((p, label) => title.setProgress(p, label));
 
   if (shot === 'keyart') {

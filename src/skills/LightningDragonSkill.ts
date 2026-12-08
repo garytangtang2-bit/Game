@@ -105,7 +105,7 @@ export class LightningDragonSkill implements SkillEffect {
   constructor(private readonly sparks: SparkParticlePool) {
     this.group.name = 'lightningDragonSkill';
     this.group.add(
-      this.decals.mesh, this.debris.mesh, this.domes.mesh,
+      this.decals.mesh, this.debris.mesh, this.domes.group,
       this.pillars.mesh, this.branches.mesh, this.chains.mesh,
     );
 
@@ -393,11 +393,12 @@ export class LightningDragonSkill implements SkillEffect {
     if (!ctx) return;
     const hit = inst.impactPos;
     let totalBroken = ctx.destruction.explode(hit, COMBAT_CONST.lightningImpactRadius, 10.8, 0.40);
-    this.pillars.spawn(hit.x, hit.y, hit.z, 2.3, 0.26);
-    this.domes.spawn(hit.x, hit.y, hit.z, 8.8, 0.45);
+    this.pillars.spawn(hit.x, hit.y, hit.z, 2.3, 0.25);
+    this.domes.spawn(hit.x, hit.y, hit.z, 8.8, 0.42);
     this.decals.spawn(hit.x, hit.z, 15.0);
     this.debris.spawnBurst(hit, 28);
-    ctx.onScreenFlash?.(0.78, 'lightning');
+    // 雷龍落點紫色閃光峰值 0.40（≤0.15s），避免全畫面泛白
+    ctx.onScreenFlash?.(0.40, 'lightning');
 
     // 1) 落點主爆發傷害（半徑 4 m，900 傷害，完全維持原平衡數值）
     this.hitIdSet.clear();
@@ -456,7 +457,7 @@ export class LightningDragonSkill implements SkillEffect {
     }
 
     this.emitElectricBurst(hit, 72);
-    ctx.onImpact(totalBroken, 0.72, 0.78);
+    ctx.onImpact(totalBroken, 0.70, 0.34);
   }
 
   private emitElectricBurst(center: Vector3, count: number): void {
@@ -487,6 +488,40 @@ export class LightningDragonSkill implements SkillEffect {
         remainingRange: 3.0,
       });
     }
+  }
+
+  /** 預熱雷龍三層龍身、龍頭／眼／鬃毛、閃電分支、天降雷柱、爆閃半球、電紋、連鎖與碎石池 */
+  warmup(anchor: Vector3, cameraPos: Vector3): void {
+    const inst = this.pool[0];
+    if (inst) {
+      const pts = inst.curve.points;
+      for (let i = 0; i < pts.length; i++) {
+        pts[i]!.set(anchor.x + (i - 2.5) * 1.1, anchor.y + 1.4 + Math.sin(i) * 0.6, anchor.z);
+      }
+      inst.root.visible = true;
+      inst.headGroup.visible = true;
+      inst.coreMat.uniforms['uOpacity']!.value = 0.8;
+      inst.bodyMat.uniforms['uOpacity']!.value = 0.8;
+      inst.auraMat.uniforms['uOpacity']!.value = 0.8;
+      inst.headMat.uniforms['uOpacity']!.value = 0.8;
+      inst.eyeMat.uniforms['uOpacity']!.value = 0.8;
+      inst.maneMat.uniforms['uOpacity']!.value = 0.8;
+      this.branches.beginFrame();
+      this.updateDragonGeometry(inst, 0, 0.1, 0.9, 0.8, 0.25, cameraPos);
+      this.branches.endFrame();
+    }
+    this.pillars.spawn(anchor.x, anchor.y, anchor.z, 2.0, 0.26);
+    this.domes.spawn(anchor.x, anchor.y, anchor.z, 4.0, 0.44);
+    this.decals.spawn(anchor.x, anchor.z, 6.0);
+    this.tmpChainOrig.set(anchor.x, anchor.y + 1.0, anchor.z);
+    this.tmpTargetPos.set(anchor.x + 2.0, anchor.y + 1.2, anchor.z);
+    this.chains.spawn(this.tmpChainOrig, this.tmpTargetPos, 0.4);
+    this.debris.spawnBurst(anchor, 4);
+    this.pillars.update(0.02, 0.25);
+    this.domes.update(0.02, 0.25);
+    this.decals.update(0.02, 0.25);
+    this.chains.update(0.02);
+    this.debris.update(0.02);
   }
 
   reset(): void {

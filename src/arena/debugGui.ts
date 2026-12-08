@@ -121,6 +121,8 @@ export function setupArenaDebugGui(
   const s = tuning.skills;
   const skActions = { burst10: cb.onSkillBurstTest };
   sk.add(s, 'slowMoEnabled').name('大型命中慢動作');
+  sk.add(s, 'aimAssistEnabled').name('瞄準輔助');
+  sk.add(s, 'aimAssistAngleDeg', 0, 30, 1).name('輔助錐角 (°)');
   sk.add(s, 'hitstopSec', 0, 0.12, 0.005).name('出招停頓 (s)');
   sk.add(s, 'bloomFlashPeak', 0, 2.0, 0.05).name('強光閃 Bloom');
   sk.add(s, 'fireRange', 12, 40, 1).name('火龍捲距離 (m)');

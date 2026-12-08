@@ -1,4 +1,4 @@
-import { AdditiveBlending, DoubleSide, ShaderMaterial } from 'three';
+import { AdditiveBlending, DoubleSide, FrontSide, NormalBlending, ShaderMaterial } from 'three';
 
 const ALPHA_VERT = /* glsl */ `
 attribute float aAlpha;
@@ -61,14 +61,14 @@ void main() {
   float halo = clamp(facing * 1.25, 0.0, 1.0);
   float vFade = smoothstep(0.0, 0.05, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
   float pulse = 0.85 + 0.30 * sin(uTime * 60.0 + vUv.y * 18.0);
-  vec3 col = (vec3(0.95, 0.36, 2.75) * halo + vec3(3.4, 3.0, 4.4) * core) * pulse;
+  vec3 col = (vec3(0.82, 0.26, 2.35) * halo + vec3(2.35, 1.95, 3.35) * core) * pulse;
   float alpha = halo * vFade * vAlpha;
   if (alpha < 0.015) discard;
   gl_FragColor = vec4(col, alpha);
 }
 `;
 
-// 落點紫白半球爆閃（擴張至 8.8 m 半徑，佔 15 m 過肩畫面高度 ≥ 35%）
+// 落點紫白半球爆閃外殼（銳利邊緣光環＋中空深紫半透殼＋清晰雷電弧，避免白霧糊成一片）
 const DOME_FRAG = /* glsl */ `
 uniform float uTime;
 varying vec2 vUv;
@@ -80,16 +80,45 @@ void main() {
   vec3 n = normalize(vNormal);
   vec3 v = normalize(vViewPos);
   float ndv = max(abs(dot(n, v)), 0.0);
-  float fresnel = pow(1.0 - ndv, 1.65);
+  // 銳利外邊界 Fresnel 輪廓，中心刻意保持通透不霧白
+  float rimSharp = smoothstep(0.18, 0.88, pow(1.0 - ndv, 2.35));
+  float rimFine = pow(1.0 - ndv, 4.6);
   float h = vUv.y;
-  float bolts = pow(max(0.0, sin(vUv.x * 38.0 + sin(h * 14.0 - uTime * 28.0) * 2.5)), 8.0);
-  float ring = smoothstep(0.18, 0.0, abs(h - 0.18));
-  float baseFade = smoothstep(0.0, 0.08, h);
-  vec3 purple = vec3(0.98, 0.38, 2.75) * (0.45 + fresnel * 1.45 + ring * 0.8);
-  vec3 whiteHot = vec3(3.2, 2.85, 4.2) * (fresnel * 0.75 + bolts * 1.1 + pow(vAlpha, 1.8) * 0.85);
-  float alpha = clamp((0.35 + fresnel * 0.85 + bolts * 0.55 + ring * 0.45) * baseFade * vAlpha, 0.0, 1.0);
+  float wave = sin(h * 18.0 - uTime * 34.0) * 1.9;
+  float bolts = pow(max(0.0, sin(vUv.x * 32.0 + wave)), 12.0) * smoothstep(0.04, 0.25, h);
+  float baseRing = smoothstep(0.085, 0.008, abs(h - 0.045));
+  float shellFill = (0.14 + 0.16 * (1.0 - ndv)) * smoothstep(0.0, 0.12, h);
+
+  vec3 deepPurple = vec3(0.32, 0.07, 0.92);
+  vec3 electricViolet = vec3(0.95, 0.34, 2.45);
+  vec3 rimWhite = vec3(2.25, 1.85, 3.10);
+
+  vec3 col = deepPurple * shellFill
+    + electricViolet * (rimSharp * 1.35 + baseRing * 1.25 + bolts * 0.85)
+    + rimWhite * (rimFine * 1.25 + bolts * 0.95 + baseRing * 0.65);
+  float alpha = clamp((shellFill + rimSharp * 0.82 + baseRing * 0.92 + bolts * 0.68) * vAlpha, 0.0, 0.94);
   if (alpha < 0.015) discard;
-  gl_FragColor = vec4(purple + whiteHot, alpha);
+  gl_FragColor = vec4(col, alpha);
+}
+`;
+
+// 落點半球爆閃高能核心（緊湊集中於爆心，與外層紫色邊緣拉開清晰層次）
+const DOME_CORE_FRAG = /* glsl */ `
+uniform float uTime;
+varying vec2 vUv;
+varying float vAlpha;
+varying vec3 vNormal;
+varying vec3 vViewPos;
+void main() {
+  if (vAlpha <= 0.01) discard;
+  vec3 n = normalize(vNormal);
+  vec3 v = normalize(vViewPos);
+  float facing = pow(max(abs(dot(n, v)), 0.0), 1.35);
+  float pulse = 0.88 + 0.18 * sin(uTime * 48.0 + vUv.y * 12.0);
+  vec3 col = mix(vec3(0.96, 0.38, 2.55), vec3(2.55, 2.20, 3.45), pow(facing, 1.4)) * pulse;
+  float alpha = clamp(facing * vAlpha, 0.0, 0.95);
+  if (alpha < 0.015) discard;
+  gl_FragColor = vec4(col, alpha);
 }
 `;
 
@@ -152,7 +181,15 @@ export function createSkyPillarMaterial(): ShaderMaterial {
 export function createLightningDomeMaterial(): ShaderMaterial {
   return new ShaderMaterial({
     vertexShader: INST_ALPHA_VERT, fragmentShader: DOME_FRAG,
-    transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide,
+    transparent: true, depthWrite: false, blending: NormalBlending, side: FrontSide,
+    uniforms: { uTime: { value: 0 } },
+  });
+}
+
+export function createLightningDomeCoreMaterial(): ShaderMaterial {
+  return new ShaderMaterial({
+    vertexShader: INST_ALPHA_VERT, fragmentShader: DOME_CORE_FRAG,
+    transparent: true, depthWrite: false, blending: AdditiveBlending, side: FrontSide,
     uniforms: { uTime: { value: 0 } },
   });
 }

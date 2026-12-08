@@ -8,7 +8,7 @@ import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
 import { IntroSequence } from './gameplay/camera/IntroCamera';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
-import { COMBAT_CONST, type CombatTarget, type DamageEvent } from './gameplay/combat/types';
+import { COMBAT_CONST, type CombatSkillKind, type CombatTarget, type DamageEvent } from './gameplay/combat/types';
 import { Opponent } from './gameplay/opponent/Opponent';
 import { MageAvatar } from './gameplay/player/MageAvatar';
 import { PlayerController } from './gameplay/player/PlayerController';
@@ -28,6 +28,28 @@ import { TitleScreen } from './ui/TitleScreen';
 
 export type GameState = 'loading' | 'title' | 'intro' | 'playing' | 'paused' | 'ended' | 'bench';
 export type FrameHook = (realDt: number) => void;
+
+export interface SkillDemoResult {
+  skill: CombatSkillKind;
+  hit: boolean;
+  hitCount: number;
+  totalDamage: number;
+  hpBefore: number;
+  hpAfter: number;
+  aimLocked: boolean;
+  distance: number;
+}
+
+interface SkillDemoWatch {
+  skill: CombatSkillKind;
+  hpBefore: number;
+  hitCount: number;
+  totalDamage: number;
+  aimLocked: boolean;
+  distance: number;
+  remainingSec: number;
+  resolve: (res: SkillDemoResult) => void;
+}
 
 export interface ColorSampleResult {
   r: number;
@@ -76,6 +98,9 @@ export class Game {
   private pendingVictory = false;
   private readonly screenFlashEl: HTMLDivElement;
   private screenFlashAlpha = 0;
+  private screenFlashPeak = 0;
+  private screenFlashAge = 0;
+  private screenFlashDuration = 0.14;
   private readonly look = { x: 0, y: 0 };
   private debugGui: DebugGuiHandle | null = null;
   private titleAngle = 0;
@@ -86,6 +111,7 @@ export class Game {
   private frameMsAvg = 16.7;
   private frameMsPeak = 16.7;
   private frameWindow = 0;
+  private skillDemoWatch: SkillDemoWatch | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -156,17 +182,34 @@ export class Game {
     this.applyQuality();
     this.applySettings();
 
-    progress(0.75, '編譯著色器');
+    progress(0.75, '編譯著色器與預熱技能物件池');
     await nextFrame();
     this.physics.step();
     this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
     this.avatar.reset();
     this.skills.reset();
     this.camera.reset(this.level.playerStartYaw);
+    // 先對準競技場視角並暫時啟用所有技能物件池與手部電弧，讓 compile + 實際管線渲染一次預熱全部 shader 與 GPU 緩衝
+    this.camera.update(0, { x: 0, y: 0 }, this.avatar.root.position);
+    this.camera.camera.updateMatrixWorld(true);
+    this.avatar.pulseHandGlow('left', 1.4);
+    this.avatar.update(0.03, {
+      velocity: this.player.velocity,
+      verticalSpeed: 0,
+      yaw: this.player.yaw,
+      grounded: true,
+      dashing: false,
+      hovering: false,
+    });
+    this.skills.prepareWarmup(this.camera.camera);
 
     const r = this.pipeline.renderer;
-    if (r.extensions.has('KHR_parallel_shader_compile')) await r.compileAsync(this.scene, this.camera.camera);
-    else r.compile(this.scene, this.camera.camera);
+    r.compile(this.scene, this.camera.camera);
+    // 實際跑過一次完整後處理與陰影管線，強制驅動完成 PSO 連結與 InstancedMesh/Points 緩衝上傳，消除首次施法卡頓
+    this.pipeline.render(0);
+    this.skills.reset();
+    this.avatar.reset();
+    this.camera.reset(this.level.playerStartYaw);
 
     if (this.debugMode && this.debug) {
       this.setupDebugGui(this.debug);
@@ -285,6 +328,7 @@ export class Game {
     const playerTarget: CombatTarget = {
       id: 'player',
       get position() { return self.player.position; },
+      get velocity() { return self.player.velocity; },
       get alive() { return self.playerHp > 0; },
       radius: 0.42,
       height: 1.25,
@@ -292,6 +336,7 @@ export class Game {
     const oppTarget: CombatTarget = {
       id: 'opponent',
       get position() { return self.opponent.position; },
+      get velocity() { return self.opponent.mover.velocity; },
       get alive() { return self.opponent.alive; },
       radius: 0.42,
       height: 1.25,
@@ -306,6 +351,10 @@ export class Game {
     if (ev.targetId === 'opponent') {
       if (!this.opponent.alive) return;
       this.opponent.takeDamage(ev.amount, ev.knockback, ev.slowSec);
+      if (this.skillDemoWatch && ev.attackerId === 'player' && ev.kind === this.skillDemoWatch.skill) {
+        this.skillDemoWatch.hitCount++;
+        this.skillDemoWatch.totalDamage += ev.amount;
+      }
       this.ultCharge = Math.min(100, this.ultCharge + ev.amount * COMBAT_CONST.ultChargeDamageScale);
       this.damageNumbers.spawn(ev.hitPos, ev.amount, ev.kind, false);
       const hitTrauma = ev.kind === 'earth' ? 0.42 : ev.kind === 'lightning' ? 0.30 : ev.kind === 'ice' ? 0.22 : 0.1;
@@ -453,6 +502,7 @@ export class Game {
       this.frameHook?.(realDt);
       this.camera.update(realDt, this.look, this.avatar.root.position);
       this.skills.update(gameDt, realDt, this.time.elapsed, this.input, this.endDelayTimer < 0);
+      this.updateSkillDemoWatch(gameDt);
       this.damageNumbers.update(realDt, this.camera.camera);
       this.syncHud();
     } else if (this.state === 'title' || this.state === 'loading') {
@@ -469,16 +519,25 @@ export class Game {
     this.input.endFrame();
   };
 
+  /** 全畫面元素閃光：雷龍峰值限制於 0.35–0.45（≤0.15s）、隕石 ≤0.40（≤0.20s），避免洗白畫面 */
   private triggerScreenFlash(intensity: number, kind: 'lightning' | 'earth'): void {
-    this.screenFlashAlpha = Math.max(this.screenFlashAlpha, Math.min(0.95, intensity));
+    const cap = kind === 'lightning' ? 0.45 : 0.40;
+    const dur = kind === 'lightning' ? 0.14 : 0.18;
+    const clamped = Math.min(cap, Math.max(0, intensity));
+    this.screenFlashPeak = Math.max(this.screenFlashAlpha, clamped);
+    this.screenFlashAlpha = this.screenFlashPeak;
+    this.screenFlashAge = 0;
+    this.screenFlashDuration = dur;
     this.screenFlashEl.className = `screen-flash ${kind}`;
     this.screenFlashEl.style.opacity = this.screenFlashAlpha.toFixed(3);
   }
 
   private updateScreenFlash(realDt: number): void {
-    if (this.screenFlashAlpha <= 0.004) return;
-    this.screenFlashAlpha *= Math.exp(-realDt * 8.2);
-    if (this.screenFlashAlpha <= 0.004) this.screenFlashAlpha = 0;
+    if (this.screenFlashAlpha <= 0.002) return;
+    this.screenFlashAge += realDt;
+    const t = Math.min(1, this.screenFlashAge / Math.max(0.05, this.screenFlashDuration));
+    this.screenFlashAlpha = t >= 1 ? 0 : this.screenFlashPeak * Math.pow(1 - t, 1.85);
+    if (this.screenFlashAlpha <= 0.002) this.screenFlashAlpha = 0;
     this.screenFlashEl.style.opacity = this.screenFlashAlpha.toFixed(3);
   }
 
@@ -571,6 +630,90 @@ export class Game {
   settingsOverrideDynamicRes(enabled: boolean): void {
     this.pipeline.dynamicRes.enabled = enabled;
     if (!enabled) this.pipeline.dynamicRes.reset();
+  }
+
+  /**
+   * 除錯驗證函式（window.__game.debugSkillDemo）：
+   * 自動將鏡頭與角色對準對手並放招，於招式結算後在 console 印出命中與否與總傷害。
+   */
+  debugSkillDemo(skill: CombatSkillKind): Promise<SkillDemoResult> {
+    if (this.skillDemoWatch) this.finishSkillDemoWatch(this.skillDemoWatch);
+
+    // 若呼叫時處於標題／暫停／結束狀態，先平滑切入戰鬥模擬（不強制 pointerLock 以便 DevTools 操作）
+    if (this.state !== 'playing') {
+      const wasTitleOrEnd = this.state === 'title' || this.state === 'ended' || this.state === 'intro';
+      this.title.hide();
+      this.pause.close();
+      this.matchOverlay.hideAll();
+      this.pipeline.setPixelRatioOverride(null);
+      this.endDelayTimer = -1;
+      this.playerHp = Math.max(1, this.playerHp);
+      this.state = 'playing';
+      this.hud.setVisible(true);
+      this.player.controlsEnabled = true;
+      if (wasTitleOrEnd) this.opponent.aiEnabled = false;
+      this.time.resetClock();
+    }
+    if (!this.opponent.alive) {
+      this.opponent.reset(this.level.opponentStart, this.player.position);
+      this.opponent.aiEnabled = false;
+    }
+
+    // 自動以預設過肩俯角對準對手方位，完整驗證瞄準輔助與落點命中
+    const pPos = this.player.position;
+    const oPos = this.opponent.position;
+    const yawToOpp = Math.atan2(-(oPos.x - pPos.x), -(oPos.z - pPos.z));
+    this.player.faceYaw(yawToOpp);
+    this.camera.reset(yawToOpp);
+    this.camera.update(0, { x: 0, y: 0 }, this.avatar.root.position);
+    this.camera.camera.updateMatrixWorld(true);
+
+    const hpBefore = this.opponent.hp;
+    const dist = Math.hypot(oPos.x - pPos.x, oPos.z - pPos.z);
+    const aim = this.skills.castDemoSkill(skill);
+    this.syncHud();
+
+    const watchSec = skill === 'earth' ? 2.6 : skill === 'fire' ? 2.8 : skill === 'lightning' ? 2.0 : 1.7;
+    return new Promise<SkillDemoResult>((resolve) => {
+      this.skillDemoWatch = {
+        skill,
+        hpBefore,
+        hitCount: 0,
+        totalDamage: 0,
+        aimLocked: Boolean(aim.locked),
+        distance: Number(dist.toFixed(2)),
+        remainingSec: watchSec,
+        resolve,
+      };
+    });
+  }
+
+  private updateSkillDemoWatch(gameDt: number): void {
+    const w = this.skillDemoWatch;
+    if (!w) return;
+    w.remainingSec -= Math.max(0, gameDt);
+    if (w.remainingSec <= 0 || !this.opponent.alive) {
+      this.finishSkillDemoWatch(w);
+    }
+  }
+
+  private finishSkillDemoWatch(w: SkillDemoWatch): void {
+    if (this.skillDemoWatch === w) this.skillDemoWatch = null;
+    const res: SkillDemoResult = {
+      skill: w.skill,
+      hit: w.totalDamage > 0,
+      hitCount: w.hitCount,
+      totalDamage: w.totalDamage,
+      hpBefore: w.hpBefore,
+      hpAfter: this.opponent.hp,
+      aimLocked: w.aimLocked,
+      distance: w.distance,
+    };
+    console.log(
+      `[debugSkillDemo] skill=${res.skill} | 命中: ${res.hit ? '是' : '否'} | 傷害: ${res.totalDamage} (${res.hitCount} 次) | 對手 HP: ${res.hpBefore} -> ${res.hpAfter} | 瞄準鎖定: ${res.aimLocked} | 距離: ${res.distance}m`,
+      res,
+    );
+    w.resolve(res);
   }
 
   /**
