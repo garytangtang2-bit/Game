@@ -45,10 +45,10 @@ The owner chose the 00GameDevs library as THE visual standard ("it matches exact
      - 事件：`onStomp(footPos)`、`onImpact(kind, pos, radius)`、`onStateChange(from, to)`，畀動畫 agent 之後接塵土同鏡頭震動。
    - 移動慢而重：步行約 2.2 m/s，轉身有慣性；唔可以閃避。
 3. **攻擊招式**（每招有清晰預警，玩家睇得出要閃）：
-   - **重拳砸地**：舉拳 1.0 s（拳頭符文越來越光＋地面紅色預警圈），砸落半徑 6 m 衝擊波＋地面裂紋＋破壞附近建築（用 `level.destruction.explode`）。
+   - **重拳砸地**：舉拳 1.0 s（拳頭符文越來越光＋地面紅色預警圈），砸落半徑 6 m 衝擊波＋破壞附近建築（用 `level.destruction.explode`）＋真實地形裂縫：呼叫 `level.terrain.deformer.stamp('fissure', …)`（T9h 已做好，見 src/arena/terrain/TerrainDeformer.ts，只呼叫唔好改）。
    - **掃擊**：手臂水平掃 120°，預警 0.8 s。
    - **岩石投擲**：由地面撬起一大塊岩石掟向玩家（預警：岩石發光＋落點預警圈），落地爆碎。對付喺空中飛嘅玩家。
-   - **核心光束**：胸口核心蓄力 1.5 s 後射出橙金光束，慢慢追蹤玩家 2 s，掃過嘅建築會碎。
+   - **核心光束**：胸口核心蓄力 1.5 s 後射出光束（特效用 `BossVfx.coreBeam` 即 standalone/dark-annihilation-beam），慢慢追蹤玩家 2 s，掃過嘅建築會碎。
    - 招式按距離同玩家高度揀；同一招最少隔 6 s。
 4. **部位破壞**：
    - 每個手臂有獨立耐久；打爆一隻手臂，嗰隻手臂嘅岩石變 Rapier 動態碎片跌落（用 destruction 系統類似嘅物件池或者自己嘅池），Boss 失去相關招式。
@@ -65,12 +65,12 @@ The owner chose the 00GameDevs library as THE visual standard ("it matches exact
    - 更新 `window.__game.debugSkillDemo` 同新增 `window.__game.debugBoss(action: 'smash'|'sweep'|'throw'|'beam'|'idle')` 測試招式。
 
 ## 效能
-- 中畫質全場景 ≥ 50 fps（MacBook Air M1），draw calls < 400，三角形 < 1.5M。
+- 中畫質全場景 ≥ 50 fps（MacBook Air M1）；而家場景約 78 萬三角形、173 draw calls，Boss 加埋之後要 < 90 萬三角形、< 250 draw calls。用 `window.__game.debugPerf()` 量度。
 - 所有特效用物件池、開局預熱 shader；招式同死亡崩塌期間唔可以有 > 33 ms 嘅幀。
 
 ## 檔案分工
-- 你可以改：src/gameplay/**、src/Game.ts、src/ui/UiState.ts（只加欄位；src/ui/ 其他檔只限令現有 HUD 繼續編譯）、src/skills/**（只限需要接 Boss 命中嘅地方）、可以開 src/gameplay/boss/。
-- **唔好改**：src/arena/**、src/render/**。只用佢哋現有 API。
+- 你可以改：src/gameplay/**（新開 src/gameplay/boss/）、src/Game.ts（另一個 agent 可能都改緊少少接駁：每次改之前重新讀檔，只改你需要嘅行）、src/ui/UiState.ts（只加欄位）、src/ui/EnemyMarker.ts（令頭頂標記、腳下光圈、畫面外箭咀跟 Boss，按 Boss 體型放大）、src/vfx/BossVfx.ts。
+- **唔好改**：src/skills/**、src/vfx/**（BossVfx.ts 除外）、src/arena/**、src/render/**。另一個 agent（T9d2 大招儲能）而家改緊 src/skills 同 src/vfx。Boss 要實作現有對手俾技能同普攻用嘅受擊介面（位置、碰撞半徑／部位、受傷），令技能唔使改都打得中佢。
 
 ## 規則
 - 唔准 git commit、git push；唔准下載任何嘢；所有貼圖程序化生成。
