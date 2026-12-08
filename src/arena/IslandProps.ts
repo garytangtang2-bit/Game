@@ -3,6 +3,7 @@ import {
   Matrix4, MeshStandardMaterial, Quaternion, Vector3,
 } from 'three';
 import { islandEdgeRadius, sampleIslandHeight, stonePathFactor } from './islandGeo';
+import { buildPlazaSlabs } from './PlazaSlabs';
 
 export interface PropExclusion {
   readonly x: number;
@@ -121,6 +122,7 @@ export function buildIslandProps(exclusions: readonly PropExclusion[]): Group {
   group.add(rocks);
 
   addTreesAndFlowers(group, rand, exclusions);
+  group.add(buildPlazaSlabs(rand));
   return group;
 }
 

@@ -22,8 +22,8 @@ interface MemoryInfo {
   usedJSHeapSize: number;
 }
 
-/** 效能預算（超過即標紅：M1 中畫質 draw call < 150、三角形 < 30 萬） */
-const BUDGET = { drawCalls: 150, triangles: 300_000, activeBodies: 200 } as const;
+/** 效能預算（超過即標紅：M1 中畫質 draw call < 150、三角形 < 30 萬、動態碎片上限 800） */
+const BUDGET = { drawCalls: 150, triangles: 300_000, activeBodies: 800 } as const;
 
 /**
  * 除錯面板：按 ` 開關，正式版預設隱藏。

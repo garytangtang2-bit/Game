@@ -1,5 +1,5 @@
 import {
-  Color, DodecahedronGeometry, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector3,
+  Color, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector3,
 } from 'three';
 import type { CloudTuning } from './tuning';
 
@@ -52,7 +52,7 @@ export class CloudSea {
   private readonly materials: ShaderMaterial[] = [];
   private readonly layers: Mesh[] = [];
   private readonly geometry: PlaneGeometry;
-  private readonly skyCloudGeo: DodecahedronGeometry;
+  private readonly skyCloudGeo: PlaneGeometry;
   private readonly skyCloudMat: ShaderMaterial;
   private readonly skyClouds: InstancedMesh;
   private readonly cloudSpecs: SkyCloudSpec[];
@@ -81,12 +81,13 @@ export class CloudSea {
       this.group.add(mesh);
     }
 
-    // 3 層高空與地平線立體低多邊形夕陽雲（受夕陽照出暖金邊緣）
+    // 3 層高空與地平線柔邊蓬鬆 billboard 夕陽雲（受夕陽照出暖金邊緣）
     this.cloudSpecs = buildSkyCloudSpecs();
-    this.skyCloudGeo = new DodecahedronGeometry(1, 0);
+    this.skyCloudGeo = new PlaneGeometry(2.6, 1.4, 1, 1);
     this.skyCloudMat = this.createSkyCloudMaterial(tuning, sunDir);
     this.skyClouds = new InstancedMesh(this.skyCloudGeo, this.skyCloudMat, this.cloudSpecs.length);
     this.skyClouds.frustumCulled = false;
+    this.skyClouds.renderOrder = 1;
     this.skyClouds.name = 'skyClouds';
     this.updateSkyClouds(0);
     this.group.add(this.skyClouds);
@@ -183,6 +184,7 @@ void main() {
       name: 'SkyClouds',
       transparent: true,
       depthWrite: false,
+      side: DoubleSide,
       fog: false,
       uniforms: {
         uSunDir: { value: sunDir.clone().normalize() },
@@ -190,32 +192,58 @@ void main() {
         uColorLow: { value: new Color(tuning.colorLow) },
       },
       vertexShader: /* glsl */ `
-varying vec3 vNormalW;
-varying vec3 vWorldPos;
+varying vec2 vUv;
+varying vec3 vCenterW;
+varying float vSeed;
 void main() {
-  vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
-  vWorldPos = wp.xyz;
-  vNormalW = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
-  gl_Position = projectionMatrix * viewMatrix * wp;
+  vUv = uv;
+  // 由 instanceMatrix 取出中心與縮放（僅平移 + 縮放），在視圖空間展開為 billboard
+  vec4 centerW = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+  vCenterW = centerW.xyz;
+  float sx = length(vec3(instanceMatrix[0].xyz));
+  float sy = length(vec3(instanceMatrix[1].xyz));
+  vSeed = fract(sin(dot(centerW.xz, vec2(12.9898, 78.233))) * 43758.5453);
+  vec4 centerV = viewMatrix * centerW;
+  centerV.xy += position.xy * vec2(sx, sy);
+  gl_Position = projectionMatrix * centerV;
 }`,
       fragmentShader: /* glsl */ `
 uniform vec3 uSunDir;
 uniform vec3 uColorHigh;
 uniform vec3 uColorLow;
-varying vec3 vNormalW;
-varying vec3 vWorldPos;
+varying vec2 vUv;
+varying vec3 vCenterW;
+varying float vSeed;
+
+// 柔和圓形雲瓣
+float puff(vec2 p, vec2 c, vec2 r) {
+  vec2 d = (p - c) / r;
+  return smoothstep(1.0, 0.15, dot(d, d));
+}
+
 void main() {
-  vec3 n = normalize(vNormalW);
-  vec3 s = normalize(uSunDir);
-  vec3 v = normalize(cameraPosition - vWorldPos);
-  // 頂面受暖粉光照，底部偏淡紫；太陽側加上金邊 rim 光暈
-  float ndl = dot(n, s) * 0.5 + 0.5;
-  float top = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-  float fresnel = pow(1.0 - max(dot(n, v), 0.0), 2.4);
-  float sunFacing = pow(max(dot(-v, s), 0.0), 2.5);
-  vec3 base = mix(uColorLow, uColorHigh, mix(top, ndl, 0.55));
-  vec3 goldRim = vec3(1.0, 0.85, 0.58) * (fresnel * (0.45 + 0.85 * sunFacing) + pow(max(dot(n, s), 0.0), 4.0) * 0.35);
-  gl_FragColor = vec4(base + goldRim, 0.86);
+  vec2 p = vUv * 2.0 - 1.0;
+  float flip = vSeed > 0.5 ? 1.0 : -1.0;
+  // 5 個重疊柔邊雲瓣組成蓬鬆積雲輪廓
+  float d = 0.0;
+  d = max(d, puff(p, vec2(0.0, -0.05), vec2(0.58, 0.54)));
+  d = max(d, puff(p, vec2(-0.46 * flip, -0.16), vec2(0.42, 0.40)));
+  d = max(d, puff(p, vec2(0.48 * flip, -0.18), vec2(0.44, 0.38)));
+  d = max(d, puff(p, vec2(-0.22 * flip, 0.24), vec2(0.38, 0.42)));
+  d = max(d, puff(p, vec2(0.24 * flip, 0.18), vec2(0.36, 0.38)));
+  // 底部略為平整、邊緣再加微弱波紋
+  float ripple = 0.06 * sin(p.x * 7.0 + vSeed * 12.0) * cos(p.y * 6.0);
+  float alpha = smoothstep(0.08, 0.72, d + ripple) * smoothstep(-0.92, -0.35, p.y);
+  if (alpha < 0.015) discard;
+
+  vec3 viewDir = normalize(vCenterW - cameraPosition);
+  float sunAlign = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 2.4);
+  float topGrad = smoothstep(-0.55, 0.65, p.y);
+  // 雲邊透光（alpha 中段最亮，形成蓬鬆夕陽金邊）
+  float rim = smoothstep(0.08, 0.42, alpha) * (1.0 - smoothstep(0.42, 0.92, alpha));
+  vec3 base = mix(uColorLow * 1.12, uColorHigh, topGrad * 0.78 + 0.15);
+  vec3 goldEdge = vec3(1.0, 0.86, 0.56) * (rim * (0.65 + 1.15 * sunAlign) + topGrad * sunAlign * 0.42);
+  gl_FragColor = vec4(base + goldEdge, alpha * 0.78);
 }`,
     });
   }

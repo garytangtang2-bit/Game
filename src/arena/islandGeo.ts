@@ -59,9 +59,10 @@ export function sampleIslandHeight(x: number, z: number): number {
   return centerDome + hills + cliffDrop;
 }
 
-const COL_STONE_CENTER = new Color('#b5adb8');
-const COL_STONE_RING = new Color('#968f9c');
-const COL_PATH_STONE = new Color('#9e959c');
+const COL_STONE_CENTER = new Color('#776d82');
+const COL_STONE_RING = new Color('#5e5669');
+const COL_STONE_MOSS = new Color('#527a3e');
+const COL_PATH_STONE = new Color('#8c8396');
 const COL_GRASS_DEEP = new Color('#4c8532');
 const COL_GRASS_FRESH = new Color('#77ad3d');
 const COL_GRASS_GOLD = new Color('#b8bd48');
@@ -74,8 +75,12 @@ function sampleSurfaceColor(x: number, z: number, y: number, out: Color): void {
   const edge = islandEdgeRadius(angle);
   const t = r / edge;
 
-  if (r < 13.5) {
-    out.copy(COL_STONE_CENTER).lerp(COL_STONE_RING, r / 13.5);
+  if (r < 14.5) {
+    // 廣場底層為深灰紫石縫色，外緣滲入青苔綠
+    const grain = 0.5 + 0.5 * Math.sin(x * 0.9 + Math.cos(z * 0.8) * 1.4);
+    out.copy(COL_STONE_CENTER).lerp(COL_STONE_RING, 0.35 + grain * 0.45);
+    const mossRim = smoothstep(9.8, 14.2, r) * (0.45 + 0.55 * Math.sin(angle * 7 + x * 0.4));
+    out.lerp(COL_STONE_MOSS, mossRim * 0.65);
     return;
   }
 

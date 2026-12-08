@@ -11,6 +11,11 @@ export interface DebugGuiCallbacks {
   onBloomChange: () => void;
   onCloudsChange: () => void;
   onTestShake: () => void;
+  onResetBuildings: () => void;
+}
+
+export interface DebugGuiHandle {
+  setDynamicBodyCount: (n: number) => void;
 }
 
 /**
@@ -22,7 +27,7 @@ export function setupArenaDebugGui(
   tuning: ArenaTuning,
   settings: Settings,
   cb: DebugGuiCallbacks,
-): void {
+): DebugGuiHandle {
   // ── 系統與效能 ──
   const sys = gui.addFolder('系統');
   const sysParams = {
@@ -90,4 +95,24 @@ export function setupArenaDebugGui(
   cl.add(tuning.clouds, 'speed', 0, 3, 0.05).name('飄移速度').onChange(cb.onCloudsChange);
   cl.add(tuning.clouds, 'height', -40, -2, 0.5).name('雲海高度').onChange(cb.onCloudsChange);
   cl.close();
+
+  // ── 破壞系統 ──
+  const ds = gui.addFolder('破壞系統');
+  const d = tuning.destruction;
+  const dsState = { dynamicBodies: 0, resetBuildings: cb.onResetBuildings };
+  ds.add(d, 'maxDebris', 100, 1200, 20).name('碎片上限');
+  ds.add(d, 'fadeDelay', 2, 16, 0.5).name('淡出時間 (s)');
+  ds.add(d, 'explosionForce', 5, 45, 1).name('爆炸力度');
+  ds.add(d, 'supportCheck').name('支撐檢查');
+  const bodyCtrl = ds.add(dsState, 'dynamicBodies').name('動態剛體數').disable();
+  ds.add(dsState, 'resetBuildings').name('重置全部建築');
+
+  return {
+    setDynamicBodyCount: (n: number) => {
+      if (dsState.dynamicBodies !== n) {
+        dsState.dynamicBodies = n;
+        bodyCtrl.updateDisplay();
+      }
+    },
+  };
 }

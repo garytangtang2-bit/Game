@@ -3,15 +3,17 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { QualityLevel } from '../render/Quality';
 import { ArenaTerrain, BUILDING_SLOTS, type BuildingSlot } from './ArenaTerrain';
 import { CloudSea } from './CloudSea';
+import { DestructionSystem } from './destruction/DestructionSystem';
 import { sampleIslandHeight } from './islandGeo';
 import type { ArenaTuning } from './tuning';
 
 /**
- * 浮空島競技場關卡容器：管理主浮空島、遠景小島、建築佔位與夕陽雲海。
+ * 浮空島競技場關卡容器：管理主浮空島、遠景小島、可破壞建築與夕陽雲海。
  */
 export class ArenaLevel {
   readonly terrain: ArenaTerrain;
   readonly cloudSea: CloudSea;
+  readonly destruction: DestructionSystem;
   readonly playerStart: Vector3;
   readonly playerStartYaw = 0;
   /** 對手法師出生點（浮空島另一側，面向主角） */
@@ -30,7 +32,9 @@ export class ArenaLevel {
     this.opponentStart = new Vector3(0, sampleIslandHeight(0, -14), -14);
     this.terrain = new ArenaTerrain(physics, sunDir);
     this.cloudSea = new CloudSea(tuning.clouds, sunDir);
+    this.destruction = new DestructionSystem(physics, tuning.destruction);
     scene.add(this.terrain.group);
+    scene.add(this.destruction.group);
     scene.add(this.cloudSea.group);
   }
 
@@ -47,13 +51,15 @@ export class ArenaLevel {
   update(dt: number, elapsed: number): void {
     this.cloudSea.update(dt);
     this.terrain.update(dt, elapsed);
+    this.destruction.update(dt);
   }
 
   reset(): void {
-    // T2 加入可破壞建築後於此重建建築
+    this.destruction.reset();
   }
 
   dispose(): void {
+    this.destruction.dispose();
     this.cloudSea.dispose();
     this.terrain.dispose();
   }

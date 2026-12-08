@@ -1,3 +1,5 @@
+import type { DestructionTuning } from './destruction/types';
+
 /**
  * 競技場與移動調參預設值（?debug 面板即時修改並可匯出 JSON）。
  */
@@ -79,6 +81,7 @@ export interface ArenaTuning {
   fog: FogTuning;
   bloom: BloomTuning;
   clouds: CloudTuning;
+  destruction: DestructionTuning;
 }
 
 /** T1 預設調參值 */
@@ -131,6 +134,12 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
     speed: 0.45,
     height: -18,
   },
+  destruction: {
+    maxDebris: 800,
+    fadeDelay: 8,
+    explosionForce: 18,
+    supportCheck: true,
+  },
 };
 
 /** 複製一份可修改的調參物件 */
@@ -141,6 +150,7 @@ export function createTuning(): ArenaTuning {
     fog: { ...DEFAULT_TUNING.fog },
     bloom: { ...DEFAULT_TUNING.bloom },
     clouds: { ...DEFAULT_TUNING.clouds },
+    destruction: { ...DEFAULT_TUNING.destruction },
   };
 }
 

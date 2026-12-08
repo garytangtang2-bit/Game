@@ -1,7 +1,8 @@
-import { Scene } from 'three';
+import { Scene, Vector3 } from 'three';
 import { ArenaLevel } from './arena/ArenaLevel';
-import { setupArenaDebugGui } from './arena/debugGui';
+import { setupArenaDebugGui, type DebugGuiHandle } from './arena/debugGui';
 import { createTuning, type ArenaTuning } from './arena/tuning';
+import { CollisionGroups } from './physics/Groups';
 import type { GameBus } from './core/Events';
 import { Input } from './core/Input';
 import type { Settings } from './core/Settings';
@@ -47,6 +48,11 @@ export class Game {
   frameHook: FrameHook | null = null;
 
   private readonly look = { x: 0, y: 0 };
+  private readonly rayOrigin = new Vector3();
+  private readonly rayDir = new Vector3();
+  private readonly hitPoint = new Vector3();
+  private readonly sliceEnd = new Vector3();
+  private debugGui: DebugGuiHandle | null = null;
   private titleAngle = 0;
   private physicsDebug = false;
   private frameMsAcc = 0;
@@ -259,6 +265,7 @@ export class Game {
 
     if (simulating) {
       this.input.consumeLook(this.look);
+      if (this.debugMode) this.handleDebugDestructionInput();
       this.frameHook?.(realDt);
       this.camera.update(realDt, this.look, this.avatar.root.position);
       this.hud.update(
@@ -305,13 +312,15 @@ export class Game {
     }
     if (!this.debug || !this.debug.isVisible) return;
     const s = this.pipeline.stats;
+    const activeBodies = this.physics.countActiveBodies();
+    this.debugGui?.setDynamicBodyCount(activeBodies);
     this.debug.update(realDt, {
       fps: 1000 / this.frameMsAvg,
       frameMsAvg: this.frameMsAvg,
       frameMsMax: this.frameMsPeak,
       drawCalls: s.drawCalls,
       triangles: s.triangles,
-      activeBodies: this.physics.countActiveBodies(),
+      activeBodies,
       totalBodies: this.physics.bodyCount,
       geometries: s.geometries,
       textures: s.textures,
@@ -323,8 +332,38 @@ export class Game {
     });
   }
 
+  /** ?debug 測試破壞：左鍵向準星射測試炸彈 explode(r=3)，右鍵由主角前方切一條 15 m 直線 slice */
+  private handleDebugDestructionInput(): void {
+    const force = this.tuning.destruction.explosionForce;
+    if (this.input.consumePress('light')) {
+      const cam = this.camera.camera;
+      cam.getWorldPosition(this.rayOrigin);
+      cam.getWorldDirection(this.rayDir);
+      const ray = new this.physics.R.Ray(
+        { x: this.rayOrigin.x, y: this.rayOrigin.y, z: this.rayOrigin.z },
+        { x: this.rayDir.x, y: this.rayDir.y, z: this.rayDir.z },
+      );
+      const hit = this.physics.world.castRay(ray, 90, true, undefined, CollisionGroups.cameraQuery);
+      const dist = hit ? hit.timeOfImpact : 42;
+      this.hitPoint.copy(this.rayOrigin).addScaledVector(this.rayDir, dist);
+      const n = this.level.destruction.explode(this.hitPoint, 3.0, force);
+      if (n > 0) this.camera.addTrauma(0.32);
+    }
+    if (this.input.consumePress('heavy')) {
+      const cam = this.camera.camera;
+      cam.getWorldDirection(this.rayDir);
+      this.rayDir.y = 0;
+      if (this.rayDir.lengthSq() < 0.001) this.rayDir.set(0, 0, -1);
+      else this.rayDir.normalize();
+      this.rayOrigin.copy(this.player.position).add(new Vector3(0, 1.2, 0)).addScaledVector(this.rayDir, 1.2);
+      this.sliceEnd.copy(this.rayOrigin).addScaledVector(this.rayDir, 15);
+      const n = this.level.destruction.slice(this.rayOrigin, this.sliceEnd, 2.4, force * 0.9);
+      if (n > 0) this.camera.addTrauma(0.38);
+    }
+  }
+
   private setupDebugGui(panel: DebugPanel): void {
-    setupArenaDebugGui(panel.gui, this.tuning, this.settings, {
+    this.debugGui = setupArenaDebugGui(panel.gui, this.tuning, this.settings, {
       onQualityChange: (v) => {
         this.settings.quality = v;
         this.bus.emit('settings:changed', { settings: this.settings, key: 'quality' });
@@ -347,6 +386,7 @@ export class Game {
       onBloomChange: () => this.pipeline.applyBloomTuning(this.tuning.bloom),
       onCloudsChange: () => this.level.applyTuning(this.tuning, this.atmosphere.sunDirection),
       onTestShake: () => this.camera.addTrauma(0.6),
+      onResetBuildings: () => this.level.destruction.reset(),
     });
   }
 

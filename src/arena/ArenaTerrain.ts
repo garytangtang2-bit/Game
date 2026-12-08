@@ -1,10 +1,11 @@
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial, type Vector3 } from 'three';
+import { Group, Mesh, MeshStandardMaterial, type Vector3 } from 'three';
 import { CollisionGroups } from '../physics/Groups';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { QualityLevel } from '../render/Quality';
+import { DESTRUCTIBLE_FOOTPRINTS } from './destruction/arenaBuildings';
 import { DistantIslands } from './DistantIslands';
 import { GrassField } from './GrassField';
-import { buildMainIslandGeometries, sampleIslandHeight } from './islandGeo';
+import { buildMainIslandGeometries } from './islandGeo';
 import { buildIslandProps, type PropExclusion } from './IslandProps';
 
 /** T2 建築位置預留規格（塔／城牆） */
@@ -70,59 +71,18 @@ export class ArenaTerrain {
     }
     collisionGeometry.dispose();
 
-    // 3) 建築位置佔位（改為低調中性灰石色，避免搶眼）
-    this.buildPlaceholderSlots(physics);
-
-    // 4) 島上環境道具（石板路、石頭、樹、灌木、花叢）與風吹草叢
+    // 3) 島上環境道具（石板路、石頭、樹、灌木、花叢）與風吹草叢（避開可破壞建築）
     const exclusions: PropExclusion[] = [
-      { x: 0, z: 0, radius: 13.5 },
-      ...BUILDING_SLOTS.map((s) => ({
-        x: s.x,
-        z: s.z,
-        radius: Math.max(s.size[0], s.size[2]) * 0.65 + 1.5,
-      })),
+      { x: 0, z: 0, radius: 13.8 },
+      ...DESTRUCTIBLE_FOOTPRINTS.map((f) => ({ x: f.x, z: f.z, radius: f.radius })),
     ];
     this.group.add(buildIslandProps(exclusions));
     this.grass = new GrassField(exclusions, sunDir);
     this.group.add(this.grass.mesh);
 
-    // 5) 遠景浮空島群與流動瀑布
+    // 4) 遠景浮空島群與流動瀑布
     this.distant = new DistantIslands(sunDir);
     this.group.add(this.distant.group);
-  }
-
-  private buildPlaceholderSlots(physics: PhysicsWorld): void {
-    const towerMat = new MeshStandardMaterial({ color: '#8d8994', flatShading: true, roughness: 0.88, metalness: 0.04 });
-    const wallMat = new MeshStandardMaterial({ color: '#7f7b87', flatShading: true, roughness: 0.9, metalness: 0.04 });
-    const capMat = new MeshStandardMaterial({ color: '#6b6773', flatShading: true, roughness: 0.86, metalness: 0.05 });
-
-    for (const slot of BUILDING_SLOTS) {
-      const [w, h, d] = slot.size;
-      const groundY = sampleIslandHeight(slot.x, slot.z);
-      const mesh = new Mesh(new BoxGeometry(w, h, d), slot.kind === 'tower' ? towerMat : wallMat);
-      mesh.position.set(slot.x, groundY + h * 0.5 - 0.5, slot.z);
-      mesh.rotation.y = slot.yaw;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.name = `slot_${slot.id}`;
-
-      const cap = new Mesh(new BoxGeometry(w + 0.3, 0.45, d + 0.3), capMat);
-      cap.position.y = h * 0.5 + 0.18;
-      cap.castShadow = true;
-      cap.receiveShadow = true;
-      mesh.add(cap);
-      this.group.add(mesh);
-
-      const body = physics.world.createRigidBody(
-        physics.R.RigidBodyDesc.fixed()
-          .setTranslation(slot.x, groundY + h * 0.5 - 0.5, slot.z)
-          .setRotation({ x: 0, y: Math.sin(slot.yaw * 0.5), z: 0, w: Math.cos(slot.yaw * 0.5) }),
-      );
-      physics.world.createCollider(
-        physics.R.ColliderDesc.cuboid(w * 0.5, h * 0.5, d * 0.5).setCollisionGroups(CollisionGroups.structure),
-        body,
-      );
-    }
   }
 
   applyQuality(level: QualityLevel): void {
