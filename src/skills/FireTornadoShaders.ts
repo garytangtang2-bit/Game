@@ -54,27 +54,31 @@ float fbm(vec2 p) {
 }
 
 void main() {
-  // 螺旋 UV 滾動：模擬高速旋轉上升火焰帶與黑紅焦邊火舌
-  vec2 suv = vec2(vUv.x * 4.5 + vUv.y * 2.8 - uTime * 2.3, vUv.y * 4.0 - uTime * 4.2);
-  float n1 = fbm(suv);
-  float n2 = fbm(suv * 2.1 + vec2(3.7, -uTime * 2.8));
-  float flame = n1 * 0.62 + n2 * 0.48;
-  float edgeFade = smoothstep(0.0, 0.12, vHeight) * smoothstep(1.0, 0.70, vHeight);
-  // 內核較飽滿不透明、外層呈撕裂火舌
-  float cutLow = 0.20 + uLayer * 0.14;
-  float cut = smoothstep(cutLow, cutLow + 0.36, flame) * edgeFade;
+  // 域扭曲（domain-warped）高頻螺旋火舌噪聲：營造翻捲撕裂火焰舌尖與白熱內絲
+  vec2 suv = vec2(vUv.x * 5.2 + vUv.y * 3.2 - uTime * 2.6, vUv.y * 4.6 - uTime * 4.8);
+  vec2 warp = vec2(fbm(suv + vec2(1.4, -uTime * 1.6)), fbm(suv * 1.35 + vec2(5.2, uTime * 1.4)));
+  float n1 = fbm(suv + warp * 1.15);
+  float n2 = fbm(suv * 2.6 + warp * 0.8 + vec2(3.7, -uTime * 3.8));
+  // 尖銳火舌絲條細節
+  float tongues = smoothstep(0.32, 0.86, n2) * 0.55 + n1 * 0.65;
+  float edgeFade = smoothstep(0.0, 0.10, vHeight) * smoothstep(1.0, 0.66, vHeight);
+  float cutLow = 0.22 + uLayer * 0.15;
+  float cut = smoothstep(cutLow, cutLow + 0.32, tongues) * edgeFade;
   if (cut < 0.03) discard;
 
-  // 目標圖配色：邊緣黑紅焦色 → 深橙紅外焰 → 飽和橙紅中層 → 中心白熱（控制 HDR 防 Bloom 過曝變白）
-  vec3 cChar = vec3(0.16, 0.02, 0.01);
-  vec3 cDark = vec3(0.88, 0.13, 0.02);
-  vec3 cMid = vec3(1.42, 0.38, 0.04);
-  vec3 cCore = vec3(1.78, 1.32, 0.52);
-  float heat = clamp(flame * 1.18 - vHeight * 0.24 - uLayer * 0.28, 0.0, 1.0);
-  vec3 col = mix(cChar, cDark, smoothstep(0.05, 0.28, heat));
-  col = mix(col, cMid, smoothstep(0.28, 0.64, heat));
-  col = mix(col, cCore, smoothstep(0.66, 0.95, heat));
-  float alpha = clamp(cut * uOpacity, 0.0, 0.94);
+  // 目標圖配色：焦暗紅邊 → 濃烈深橙紅 → 炙熱亮橙金 → 白黃核心火絲
+  vec3 cChar = vec3(0.18, 0.02, 0.01);
+  vec3 cDark = vec3(0.95, 0.14, 0.02);
+  vec3 cMid = vec3(1.58, 0.46, 0.04);
+  vec3 cCore = vec3(2.05, 1.56, 0.62);
+  float heat = clamp(tongues * 1.24 - vHeight * 0.22 - uLayer * 0.26, 0.0, 1.0);
+  vec3 col = mix(cChar, cDark, smoothstep(0.04, 0.26, heat));
+  col = mix(col, cMid, smoothstep(0.26, 0.62, heat));
+  col = mix(col, cCore, smoothstep(0.64, 0.94, heat));
+  // 細亮火花絲點綴高溫波峰
+  float filament = smoothstep(0.78, 0.96, n2) * (1.0 - uLayer * 0.4);
+  col += vec3(1.6, 1.2, 0.45) * filament * 0.55;
+  float alpha = clamp(cut * uOpacity, 0.0, 0.95);
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -86,13 +90,16 @@ varying vec2 vUv;
 varying float vHeight;
 
 void main() {
-  // 細長暖金氣流絲帶，只作外圍高速旋轉點綴，不搶主體橙紅
-  float band = fract(vUv.y * 4.2 + vUv.x * 2.0 - uTime * 2.9);
-  float streak = smoothstep(0.04, 0.11, band) * smoothstep(0.20, 0.12, band);
-  float fade = smoothstep(0.04, 0.18, vHeight) * smoothstep(1.0, 0.78, vHeight);
+  // 目標圖外圍高速旋捲的亮白金氣流弧線（雙層錯開螺旋帶）
+  float b1 = fract(vUv.y * 4.5 + vUv.x * 2.0 - uTime * 3.4);
+  float b2 = fract(vUv.y * 7.2 + vUv.x * 3.0 - uTime * 4.6 + 0.35);
+  float s1 = smoothstep(0.03, 0.08, b1) * smoothstep(0.15, 0.09, b1);
+  float s2 = smoothstep(0.02, 0.06, b2) * smoothstep(0.11, 0.065, b2) * 0.7;
+  float streak = clamp(s1 + s2, 0.0, 1.0);
+  float fade = smoothstep(0.04, 0.18, vHeight) * smoothstep(1.0, 0.76, vHeight);
   float alpha = streak * fade * uOpacity;
   if (alpha < 0.02) discard;
-  vec3 col = mix(vec3(1.35, 0.62, 0.18), vec3(1.75, 1.45, 0.92), streak);
+  vec3 col = mix(vec3(1.55, 0.82, 0.28), vec3(2.15, 1.85, 1.25), streak);
   gl_FragColor = vec4(col, alpha);
 }
 `;

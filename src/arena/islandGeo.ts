@@ -59,14 +59,14 @@ export function sampleIslandHeight(x: number, z: number): number {
   return centerDome + hills + cliffDrop;
 }
 
-const COL_STONE_CENTER = new Color('#776d82');
-const COL_STONE_RING = new Color('#5e5669');
-const COL_STONE_MOSS = new Color('#527a3e');
-const COL_PATH_STONE = new Color('#8c8396');
-const COL_GRASS_DEEP = new Color('#4c8532');
-const COL_GRASS_FRESH = new Color('#77ad3d');
-const COL_GRASS_GOLD = new Color('#b8bd48');
-const COL_CLIFF_TOP = new Color('#86746e');
+const COL_STONE_CENTER = new Color('#625a6c');
+const COL_STONE_RING = new Color('#4d574c');
+const COL_STONE_MOSS = new Color('#588042');
+const COL_PATH_STONE = new Color('#8e829c');
+const COL_GRASS_DEEP = new Color('#4e8238');
+const COL_GRASS_FRESH = new Color('#77a646');
+const COL_GRASS_GOLD = new Color('#bfa958');
+const COL_CLIFF_TOP = new Color('#8c7a84');
 
 /** 依半徑、斑塊噪聲與高度計算草地（鮮綠到金黃）、石路與暖灰褐懸崖頂點色 */
 function sampleSurfaceColor(x: number, z: number, y: number, out: Color): void {

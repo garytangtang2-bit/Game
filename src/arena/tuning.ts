@@ -67,6 +67,17 @@ export interface BloomTuning {
   radius: number;
 }
 
+export interface PostTuning {
+  /** 屏幕空間太陽光暈與體積光束開關 */
+  sunGlowEnabled: boolean;
+  /** 太陽光暈強度 */
+  sunGlowIntensity: number;
+  /** 遠景輕微景深柔化開關 */
+  dofEnabled: boolean;
+  /** 遠景景深柔化強度 */
+  dofStrength: number;
+}
+
 export interface CloudTuning {
   colorHigh: string;
   colorLow: string;
@@ -139,6 +150,7 @@ export interface ArenaTuning {
   light: LightTuning;
   fog: FogTuning;
   bloom: BloomTuning;
+  post: PostTuning;
   clouds: CloudTuning;
   destruction: DestructionTuning;
   skills: SkillTuning;
@@ -170,31 +182,37 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
     staminaRegenDelay: 0.35,
   },
   light: {
-    sunElevationDeg: 30,
-    sunAzimuthDeg: 38,
-    sunIntensity: 3.2,
-    sunColor: '#ffd29d',
-    hemiSkyColor: '#e8a8d4',
-    hemiGroundColor: '#3d5634',
-    hemiIntensity: 1.0,
-    envIntensity: 0.65,
-    exposure: 1.05,
+    sunElevationDeg: 15,
+    sunAzimuthDeg: 214,
+    sunIntensity: 3.3,
+    sunColor: '#ffd49c',
+    hemiSkyColor: '#f2a4d8',
+    hemiGroundColor: '#6b5486',
+    hemiIntensity: 1.25,
+    envIntensity: 0.85,
+    exposure: 1.1,
   },
   fog: {
-    density: 0.0014,
-    color: '#d9a4bc',
+    density: 0.0022,
+    color: '#e39ec9',
   },
   bloom: {
-    intensity: 0.55,
-    threshold: 0.92,
-    radius: 0.62,
+    intensity: 0.58,
+    threshold: 0.9,
+    radius: 0.65,
+  },
+  post: {
+    sunGlowEnabled: true,
+    sunGlowIntensity: 0.44,
+    dofEnabled: true,
+    dofStrength: 0.42,
   },
   clouds: {
-    colorHigh: '#ffc4ae',
-    colorLow: '#725992',
-    opacity: 0.78,
+    colorHigh: '#ffb8c6',
+    colorLow: '#7d5a9e',
+    opacity: 0.84,
     speed: 0.45,
-    height: -18,
+    height: -16,
   },
   destruction: {
     maxDebris: 800,
@@ -236,6 +254,7 @@ export function createTuning(): ArenaTuning {
     light: { ...DEFAULT_TUNING.light },
     fog: { ...DEFAULT_TUNING.fog },
     bloom: { ...DEFAULT_TUNING.bloom },
+    post: { ...DEFAULT_TUNING.post },
     clouds: { ...DEFAULT_TUNING.clouds },
     destruction: { ...DEFAULT_TUNING.destruction },
     skills: { ...DEFAULT_TUNING.skills },

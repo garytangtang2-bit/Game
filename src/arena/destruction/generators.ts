@@ -12,21 +12,21 @@ export function createSeededRng(seed: number): () => number {
 
 const tmpColor = new Color();
 
-/** 挑選磚塊材質與微偏移灰紫／青苔色調 */
+/** 挑選磚塊材質與微偏移暖灰紫／青苔色調（提亮避免碎磚在夕陽背光下死黑） */
 export function pickBrickLook(
   rand: () => number,
   isTrim: boolean,
   mossBias: number,
 ): { material: BrickMaterialKind; color: number } {
   if (isTrim) {
-    tmpColor.set('#645c70').offsetHSL((rand() - 0.5) * 0.02, (rand() - 0.5) * 0.04, (rand() - 0.5) * 0.08);
+    tmpColor.set('#8f82a2').offsetHSL((rand() - 0.5) * 0.02, (rand() - 0.5) * 0.04, (rand() - 0.5) * 0.08);
     return { material: 'trim', color: tmpColor.getHex() };
   }
   if (rand() < mossBias) {
-    tmpColor.set('#687d56').offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.06, (rand() - 0.5) * 0.09);
+    tmpColor.set('#7a9462').offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.06, (rand() - 0.5) * 0.09);
     return { material: 'moss', color: tmpColor.getHex() };
   }
-  tmpColor.set('#847992').offsetHSL((rand() - 0.5) * 0.025, (rand() - 0.5) * 0.05, (rand() - 0.5) * 0.11);
+  tmpColor.set('#a89ab8').offsetHSL((rand() - 0.5) * 0.025, (rand() - 0.5) * 0.05, (rand() - 0.5) * 0.11);
   return { material: 'stone', color: tmpColor.getHex() };
 }
 
@@ -59,25 +59,26 @@ export function generateRoundTower(
   const banners: BannerSpec[] = [];
   const waterfalls: TowerWaterfallSpec[] = [];
 
-  const brickH = 0.68;
-  const brickW = 0.78;
-  const brickD = 0.62;
-  const layers = Math.max(16, Math.round(height / brickH));
-  const segs = Math.max(14, Math.round((Math.PI * 2 * radius) / (brickW + 0.04)));
+  const brickH = 0.78;
+  const brickW = 0.88;
+  const brickD = 0.68;
+  const layers = Math.max(13, Math.round(height / brickH));
+  const segs = Math.max(12, Math.round((Math.PI * 2 * radius) / (brickW + 0.05)));
 
   for (let ly = 0; ly < layers; ly++) {
     const isTop = ly === layers - 1;
     const isCornice = ly === layers - 2;
     const r = isCornice || isTop ? radius + 0.18 : radius;
     const stagger = (ly & 1) * (Math.PI / segs);
-    const mossBias = ly < 4 ? 0.36 : 0.16;
+    const mossBias = ly < 4 ? 0.38 : 0.18;
 
     for (let si = 0; si < segs; si++) {
-      // 雉堞頂隔一塊留空
-      if (isTop && (si & 1) === 1) continue;
+      // 雉堞頂隔一塊留空，且加上少許廢墟缺口
+      if (isTop && ((si & 1) === 1 || rand() < 0.2)) continue;
+      if (isCornice && rand() < 0.12) continue;
       // 中高層 4 個方向留拱窗
-      const winBand = (ly >= 6 && ly <= 8) || (ly >= 12 && ly <= 14);
-      if (winBand && (si % Math.max(4, Math.floor(segs / 4)) === 0)) continue;
+      const winBand = (ly >= 5 && ly <= 7) || (ly >= 10 && ly <= 12);
+      if (winBand && (si % Math.max(3, Math.floor(segs / 4)) === 0)) continue;
 
       const ang = (si / segs) * Math.PI * 2 + stagger;
       const jitterR = (rand() - 0.5) * 0.05;

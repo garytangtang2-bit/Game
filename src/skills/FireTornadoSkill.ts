@@ -141,8 +141,8 @@ export class FireTornadoSkill implements SkillEffect {
       inst.root.rotation.y += dt * 4.8;
 
       const fade = Math.min(1, growT * 1.4) * shrink;
-      // 火焰主體保持高不透明度（0.90 / 0.80），氣流帶僅作微弱點綴（0.26）
-      const baseOp = [0.90, 0.80, 0.26, 0.08];
+      // 火焰主體保持高不透明度，強化外圍白金氣流螺旋環
+      const baseOp = [0.92, 0.82, 0.46, 0.1];
       for (let l = 0; l < inst.mats.length; l++) {
         inst.mats[l]!.uniforms['uTime']!.value = elapsed;
         inst.mats[l]!.uniforms['uOpacity']!.value = baseOp[l]! * fade;
@@ -184,23 +184,23 @@ export class FireTornadoSkill implements SkillEffect {
   }
 
   private emitTornadoSparks(origin: Vector3, scaleMul: number): void {
-    for (let k = 0; k < 6; k++) {
+    for (let k = 0; k < 9; k++) {
       const a = Math.random() * Math.PI * 2;
-      const h = Math.random() * 6.2 * Math.max(0.4, scaleMul);
-      const r = (0.55 + h * 0.34 + Math.random() * 0.9) * Math.max(0.45, scaleMul);
+      const h = Math.random() * 6.5 * Math.max(0.4, scaleMul);
+      const r = (0.5 + h * 0.36 + Math.random() * 1.15) * Math.max(0.45, scaleMul);
       const ca = Math.cos(a);
       const sa = Math.sin(a);
-      const col = k === 0 ? SPARK_HOT : k < 4 ? SPARK_MID : SPARK_EMBER;
+      const col = k < 2 ? SPARK_HOT : k < 6 ? SPARK_MID : SPARK_EMBER;
       this.sparks.spawn(
-        origin.x + ca * r, origin.y + 0.2 + h, origin.z + sa * r,
-        -sa * (5.2 + Math.random() * 5.2) + ca * (1.2 + Math.random() * 1.8),
-        2.8 + Math.random() * 4.8,
-        ca * (5.2 + Math.random() * 5.2) + sa * (1.2 + Math.random() * 1.8),
+        origin.x + ca * r, origin.y + 0.18 + h, origin.z + sa * r,
+        -sa * (5.8 + Math.random() * 6.2) + ca * (1.6 + Math.random() * 2.4),
+        3.2 + Math.random() * 5.6,
+        ca * (5.8 + Math.random() * 6.2) + sa * (1.6 + Math.random() * 2.4),
         col,
-        0.22 + Math.random() * 0.32,
-        0.48 + Math.random() * 0.55,
-        -0.5,
-        0.85,
+        0.20 + Math.random() * 0.38,
+        0.52 + Math.random() * 0.65,
+        -0.4,
+        0.8,
       );
     }
   }

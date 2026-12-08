@@ -27,7 +27,41 @@ const KEEP_ANIMS = new Set([
 
 const WEAPON_RE = /(dagger|knife|bow|crossbow|arrow|quiver|sword|blade|axe|staff|wand|shield|weapon|mug|throw)/i;
 
-/** 依像素位置與色相將 rogue_texture.png 改色（主角紅＋金／對手紫藍＋銀） */
+/** 以 8×4 色塊座標進行精準重上色（保留每格原始漸層與右側邊條明暗），絕不誤染皮帶／靴／膚色 */
+const CELL_PALETTE = {
+  player: {
+    // 袍身與兜帽主色（深緋紅 / 飽滿正紅，兩格拉開深淺層次）
+    '0,1': { top: [158, 28, 36], bot: [66, 12, 20] },
+    '1,1': { top: [220, 42, 46], bot: [112, 18, 28] },
+    // 胸口領邊、袖口滾邊（5,0）與金屬皮帶扣（3,0）→ 暖金色
+    '5,0': { top: [248, 206, 102], bot: [148, 96, 28] },
+    '3,0': { top: [255, 224, 126], bot: [144, 96, 26] },
+    // 皮帶、小袋、靴、手套：保留清晰暖啡皮革並拉高明暗層次，不染紅
+    '6,0': { top: [168, 112, 72], bot: [84, 48, 28] },
+    '7,1': { top: [132, 82, 54], bot: [58, 34, 24] },
+    '3,2': { top: [176, 122, 78], bot: [92, 56, 34] },
+    '5,2': { top: [118, 76, 52], bot: [54, 34, 24] },
+  },
+  opponent: {
+    // 紫藍長袍與兜帽
+    '0,1': { top: [64, 52, 146], bot: [28, 20, 74] },
+    '1,1': { top: [110, 86, 226], bot: [48, 34, 128] },
+    // 領口、袖口滾邊與金屬扣 → 冷銀白
+    '5,0': { top: [228, 238, 255], bot: [122, 140, 178] },
+    '3,0': { top: [242, 248, 255], bot: [132, 148, 186] },
+    // 皮帶、靴與手套 → 暗靛灰皮革
+    '6,0': { top: [92, 86, 124], bot: [44, 40, 68] },
+    '7,1': { top: [72, 68, 102], bot: [34, 30, 56] },
+    '3,2': { top: [106, 98, 138], bot: [52, 48, 76] },
+    '5,2': { top: [68, 64, 94], bot: [32, 30, 52] },
+  },
+};
+
+function lerpCh(a, b, t) {
+  return Math.round(Math.max(0, Math.min(255, a + (b - a) * t)));
+}
+
+/** 依 8×4 Atlas 色塊格逐格指定新顏色，保留原圖上下漸層與側邊飾條亮度變化 */
 async function recolorTexture(texBuf, variant) {
   const { data, info } = await sharp(texBuf)
     .resize(256, 256, { kernel: sharp.kernel.nearest })
@@ -35,56 +69,50 @@ async function recolorTexture(texBuf, variant) {
     .raw()
     .toBuffer({ resolveWithObject: true });
 
-  const out = Buffer.from(data);
-  for (let i = 0; i < out.length; i += 4) {
-    const r = out[i] / 255;
-    const g = out[i + 1] / 255;
-    const b = out[i + 2] / 255;
-    const max = Math.max(r, g, b);
-    const min = Math.min(r, g, b);
-    const sat = max > 1e-4 ? (max - min) / max : 0;
-    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    const isGreen = g > r * 1.15 && g > b * 1.05 && sat > 0.25;
-    const isNeutralTrim = sat < 0.14 && lum > 0.22 && lum < 0.88;
+  const W = info.width;
+  const H = info.height;
+  const cellW = W / 8;
+  const cellH = H / 4;
+  const palette = CELL_PALETTE[variant];
 
-    let nr = r;
-    let ng = g;
-    let nb = b;
-    if (variant === 'player') {
-      if (isGreen) {
-        // 綠袍／兜帽 → 深紅至緋紅（配合設定圖紅袍法師）
-        nr = Math.min(1, 0.22 + lum * 1.25);
-        ng = lum * 0.24;
-        nb = lum * 0.22;
-      } else if (isNeutralTrim) {
-        // 灰銀飾邊／扣環 → 暖金色
-        nr = Math.min(1, lum * 1.28);
-        ng = Math.min(1, lum * 1.02);
-        nb = lum * 0.42;
+  // 先統計每個色塊格內的亮度 min/max，讓替換顏色精準保留原圖明暗漸層與高光邊條
+  const cellRange = new Map();
+  for (let cy = 0; cy < 4; cy++) {
+    for (let cx = 0; cx < 8; cx++) {
+      let minL = 1;
+      let maxL = 0;
+      const x0 = Math.floor(cx * cellW);
+      const y0 = Math.floor(cy * cellH);
+      for (let y = y0; y < Math.floor((cy + 1) * cellH); y++) {
+        for (let x = x0; x < Math.floor((cx + 1) * cellW); x++) {
+          const idx = (y * W + x) * 4;
+          const l = (0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]) / 255;
+          if (l < minL) minL = l;
+          if (l > maxL) maxL = l;
+        }
       }
-    } else {
-      if (isGreen) {
-        // 綠袍／兜帽 → 紫藍（配合設定圖對手）
-        nr = Math.min(1, 0.18 + lum * 0.58);
-        ng = Math.min(1, 0.14 + lum * 0.48);
-        nb = Math.min(1, 0.34 + lum * 1.18);
-      } else if (isNeutralTrim) {
-        // 飾邊 → 冷銀白
-        nr = Math.min(1, lum * 1.05);
-        ng = Math.min(1, lum * 1.08);
-        nb = Math.min(1, lum * 1.2);
-      } else if (sat > 0.2 && r > b * 1.2) {
-        // 啡色皮革轉為暗藍灰皮，讓整體更統一
-        nr = lum * 0.62;
-        ng = lum * 0.64;
-        nb = Math.min(1, lum * 0.88);
-      }
+      cellRange.set(`${cx},${cy}`, [minL, Math.max(minL + 0.04, maxL)]);
     }
-    out[i] = Math.round(Math.max(0, Math.min(1, nr)) * 255);
-    out[i + 1] = Math.round(Math.max(0, Math.min(1, ng)) * 255);
-    out[i + 2] = Math.round(Math.max(0, Math.min(1, nb)) * 255);
   }
-  return sharp(out, { raw: { width: info.width, height: info.height, channels: 4 } })
+
+  const out = Buffer.from(data);
+  for (let y = 0; y < H; y++) {
+    const cy = Math.min(3, Math.floor(y / cellH));
+    for (let x = 0; x < W; x++) {
+      const cx = Math.min(7, Math.floor(x / cellW));
+      const key = `${cx},${cy}`;
+      const rule = palette[key];
+      if (!rule) continue;
+      const idx = (y * W + x) * 4;
+      const lum = (0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]) / 255;
+      const [minL, maxL] = cellRange.get(key);
+      const t = Math.max(0, Math.min(1, (lum - minL) / (maxL - minL)));
+      out[idx] = lerpCh(rule.bot[0], rule.top[0], t);
+      out[idx + 1] = lerpCh(rule.bot[1], rule.top[1], t);
+      out[idx + 2] = lerpCh(rule.bot[2], rule.top[2], t);
+    }
+  }
+  return sharp(out, { raw: { width: W, height: H, channels: 4 } })
     .png({ compressionLevel: 9 })
     .toBuffer();
 }
@@ -94,11 +122,25 @@ async function buildVariant(io, texBuf, variant, outName, inspect) {
   const root = doc.getRoot();
   if (inspect) {
     const meshes = root.listNodes().filter((n) => n.getMesh()).map((n) => n.getName());
-    const bones = root.listNodes().filter((n) => !n.getMesh()).map((n) => n.getName());
     const bounds = getBounds(root.listScenes()[0]);
     console.log('Mesh nodes:', meshes.join(', '));
-    console.log('Non-mesh nodes (sample):', bones.slice(0, 35).join(', '));
     console.log('Bounds min/max:', bounds.min.map((v) => v.toFixed(3)), bounds.max.map((v) => v.toFixed(3)));
+    for (const node of root.listNodes()) {
+      const mesh = node.getMesh();
+      if (!mesh) continue;
+      const cells = new Set();
+      for (const prim of mesh.listPrimitives()) {
+        const uv = prim.getAttribute('TEXCOORD_0');
+        if (!uv) continue;
+        for (let i = 0; i < uv.getCount(); i++) {
+          const u = uv.getElement(i, [0, 0]);
+          const cx = Math.min(7, Math.max(0, Math.floor(u[0] * 8)));
+          const cy = Math.min(3, Math.max(0, Math.floor(u[1] * 4)));
+          cells.add(`${cx},${cy}`);
+        }
+      }
+      console.log(`  UV cells [${node.getName()}]:`, [...cells].sort().join(' '));
+    }
   }
 
   let removedWeapons = 0;

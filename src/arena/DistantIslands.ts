@@ -2,6 +2,8 @@ import {
   Color, ConeGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4, PlaneGeometry, ShaderMaterial,
   Vector3,
 } from 'three';
+import { SATELLITE_ISLANDS } from './destruction/arenaBuildings';
+import { buildDistantCastleSilhouetteGeo, createDistantCastleMaterial } from './DistantCastleGeo';
 
 interface DistantIslandSpec {
   x: number;
@@ -10,21 +12,32 @@ interface DistantIslandSpec {
   sx: number;
   sy: number;
   phase: number;
+  yaw?: number;
+  hasCastle?: boolean;
   waterfall?: { offsetX: number; offsetZ: number; width: number; height: number; yaw: number };
 }
 
-/** 9 座遠景浮空島（分佈在視野前方與兩側，高度錯落，其中 5 座帶流動瀑布） */
+/** 11 座遠景浮空島（前方與兩側層層疊疊，多數載有低模古堡廢墟剪影與落雲瀑布） */
 const DISTANT_ISLANDS: readonly DistantIslandSpec[] = [
-  { x: -135, y: 16, z: -125, sx: 24, sy: 18, phase: 0.0, waterfall: { offsetX: 14, offsetZ: 12, width: 3.4, height: 42, yaw: 0.7 } },
-  { x: 140, y: 24, z: -135, sx: 28, sy: 22, phase: 1.2, waterfall: { offsetX: -16, offsetZ: 14, width: 4.0, height: 50, yaw: -0.6 } },
-  { x: -10, y: 28, z: -195, sx: 34, sy: 25, phase: 2.0, waterfall: { offsetX: 6, offsetZ: 24, width: 4.6, height: 56, yaw: 0.1 } },
-  { x: -185, y: 4, z: 35, sx: 20, sy: 15, phase: 2.8, waterfall: { offsetX: 14, offsetZ: -4, width: 2.8, height: 34, yaw: 1.4 } },
-  { x: 175, y: 10, z: 55, sx: 22, sy: 16, phase: 3.5, waterfall: { offsetX: -15, offsetZ: -6, width: 3.0, height: 36, yaw: -1.3 } },
-  { x: -95, y: 22, z: 185, sx: 26, sy: 19, phase: 4.2 },
-  { x: 110, y: 14, z: 170, sx: 23, sy: 17, phase: 5.0 },
-  { x: 88, y: 6, z: -115, sx: 15, sy: 11, phase: 0.7 },
-  { x: -85, y: 8, z: -98, sx: 14, sy: 10, phase: 1.9 },
+  { x: -128, y: 18, z: -132, sx: 26, sy: 20, phase: 0.0, yaw: 0.4, hasCastle: true, waterfall: { offsetX: 14, offsetZ: 12, width: 3.4, height: 48, yaw: 0.7 } },
+  { x: 132, y: 24, z: -138, sx: 28, sy: 22, phase: 1.2, yaw: -0.5, hasCastle: true, waterfall: { offsetX: -16, offsetZ: 14, width: 4.0, height: 54, yaw: -0.6 } },
+  { x: -12, y: 26, z: -178, sx: 36, sy: 26, phase: 2.0, yaw: 0.12, hasCastle: true, waterfall: { offsetX: 6, offsetZ: 24, width: 4.8, height: 58, yaw: 0.1 } },
+  { x: 76, y: 12, z: -148, sx: 22, sy: 17, phase: 0.7, yaw: -0.9, hasCastle: true, waterfall: { offsetX: -10, offsetZ: 14, width: 2.8, height: 40, yaw: -0.4 } },
+  { x: -82, y: 11, z: -124, sx: 20, sy: 16, phase: 1.9, yaw: 0.8, hasCastle: true, waterfall: { offsetX: 11, offsetZ: 12, width: 2.6, height: 38, yaw: 0.5 } },
+  { x: -180, y: 8, z: 25, sx: 22, sy: 16, phase: 2.8, yaw: 1.4, hasCastle: true, waterfall: { offsetX: 14, offsetZ: -4, width: 2.8, height: 36, yaw: 1.4 } },
+  { x: 172, y: 12, z: 48, sx: 24, sy: 18, phase: 3.5, yaw: -1.3, hasCastle: true, waterfall: { offsetX: -15, offsetZ: -6, width: 3.0, height: 38, yaw: -1.3 } },
+  { x: -95, y: 22, z: 185, sx: 26, sy: 19, phase: 4.2, yaw: 2.6, hasCastle: true },
+  { x: 110, y: 14, z: 170, sx: 23, sy: 17, phase: 5.0, yaw: -2.4, hasCastle: true },
+  { x: -158, y: 34, z: -215, sx: 32, sy: 24, phase: 1.4, yaw: 0.3, hasCastle: true },
+  { x: 168, y: 32, z: -210, sx: 34, sy: 24, phase: 2.7, yaw: -0.35, hasCastle: true },
 ];
+
+/** 主島懸崖邊緣直落雲海的 3 條瀑布（呼應目標圖島邊瀑布） */
+const MAIN_EDGE_WATERFALLS = [
+  { x: -46, y: -1.8, z: -34, width: 3.2, height: 38, yaw: 0.9 },
+  { x: 46, y: -1.8, z: -36, width: 3.4, height: 40, yaw: -0.85 },
+  { x: 4, y: -2.0, z: -58, width: 3.8, height: 42, yaw: 0.05 },
+] as const;
 
 /** 建立帶夕陽邊緣光（rim lighting）的遠景島材質 */
 function createRimIslandMaterial(baseHex: string, sunDir: Vector3): ShaderMaterial {
@@ -105,16 +118,19 @@ void main() {
   });
 }
 
-/** 遠景浮空島群與流動瀑布（共 3 個 InstancedMesh = 3 draw calls） */
+/** 衛星與遠景浮空島群、古堡剪影與流動瀑布（共 4 個 InstancedMesh = 4 draw calls） */
 export class DistantIslands {
   readonly group = new Group();
   private readonly rocks: InstancedMesh;
   private readonly caps: InstancedMesh;
+  private readonly castles: InstancedMesh;
   private readonly waterfalls: InstancedMesh;
   private readonly rockMat: ShaderMaterial;
   private readonly capMat: ShaderMaterial;
+  private readonly castleMat: ShaderMaterial;
   private readonly waterfallMat: ShaderMaterial;
   private readonly wfIndices: number[] = [];
+  private readonly castleIndices: number[] = [];
   private readonly dummy = new Matrix4();
   private readonly rot = new Matrix4();
   private readonly sc = new Matrix4();
@@ -122,33 +138,43 @@ export class DistantIslands {
 
   constructor(sunDir: Vector3) {
     this.group.name = 'distantIslands';
+    const totalIslands = SATELLITE_ISLANDS.length + DISTANT_ISLANDS.length;
 
     const rockGeo = new ConeGeometry(1, 1.55, 8);
     rockGeo.rotateX(Math.PI);
     rockGeo.translate(0, -0.78, 0);
-    this.rockMat = createRimIslandMaterial('#746578', sunDir);
-    this.rocks = new InstancedMesh(rockGeo, this.rockMat, DISTANT_ISLANDS.length);
+    this.rockMat = createRimIslandMaterial('#816f8a', sunDir);
+    this.rocks = new InstancedMesh(rockGeo, this.rockMat, totalIslands);
 
-    const capGeo = new CylinderGeometry(0.96, 1.04, 0.3, 8);
+    const capGeo = new CylinderGeometry(0.96, 1.04, 0.32, 8);
     capGeo.translate(0, 0.12, 0);
-    this.capMat = createRimIslandMaterial('#77a64d', sunDir);
-    this.caps = new InstancedMesh(capGeo, this.capMat, DISTANT_ISLANDS.length);
+    this.capMat = createRimIslandMaterial('#7c9f58', sunDir);
+    this.caps = new InstancedMesh(capGeo, this.capMat, totalIslands);
 
     DISTANT_ISLANDS.forEach((d, idx) => {
       if (d.waterfall) this.wfIndices.push(idx);
+      if (d.hasCastle) this.castleIndices.push(idx);
     });
+
+    const castleGeo = buildDistantCastleSilhouetteGeo();
+    this.castleMat = createDistantCastleMaterial(sunDir);
+    this.castles = new InstancedMesh(castleGeo, this.castleMat, Math.max(1, this.castleIndices.length));
+    this.castles.frustumCulled = false;
+
+    const totalWf = MAIN_EDGE_WATERFALLS.length + SATELLITE_ISLANDS.length + this.wfIndices.length;
     const wfGeo = new PlaneGeometry(1, 1, 1, 1);
     wfGeo.translate(0, -0.5, 0);
     this.waterfallMat = createWaterfallMaterial();
-    this.waterfalls = new InstancedMesh(wfGeo, this.waterfallMat, this.wfIndices.length);
+    this.waterfalls = new InstancedMesh(wfGeo, this.waterfallMat, totalWf);
     this.waterfalls.renderOrder = 3;
+    this.waterfalls.frustumCulled = false;
 
     this.update(0, 0);
-    this.group.add(this.rocks, this.caps, this.waterfalls);
+    this.group.add(this.rocks, this.caps, this.castles, this.waterfalls);
   }
 
   setAtmosphere(sunDir: Vector3, fogColor: string, fogDensity: number): void {
-    for (const mat of [this.rockMat, this.capMat]) {
+    for (const mat of [this.rockMat, this.capMat, this.castleMat]) {
       (mat.uniforms['uSunDir']?.value as Vector3 | undefined)?.copy(sunDir).normalize();
       (mat.uniforms['uFogColor']?.value as Color | undefined)?.set(fogColor);
       if (mat.uniforms['uFogDensity']) mat.uniforms['uFogDensity'].value = fogDensity;
@@ -159,27 +185,70 @@ export class DistantIslands {
     const uTime = this.waterfallMat.uniforms['uTime'];
     if (uTime) uTime.value = (uTime.value as number) + dt;
 
+    // 1) 近景 3 座衛星浮空島（固定不動，嚴密對齊拱橋與可破壞建築）
+    let islandCursor = 0;
+    for (const sat of SATELLITE_ISLANDS) {
+      this.posVec.set(sat.x, sat.topY - 0.25, sat.z);
+      this.dummy.makeScale(sat.radius, sat.depth / 1.55, sat.radius);
+      this.dummy.setPosition(this.posVec);
+      this.rocks.setMatrixAt(islandCursor, this.dummy);
+      this.dummy.makeScale(sat.radius, 1.0, sat.radius);
+      this.dummy.setPosition(this.posVec);
+      this.caps.setMatrixAt(islandCursor, this.dummy);
+      islandCursor++;
+    }
+
+    // 2) 遠景浮空島（緩慢起伏）與島頂古堡剪影
     for (let i = 0; i < DISTANT_ISLANDS.length; i++) {
       const d = DISTANT_ISLANDS[i]!;
-      const bob = Math.sin(elapsed * 0.35 + d.phase) * 1.1;
+      const bob = Math.sin(elapsed * 0.35 + d.phase) * 1.0;
       this.posVec.set(d.x, d.y + bob, d.z);
       this.dummy.makeScale(d.sx, d.sy, d.sx);
       this.dummy.setPosition(this.posVec);
-      this.rocks.setMatrixAt(i, this.dummy);
-      this.caps.setMatrixAt(i, this.dummy);
+      this.rocks.setMatrixAt(islandCursor, this.dummy);
+      this.caps.setMatrixAt(islandCursor, this.dummy);
+      islandCursor++;
     }
     this.rocks.instanceMatrix.needsUpdate = true;
     this.caps.instanceMatrix.needsUpdate = true;
 
+    for (let ci = 0; ci < this.castleIndices.length; ci++) {
+      const d = DISTANT_ISLANDS[this.castleIndices[ci]!]!;
+      const bob = Math.sin(elapsed * 0.35 + d.phase) * 1.0;
+      this.rot.makeRotationY(d.yaw ?? 0);
+      this.sc.makeScale(d.sx * 0.92, d.sx * 0.92, d.sx * 0.92);
+      this.dummy.multiplyMatrices(this.rot, this.sc);
+      this.dummy.setPosition(d.x, d.y + bob + d.sy * 0.24, d.z);
+      this.castles.setMatrixAt(ci, this.dummy);
+    }
+    this.castles.instanceMatrix.needsUpdate = true;
+
+    // 3) 全部瀑布（主島邊緣 + 衛星島邊緣 + 遠景島邊緣）
+    let wfCursor = 0;
+    for (const mw of MAIN_EDGE_WATERFALLS) {
+      this.rot.makeRotationY(mw.yaw);
+      this.sc.makeScale(mw.width, mw.height, 1);
+      this.dummy.multiplyMatrices(this.rot, this.sc);
+      this.dummy.setPosition(mw.x, mw.y, mw.z);
+      this.waterfalls.setMatrixAt(wfCursor++, this.dummy);
+    }
+    for (const sat of SATELLITE_ISLANDS) {
+      const wf = sat.waterfall;
+      this.rot.makeRotationY(wf.yaw);
+      this.sc.makeScale(wf.width, wf.height, 1);
+      this.dummy.multiplyMatrices(this.rot, this.sc);
+      this.dummy.setPosition(sat.x + wf.offsetX, sat.topY - 0.1, sat.z + wf.offsetZ);
+      this.waterfalls.setMatrixAt(wfCursor++, this.dummy);
+    }
     for (let wi = 0; wi < this.wfIndices.length; wi++) {
       const d = DISTANT_ISLANDS[this.wfIndices[wi]!]!;
       const wf = d.waterfall!;
-      const bob = Math.sin(elapsed * 0.35 + d.phase) * 1.1;
+      const bob = Math.sin(elapsed * 0.35 + d.phase) * 1.0;
       this.rot.makeRotationY(wf.yaw);
       this.sc.makeScale(wf.width, wf.height, 1);
       this.dummy.multiplyMatrices(this.rot, this.sc);
       this.dummy.setPosition(d.x + wf.offsetX, d.y + bob + 0.5, d.z + wf.offsetZ);
-      this.waterfalls.setMatrixAt(wi, this.dummy);
+      this.waterfalls.setMatrixAt(wfCursor++, this.dummy);
     }
     this.waterfalls.instanceMatrix.needsUpdate = true;
   }
@@ -187,9 +256,11 @@ export class DistantIslands {
   dispose(): void {
     this.rocks.geometry.dispose();
     this.caps.geometry.dispose();
+    this.castles.geometry.dispose();
     this.waterfalls.geometry.dispose();
     this.rockMat.dispose();
     this.capMat.dispose();
+    this.castleMat.dispose();
     this.waterfallMat.dispose();
   }
 }

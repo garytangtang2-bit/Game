@@ -1,11 +1,12 @@
 import {
   AdditiveBlending, Color, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial,
-  NearestFilter, type Object3D, PlaneGeometry, SphereGeometry,
+  NearestFilter, type Object3D, PlaneGeometry, SphereGeometry, Vector2,
 } from 'three';
 import { addShaderPatch } from '../../render/ShaderPatches';
+import { createCapeTextures } from './CapeTexture';
 
-/** 為角色材質加上視角 Fresnel 邊緣光，在夕陽背光下仍能看清輪廓 */
-export function attachFresnelRim(mat: MeshStandardMaterial, hex: string, strength: number, power = 2.4): void {
+/** 為角色材質加上極細的視角 Fresnel 輪廓光（高次方、低強度，避免整人發光） */
+export function attachFresnelRim(mat: MeshStandardMaterial, hex: string, strength: number, power = 4.0): void {
   const rimCol = new Color(hex);
   addShaderPatch(
     mat,
@@ -43,78 +44,92 @@ export function styleKayKitModel(root: Object3D, rimHex: string, rimStrength: nu
         m.map.magFilter = NearestFilter;
         m.map.needsUpdate = true;
       }
-      m.roughness = Math.max(0.55, m.roughness);
-      attachFresnelRim(m, rimHex, rimStrength, 2.3);
+      m.roughness = Math.max(0.62, m.roughness);
+      attachFresnelRim(m, rimHex, rimStrength, 4.0);
     }
   });
 }
 
+export interface CapeStyle {
+  baseHex: string;
+  darkHex: string;
+  trimHex: string;
+  trimLightHex: string;
+  rimHex: string;
+}
+
 /**
  * 掛載於上背骨（chest）的動態飄動披風布條（單一 Mesh，1 draw call）。
- * 以簡化二階彈簧模擬後擺角度，並對尾端頂點疊加風浪起伏。
+ * 採用程序化布褶＋金／銀滾邊貼圖，上窄下寬略帶微揚，避免死蓋腰帶小袋與靴子。
  */
 export class FlowingCape {
   readonly mesh: Mesh;
   private readonly geo: PlaneGeometry;
   private readonly basePos: Float32Array;
-  private pitch = 0.16;
+  private pitch = 0.28;
   private pitchVel = 0;
   private sway = 0;
   private swayVel = 0;
   private phase = 0;
 
-  constructor(colorHex: string, rimHex: string) {
-    this.geo = new PlaneGeometry(0.68, 1.18, 2, 5);
-    // 將上緣移至原點，讓披風從肩背向下自然垂落，下擺略微加寬
+  constructor(style: CapeStyle) {
+    this.geo = new PlaneGeometry(0.56, 1.06, 4, 7);
+    // 上緣收窄貼合肩領，往下自然展開並略帶布褶波紋與向後弧度
     const pos = this.geo.attributes['position']!;
     for (let i = 0; i < pos.count; i++) {
-      const y0 = pos.getY(i) - 0.59;
-      const t = Math.min(1, Math.max(0, -y0 / 1.18));
-      const x = pos.getX(i) * (0.72 + t * 0.65);
-      const z = -0.06 - t * 0.14;
+      const y0 = pos.getY(i) - 0.53;
+      const t = Math.min(1, Math.max(0, -y0 / 1.06));
+      const rawX = pos.getX(i);
+      const x = rawX * (0.58 + t * 0.72);
+      const foldZ = Math.cos((rawX / 0.28) * Math.PI * 2.0) * 0.025 * t;
+      const z = -0.05 - t * 0.16 + foldZ;
       pos.setXYZ(i, x, y0, z);
     }
     this.geo.computeVertexNormals();
     this.basePos = new Float32Array(pos.array as ArrayLike<number>);
 
+    const { map, normalMap } = createCapeTextures(
+      style.baseHex, style.darkHex, style.trimHex, style.trimLightHex,
+    );
     const mat = new MeshStandardMaterial({
-      color: colorHex,
-      roughness: 0.72,
-      metalness: 0.06,
+      map,
+      normalMap,
+      normalScale: new Vector2(0.55, 0.55),
+      roughness: 0.76,
+      metalness: 0.08,
       side: DoubleSide,
     });
-    attachFresnelRim(mat, rimHex, 0.9, 2.2);
+    attachFresnelRim(mat, style.rimHex, 0.24, 4.0);
     this.mesh = new Mesh(this.geo, mat);
     this.mesh.name = 'flowingCape';
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
-    // 掛在 chest 骨後側（KayKit 角色朝 +Z，背部在 -Z）
-    this.mesh.position.set(0, 0.24, -0.22);
+    // 掛在 chest 骨後側稍高處，令背面可見腰帶、小袋與靴
+    this.mesh.position.set(0, 0.27, -0.21);
   }
 
   update(dt: number, speed: number, verticalSpeed: number, dashing: boolean): void {
     if (dt <= 0) return;
-    this.phase += dt * (4.2 + speed * 1.15);
-    // 速度越快、衝刺或下墜時披風向後抬起越多
-    const targetPitch = Math.min(1.15, 0.14 + speed * 0.085 + (dashing ? 0.35 : 0) + Math.max(0, -verticalSpeed) * 0.04);
-    const targetSway = Math.sin(this.phase * 0.8) * (0.04 + speed * 0.012);
-    // 二階彈簧阻尼積分
+    this.phase += dt * (4.4 + speed * 1.15);
+    // 靜止亦帶夕陽微風後擺，加速／衝刺／懸浮時大片揚起
+    const targetPitch = Math.min(1.25, 0.28 + speed * 0.09 + (dashing ? 0.38 : 0) + Math.max(0, -verticalSpeed) * 0.045);
+    const targetSway = 0.08 + Math.sin(this.phase * 0.85) * (0.05 + speed * 0.015);
     const k = 38;
     const damp = 8.5;
     this.pitchVel += ((targetPitch - this.pitch) * k - this.pitchVel * damp) * dt;
     this.pitch += this.pitchVel * dt;
-    this.swayVel += ((targetSway - this.sway) * 28 - this.swayVel * 7.0) * dt;
+    this.swayVel += ((targetSway - this.sway) * 26 - this.swayVel * 6.8) * dt;
     this.sway += this.swayVel * dt;
 
     const pos = this.geo.attributes['position']!;
-    const amp = 0.045 + Math.min(0.16, speed * 0.016);
+    const amp = 0.05 + Math.min(0.17, speed * 0.017);
     for (let i = 0; i < pos.count; i++) {
       const bx = this.basePos[i * 3]!;
       const by = this.basePos[i * 3 + 1]!;
       const bz = this.basePos[i * 3 + 2]!;
-      const t = Math.min(1, Math.max(0, -by / 1.18));
+      const t = Math.min(1, Math.max(0, -by / 1.06));
       const bend = t * t;
-      const wave = Math.sin(this.phase - t * 3.6 + bx * 2.5) * amp * bend;
+      const wave = Math.sin(this.phase - t * 3.8 + bx * 3.2) * amp * bend;
       const sinP = Math.sin(this.pitch * t);
       const cosP = Math.cos(this.pitch * t);
       const ny = by * cosP;

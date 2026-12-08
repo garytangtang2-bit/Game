@@ -335,8 +335,10 @@ export class Game {
   private applyQuality(): void {
     this.pipeline.applyQuality(this.settings.quality);
     this.pipeline.applyBloomTuning(this.tuning.bloom);
+    this.pipeline.applyPostTuning(this.tuning.post);
     this.atmosphere.applyQuality(this.pipeline.preset);
     this.atmosphere.applyLightAndFog(this.tuning.light, this.tuning.fog);
+    this.pipeline.setSunDirection(this.atmosphere.sunDirection);
     this.level.applyQuality(this.settings.quality);
     this.level.applyTuning(this.tuning, this.atmosphere.sunDirection);
     this.bus.emit('quality:applied', { level: this.settings.quality });
@@ -502,9 +504,11 @@ export class Game {
       },
       onLightOrFogChange: () => {
         this.atmosphere.applyLightAndFog(this.tuning.light, this.tuning.fog);
+        this.pipeline.setSunDirection(this.atmosphere.sunDirection);
         this.level.applyTuning(this.tuning, this.atmosphere.sunDirection);
       },
       onBloomChange: () => this.pipeline.applyBloomTuning(this.tuning.bloom),
+      onPostChange: () => this.pipeline.applyPostTuning(this.tuning.post),
       onCloudsChange: () => this.level.applyTuning(this.tuning, this.atmosphere.sunDirection),
       onTestShake: () => this.camera.addTrauma(0.6),
       onResetBuildings: () => this.level.destruction.reset(),

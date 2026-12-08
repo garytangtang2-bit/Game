@@ -1,5 +1,6 @@
 import { Group, Vector3, type PerspectiveCamera } from 'three';
 import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
+import { sampleIslandHeight } from '../arena/islandGeo';
 import type { SkillTuning } from '../arena/tuning';
 import type { Input } from '../core/Input';
 import type { Time } from '../core/Time';
@@ -92,7 +93,7 @@ export class SkillManager {
       this.aimHit = aimNow.hit;
     }
 
-    this.magicCircle.update(gameDt, this.avatar.root.position);
+    this.magicCircle.update(gameDt);
     this.sparks.update(gameDt);
     for (const s of this.skills.values()) s.update(gameDt, elapsed);
   }
@@ -118,6 +119,12 @@ export class SkillManager {
     const dist = Math.max(0.01, flat.length());
     flat.divideScalar(dist);
     const dir = targetPos.clone().sub(handPos).normalize();
+    // 對手施法時於腳下與出招前方地面展開發光法陣（對照目標圖對手腳下青藍法陣）
+    const oppColor = element === 'ice' ? '#4de2ff' : '#ff8628';
+    this.magicCircle.trigger(casterPos, oppColor, 1.15, 3.6);
+    const castSpot = casterPos.clone().addScaledVector(flat, 2.4);
+    castSpot.y = sampleIslandHeight(castSpot.x, castSpot.z);
+    this.magicCircle.trigger(castSpot, oppColor, 0.95, 2.8);
     effect.cast({
       casterId: 'opponent',
       hand: element === 'fire' ? 'left' : 'right',
@@ -163,18 +170,22 @@ export class SkillManager {
       slot.cooldownMax = cd;
     }
 
-    // 施法前立即面向準星方向、點亮雙手魔光並展開腳底法陣
+    // 施法前立即面向準星方向、點亮雙手魔光並展開腳底法陣（跟隨主角）
     const aimPre = this.aim.sample(this.camera.camera);
     const faceYaw = Math.atan2(-aimPre.flatDirection.x, -aimPre.flatDirection.z);
     this.player.faceYaw(faceYaw);
     this.avatar.pulseHandGlow(hand, 1.85);
-    this.magicCircle.trigger(this.avatar.root.position, meta.color, 0.92);
+    this.magicCircle.trigger(this.avatar.root.position, meta.color, 1.0, 3.6, this.avatar.root.position);
 
     const token = this.castGen;
     void this.avatar.cast(meta.castKind).then(() => {
       if (token !== this.castGen) return;
       const aimRelease = this.aim.sample(this.camera.camera);
       this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
+      // 出招位置地面同步展開發光元素法陣
+      const spawnSpot = this.tmpHandPos.clone().addScaledVector(aimRelease.flatDirection, 2.3);
+      spawnSpot.y = sampleIslandHeight(spawnSpot.x, spawnSpot.z);
+      this.magicCircle.trigger(spawnSpot, meta.glowColor, 1.05, 3.4);
       this.juice.triggerCast(slot.element === 'fire' ? 0.28 : 0.24, 0.9);
       effect.cast({
         casterId: 'player',

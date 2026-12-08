@@ -2,7 +2,7 @@ import { Group, Mesh, MeshStandardMaterial, type Vector3 } from 'three';
 import { CollisionGroups } from '../physics/Groups';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { QualityLevel } from '../render/Quality';
-import { DESTRUCTIBLE_FOOTPRINTS } from './destruction/arenaBuildings';
+import { DESTRUCTIBLE_FOOTPRINTS, SATELLITE_ISLANDS } from './destruction/arenaBuildings';
 import { DistantIslands } from './DistantIslands';
 import { GrassField } from './GrassField';
 import { buildMainIslandGeometries } from './islandGeo';
@@ -70,6 +70,17 @@ export class ArenaTerrain {
       );
     }
     collisionGeometry.dispose();
+
+    // 2b) 3 座拱橋連接的衛星浮空島頂面靜態圓柱碰撞體（讓玩家可經拱橋上島對戰）
+    for (const sat of SATELLITE_ISLANDS) {
+      const sBody = physics.world.createRigidBody(
+        physics.R.RigidBodyDesc.fixed().setTranslation(sat.x, sat.topY - 1.2, sat.z),
+      );
+      physics.world.createCollider(
+        physics.R.ColliderDesc.cylinder(1.2, sat.radius * 0.96).setCollisionGroups(CollisionGroups.env),
+        sBody,
+      );
+    }
 
     // 3) 島上環境道具（石板路、石頭、樹、灌木、花叢）與風吹草叢（避開可破壞建築）
     const exclusions: PropExclusion[] = [

@@ -17,6 +17,10 @@ export interface QualityPreset {
   bloomLevels: number;
   vignette: boolean;
   lut: boolean;
+  /** 屏幕空間太陽光暈與體積光束（低畫質關閉） */
+  godRays: boolean;
+  /** 遠景輕微景深柔化（低畫質關閉，中／高畫質可於 ?debug 開關） */
+  dof: boolean;
   /** 螢幕空間環境光遮蔽（N8AO）：off / half（半解析度計算再依深度升採樣）/ full */
   ssao: 'off' | 'half' | 'full';
   particleDensity: number;

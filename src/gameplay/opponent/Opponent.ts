@@ -65,8 +65,14 @@ export class Opponent {
     model.scale.setScalar(scale);
     model.position.y = -box.min.y * scale;
 
-    styleKayKitModel(model, '#9cb8ff', 0.95);
-    this.cape = new FlowingCape('#382b82', '#9cb8ff');
+    styleKayKitModel(model, '#b8d2ff', 0.28);
+    this.cape = new FlowingCape({
+      baseHex: '#3f309e',
+      darkHex: '#20165c',
+      trimHex: '#9eb2db',
+      trimLightHex: '#e6f0ff',
+      rimHex: '#b8d2ff',
+    });
     (model.getObjectByName('chest') ?? model).add(this.cape.mesh);
     this.handGlow = new HandGlowRig('#ff8c3a', '#5ce1ff');
     (model.getObjectByName('hand.l') ?? model).add(this.handGlow.left);

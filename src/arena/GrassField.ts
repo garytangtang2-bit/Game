@@ -5,11 +5,11 @@ import type { QualityLevel } from '../render/Quality';
 import { islandEdgeRadius, sampleIslandHeight, stonePathFactor } from './islandGeo';
 import type { PropExclusion } from './IslandProps';
 
-const MAX_GRASS_CLUMPS = 18000;
+const MAX_GRASS_CLUMPS = 14000;
 const QUALITY_GRASS_COUNT: Readonly<Record<QualityLevel, number>> = {
-  low: 5000,
-  medium: 12000,
-  high: 18000,
+  low: 4200,
+  medium: 9000,
+  high: 14000,
 };
 
 /** 建立一叢 3 片交叉草葉的輕量幾何（每叢 3 個三角形，uv.y 代表草高 0..1） */

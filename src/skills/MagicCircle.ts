@@ -1,56 +1,92 @@
 import {
-  AdditiveBlending, Color, DoubleSide, Mesh, PlaneGeometry, ShaderMaterial, type Vector3,
+  AdditiveBlending, Color, DoubleSide, InstancedBufferAttribute, InstancedMesh,
+  Matrix4, PlaneGeometry, Quaternion, ShaderMaterial, Vector3,
 } from 'three';
 
 const VERT = /* glsl */ `
+attribute float aAlpha;
+#ifdef USE_INSTANCING_COLOR
+  attribute vec3 instanceColor;
+#endif
 varying vec2 vUv;
+varying float vAlpha;
+varying vec3 vColor;
 void main() {
   vUv = uv;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vAlpha = aAlpha;
+  #ifdef USE_INSTANCING_COLOR
+    vColor = instanceColor;
+  #else
+    vColor = vec3(1.0, 0.55, 0.15);
+  #endif
+  gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
 }
 `;
 
 const FRAG = /* glsl */ `
 uniform float uTime;
-uniform float uAlpha;
-uniform vec3 uColor;
 varying vec2 vUv;
+varying float vAlpha;
+varying vec3 vColor;
 
 void main() {
+  if (vAlpha <= 0.005) discard;
   vec2 p = vUv * 2.0 - 1.0;
   float r = length(p);
   if (r > 1.0) discard;
   float a = atan(p.y, p.x);
 
-  // 外環、中環與旋轉符文刻度
-  float outerRing = smoothstep(0.045, 0.012, abs(r - 0.88));
-  float innerRing = smoothstep(0.035, 0.01, abs(r - 0.56));
-  float runes = step(0.35, sin(a * 12.0 + uTime * 3.8)) * smoothstep(0.07, 0.01, abs(r - 0.72));
-  // 六芒星幾何線條感
-  float star = smoothstep(0.06, 0.01, abs(r - (0.36 + 0.14 * cos(a * 6.0 - uTime * 2.4))));
-  float coreGlow = exp(-r * 3.4) * 0.65;
+  // 雙重清晰發光外環、旋轉符文刻度、內環與六芒星幾何（對照目標圖發光法陣）
+  float outer1 = smoothstep(0.036, 0.008, abs(r - 0.90));
+  float outer2 = smoothstep(0.026, 0.006, abs(r - 0.78));
+  float innerRing = smoothstep(0.028, 0.007, abs(r - 0.48));
+  float runes = step(0.28, sin(a * 16.0 + uTime * 3.6)) * smoothstep(0.055, 0.01, abs(r - 0.84));
+  float innerRunes = step(0.38, cos(a * 10.0 - uTime * 2.8)) * smoothstep(0.05, 0.01, abs(r - 0.62));
+  float star = smoothstep(0.05, 0.008, abs(r - (0.34 + 0.13 * cos(a * 6.0 - uTime * 2.4))));
+  float coreGlow = exp(-r * 3.2) * 0.65;
 
-  float mask = clamp(outerRing + innerRing * 0.85 + runes * 0.9 + star * 0.75 + coreGlow, 0.0, 1.6);
-  float alpha = mask * uAlpha * smoothstep(1.0, 0.86, r);
+  float mask = clamp(outer1 + outer2 * 0.85 + innerRing * 0.85 + runes + innerRunes * 0.75 + star * 0.8 + coreGlow, 0.0, 1.8);
+  float alpha = mask * vAlpha * smoothstep(1.0, 0.88, r);
   if (alpha < 0.01) discard;
-  vec3 col = uColor * (1.35 + outerRing * 1.1 + runes * 0.8);
+  vec3 col = vColor * (1.28 + outer1 * 1.15 + runes * 0.9 + star * 0.6);
   gl_FragColor = vec4(col, alpha);
 }
 `;
 
+interface CircleSlot {
+  life: number;
+  duration: number;
+  radius: number;
+  pos: Vector3;
+  follow: Vector3 | null;
+}
+
+const MAX_CIRCLES = 6;
+
 /**
- * 主角施法時於腳底展開的旋轉魔法陣光圈（1 draw call，程序化 shader）。
+ * 施法地面發光魔法陣池（單一 InstancedMesh = 1 draw call，最多同時顯示 6 個法陣）：
+ * 同時支援主角／對手腳下法陣，以及技能出招位置地面展開的發光元素法陣。
  */
 export class MagicCircle {
-  readonly mesh: Mesh;
+  readonly mesh: InstancedMesh;
   private readonly mat: ShaderMaterial;
-  private life = 0;
-  private duration = 0.85;
+  private readonly alphas = new Float32Array(MAX_CIRCLES);
+  private readonly alphaAttr: InstancedBufferAttribute;
+  private readonly slots: CircleSlot[] = [];
+  private cursor = 0;
   private time = 0;
+  private readonly tmpMat = new Matrix4();
+  private readonly zeroMat = new Matrix4().makeScale(0, 0, 0);
+  private readonly quat = new Quaternion();
+  private readonly scale = new Vector3();
+  private readonly color = new Color();
 
   constructor() {
-    const geo = new PlaneGeometry(3.4, 3.4);
+    const geo = new PlaneGeometry(1, 1);
     geo.rotateX(-Math.PI / 2);
+    this.alphaAttr = new InstancedBufferAttribute(this.alphas, 1);
+    geo.setAttribute('aAlpha', this.alphaAttr);
+
     this.mat = new ShaderMaterial({
       vertexShader: VERT,
       fragmentShader: FRAG,
@@ -58,48 +94,72 @@ export class MagicCircle {
       depthWrite: false,
       blending: AdditiveBlending,
       side: DoubleSide,
-      uniforms: {
-        uTime: { value: 0 },
-        uAlpha: { value: 0 },
-        uColor: { value: new Color('#ff7a1c') },
-      },
+      uniforms: { uTime: { value: 0 } },
     });
-    this.mesh = new Mesh(geo, this.mat);
-    this.mesh.visible = false;
+    this.mesh = new InstancedMesh(geo, this.mat, MAX_CIRCLES);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 4;
-  }
-
-  /** 在施法者腳下激發法陣 */
-  trigger(pos: Vector3, colorHex: string, duration = 0.9): void {
-    this.mesh.position.set(pos.x, pos.y + 0.08, pos.z);
-    (this.mat.uniforms['uColor']!.value as Color).set(colorHex);
-    this.duration = duration;
-    this.life = duration;
-    this.mesh.visible = true;
-  }
-
-  update(dt: number, followPos?: Vector3): void {
-    if (this.life <= 0) return;
-    this.life = Math.max(0, this.life - dt);
-    this.time += dt;
-    if (followPos) {
-      this.mesh.position.set(followPos.x, followPos.y + 0.08, followPos.z);
+    for (let i = 0; i < MAX_CIRCLES; i++) {
+      this.slots.push({ life: 0, duration: 1, radius: 3.4, pos: new Vector3(), follow: null });
+      this.mesh.setMatrixAt(i, this.zeroMat);
+      this.mesh.setColorAt(i, this.color.set('#ff8828'));
     }
-    const p = 1 - this.life / Math.max(0.01, this.duration);
-    // 快速展開後平緩淡出
-    const fadeIn = Math.min(1, p * 6.5);
-    const fadeOut = Math.min(1, (1 - p) * 2.2);
-    const scale = 0.55 + Math.min(1, p * 4.5) * 0.65;
-    this.mesh.scale.setScalar(scale);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+
+  /** 在指定世界位置激發一個發光法陣（可選擇跟隨角色座標或固定於地面出招點） */
+  trigger(pos: Vector3, colorHex: string, duration = 0.95, radius = 3.5, follow?: Vector3): void {
+    const idx = this.cursor;
+    this.cursor = (this.cursor + 1) % MAX_CIRCLES;
+    const s = this.slots[idx]!;
+    s.pos.set(pos.x, pos.y + 0.08, pos.z);
+    s.follow = follow ?? null;
+    s.duration = Math.max(0.1, duration);
+    s.life = s.duration;
+    s.radius = radius;
+    this.mesh.setColorAt(idx, this.color.set(colorHex));
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+
+  update(dt: number): void {
+    this.time += dt;
     this.mat.uniforms['uTime']!.value = this.time;
-    this.mat.uniforms['uAlpha']!.value = fadeIn * fadeOut * 0.92;
-    if (this.life <= 0) this.mesh.visible = false;
+    let dirty = false;
+    for (let i = 0; i < MAX_CIRCLES; i++) {
+      const s = this.slots[i]!;
+      if (s.life <= 0) continue;
+      dirty = true;
+      s.life = Math.max(0, s.life - dt);
+      if (s.life <= 0) {
+        this.alphas[i] = 0;
+        this.mesh.setMatrixAt(i, this.zeroMat);
+        continue;
+      }
+      if (s.follow) s.pos.set(s.follow.x, s.follow.y + 0.08, s.follow.z);
+      const p = 1 - s.life / s.duration;
+      const fadeIn = Math.min(1, p * 7.0);
+      const fadeOut = Math.min(1, (1 - p) * 2.2);
+      const sc = s.radius * (0.52 + Math.min(1, p * 4.8) * 0.56);
+      this.scale.set(sc, 1, sc);
+      this.tmpMat.compose(s.pos, this.quat, this.scale);
+      this.mesh.setMatrixAt(i, this.tmpMat);
+      this.alphas[i] = fadeIn * fadeOut * 0.96;
+    }
+    if (dirty) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+      this.alphaAttr.needsUpdate = true;
+    }
   }
 
   reset(): void {
-    this.life = 0;
-    this.mesh.visible = false;
+    for (let i = 0; i < MAX_CIRCLES; i++) {
+      this.slots[i]!.life = 0;
+      this.alphas[i] = 0;
+      this.mesh.setMatrixAt(i, this.zeroMat);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.alphaAttr.needsUpdate = true;
   }
 
   dispose(): void {

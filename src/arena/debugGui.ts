@@ -9,6 +9,7 @@ export interface DebugGuiCallbacks {
   onTimeScaleChange: (v: number) => void;
   onLightOrFogChange: () => void;
   onBloomChange: () => void;
+  onPostChange: () => void;
   onCloudsChange: () => void;
   onTestShake: () => void;
   onResetBuildings: () => void;
@@ -82,11 +83,15 @@ export function setupArenaDebugGui(
   fg.addColor(tuning.fog, 'color').name('霧顏色').onChange(cb.onLightOrFogChange);
   fg.close();
 
-  // ── Bloom ──
-  const bl = gui.addFolder('Bloom');
-  bl.add(tuning.bloom, 'intensity', 0, 3, 0.05).name('強度').onChange(cb.onBloomChange);
-  bl.add(tuning.bloom, 'threshold', 0, 2, 0.02).name('閾值').onChange(cb.onBloomChange);
-  bl.add(tuning.bloom, 'radius', 0.1, 1.0, 0.02).name('半徑').onChange(cb.onBloomChange);
+  // ── Bloom 與後處理 ──
+  const bl = gui.addFolder('Bloom 與後處理');
+  bl.add(tuning.bloom, 'intensity', 0, 3, 0.05).name('Bloom 強度').onChange(cb.onBloomChange);
+  bl.add(tuning.bloom, 'threshold', 0, 2, 0.02).name('Bloom 閾值').onChange(cb.onBloomChange);
+  bl.add(tuning.bloom, 'radius', 0.1, 1.0, 0.02).name('Bloom 半徑').onChange(cb.onBloomChange);
+  bl.add(tuning.post, 'sunGlowEnabled').name('太陽光暈／光束').onChange(cb.onPostChange);
+  bl.add(tuning.post, 'sunGlowIntensity', 0, 1.2, 0.02).name('光暈強度').onChange(cb.onPostChange);
+  bl.add(tuning.post, 'dofEnabled').name('遠景景深柔化').onChange(cb.onPostChange);
+  bl.add(tuning.post, 'dofStrength', 0, 1.0, 0.02).name('景深強度').onChange(cb.onPostChange);
   bl.close();
 
   // ── 雲海 ──

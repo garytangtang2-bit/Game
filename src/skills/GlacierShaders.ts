@@ -28,16 +28,28 @@ void main() {
   vec3 n = normalize(vNormalW);
   vec3 v = normalize(vViewDir);
   float ndv = clamp(abs(dot(n, v)), 0.0, 1.0);
-  float fresnel = pow(1.0 - ndv, 2.6);
-  float facet = 0.58 + 0.42 * max(0.0, dot(n, normalize(vec3(0.45, 0.85, 0.3))));
-  float pulse = 0.88 + 0.12 * sin(uTime * 5.5 + vHeight * 5.0);
+  float fresnel = pow(1.0 - ndv, 2.3);
 
-  // 目標圖冰晶配色：飽和深冰藍本體 + 內部青藍發光 + 邊緣白光 Fresnel（控制 HDR 防過曝變白）
-  vec3 deepIce = vec3(0.03, 0.28, 0.78) * facet;
-  vec3 innerGlow = vec3(0.12, 0.76, 1.18) * (0.42 + vHeight * 0.58) * pulse;
-  vec3 rimWhite = vec3(1.38, 1.68, 1.98) * fresnel;
-  vec3 col = mix(deepIce, innerGlow, 0.44 + (1.0 - ndv) * 0.16) + rimWhite;
-  float alpha = clamp(0.68 + fresnel * 0.28, 0.0, 0.94);
+  // 多面體銳利鏡面反光（夕陽主光＋高空冷天光雙高光，強化冰晶切面質感）
+  vec3 sunDir = normalize(vec3(-0.55, 0.45, -0.70));
+  vec3 skyDir = normalize(vec3(0.35, 0.90, 0.25));
+  vec3 h1 = normalize(sunDir + v);
+  vec3 h2 = normalize(skyDir + v);
+  float specSun = pow(max(0.0, dot(n, h1)), 36.0);
+  float specSky = pow(max(0.0, dot(n, h2)), 18.0);
+  float facet = 0.48 + 0.52 * max(0.0, dot(n, skyDir));
+  float pulse = 0.90 + 0.10 * sin(uTime * 6.0 + vHeight * 6.0);
+
+  // 飽和深寶藍本體 → 晶透電青內部發光 → 切面鏡面高光與亮白 Fresnel 冰棱
+  vec3 deepIce = vec3(0.015, 0.24, 0.88) * facet;
+  vec3 midIce = vec3(0.04, 0.58, 1.18);
+  vec3 innerCore = vec3(0.20, 0.92, 1.55) * (0.35 + vHeight * 0.72) * (0.45 + 0.55 * ndv) * pulse;
+  vec3 specGlint = vec3(1.55, 1.78, 2.05) * specSky * 0.85 + vec3(1.45, 1.32, 1.65) * specSun * 0.72;
+  vec3 rimWhite = vec3(1.25, 1.72, 2.15) * fresnel * 1.1;
+
+  vec3 col = mix(deepIce, midIce, 0.35 + vHeight * 0.35) + innerCore * 0.58 + specGlint + rimWhite;
+  // 較透亮的冰晶透明度：中心清透、棱線與高光飽滿
+  float alpha = clamp(0.54 + fresnel * 0.38 + (specSun + specSky) * 0.22, 0.0, 0.94);
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -57,11 +69,12 @@ void main() {
   float r = length(p);
   if (r > 1.0) discard;
   float a = atan(p.y, p.x);
-  float crystal = 0.82 + 0.18 * cos(a * 6.0) + 0.1 * sin(a * 12.0 + r * 8.0);
-  float mask = smoothstep(crystal, crystal * 0.35, r);
-  float rim = smoothstep(0.08, 0.0, abs(r - crystal * 0.72));
-  vec3 col = mix(vec3(0.55, 0.92, 1.35), vec3(1.5, 2.0, 2.5), rim + exp(-r * 3.0) * 0.6);
-  gl_FragColor = vec4(col, mask * 0.68);
+  float crystal = 0.84 + 0.16 * cos(a * 6.0) + 0.09 * sin(a * 12.0 + r * 9.0);
+  float mask = smoothstep(crystal, crystal * 0.28, r);
+  float crack = smoothstep(0.055, 0.0, abs(sin(a * 6.0 + r * 4.5))) * smoothstep(0.95, 0.15, r);
+  float rim = smoothstep(0.09, 0.0, abs(r - crystal * 0.74));
+  vec3 col = mix(vec3(0.18, 0.72, 1.38), vec3(1.35, 1.92, 2.45), clamp(rim + crack * 0.7 + exp(-r * 2.8) * 0.65, 0.0, 1.0));
+  gl_FragColor = vec4(col, mask * 0.76);
 }
 `;
 

@@ -1,7 +1,8 @@
 import type { RigidBody } from '@dimforge/rapier3d-compat';
 import {
-  BoxGeometry, Color, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3,
+  BoxGeometry, Color, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector2, Vector3,
 } from 'three';
+import { getStoneTextures } from '../ProceduralStoneTex';
 import { ObjectPool } from '../../core/ObjectPool';
 import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
@@ -79,10 +80,21 @@ export class DestructionSystem {
     this.group.name = 'destructionSystem';
     this.buildings = buildArenaBuildings();
     this.brickGeo = new BoxGeometry(1, 1, 1);
+    const stoneTex = getStoneTextures();
+    // 磚塊全面共用程序化古石紋＋法線貼圖，受光正確立體，碎磚不再黑成一團
     this.materials = {
-      stone: new MeshStandardMaterial({ color: '#ffffff', flatShading: true, roughness: 0.9, metalness: 0.04 }),
-      moss: new MeshStandardMaterial({ color: '#ffffff', flatShading: true, roughness: 0.94, metalness: 0.02 }),
-      trim: new MeshStandardMaterial({ color: '#ffffff', flatShading: true, roughness: 0.84, metalness: 0.08 }),
+      stone: new MeshStandardMaterial({
+        color: '#ffffff', map: stoneTex.albedo, normalMap: stoneTex.normal, normalScale: new Vector2(0.75, 0.75),
+        roughnessMap: stoneTex.roughness, roughness: 0.88, metalness: 0.04,
+      }),
+      moss: new MeshStandardMaterial({
+        color: '#ffffff', map: stoneTex.albedo, normalMap: stoneTex.normal, normalScale: new Vector2(0.8, 0.8),
+        roughness: 0.92, metalness: 0.02,
+      }),
+      trim: new MeshStandardMaterial({
+        color: '#ffffff', map: stoneTex.albedo, normalMap: stoneTex.normal, normalScale: new Vector2(0.7, 0.7),
+        roughness: 0.82, metalness: 0.08,
+      }),
     };
 
     const counts: Record<BrickMaterialKind, number> = { stone: 0, moss: 0, trim: 0 };

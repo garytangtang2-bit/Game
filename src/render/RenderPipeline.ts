@@ -4,11 +4,12 @@ import {
   ToneMappingEffect, ToneMappingMode, VignetteEffect, type Effect, type LookupTexture,
 } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
-import { Color } from 'three';
+import { Color, Vector3 } from 'three';
+import { FarSoftDofEffect, SunGlowEffect } from './AtmosphericEffects';
 import { createDuskLUT } from './ColorGrade';
 import { DynamicResolution } from './DynamicResolution';
 import { getPreset, type QualityLevel, type QualityPreset } from './Quality';
-import type { BloomTuning } from '../arena/tuning';
+import type { BloomTuning, PostTuning } from '../arena/tuning';
 
 export interface RenderStats {
   drawCalls: number;
@@ -46,7 +47,11 @@ export class RenderPipeline {
   aoPass: N8AOPostPass | null = null;
   /** Bloom 效果（供調參面板即時調整） */
   bloomEffect: BloomEffect | null = null;
+  private sunGlowEffect: SunGlowEffect | null = null;
+  private dofEffect: FarSoftDofEffect | null = null;
   private pendingBloom: BloomTuning | null = null;
+  private pendingPost: PostTuning = { sunGlowEnabled: true, sunGlowIntensity: 0.44, dofEnabled: true, dofStrength: 0.42 };
+  private readonly sunDirRef = new Vector3(0, 0.3, -1);
   private bloomBoost = 0;
   private lut: LookupTexture | null = null;
   private readonly effects: Effect[] = [];
@@ -114,11 +119,11 @@ export class RenderPipeline {
     if (q.ssao !== 'off') {
       const ao = new N8AOPostPass(this.scene, this.camera, 1, 1);
       const c = ao.configuration;
-      c.aoRadius = 1.4; // 公尺：柔和接觸陰影
-      c.distanceFalloff = 1.2;
-      c.intensity = 1.35;
-      // 夕陽反彈光偏暖紫灰，避免陰影死黑
-      c.color = new Color(0.16, 0.12, 0.2);
+      c.aoRadius = 1.25; // 公尺：柔和接觸陰影
+      c.distanceFalloff = 1.25;
+      c.intensity = 1.05;
+      // 粉紫夕陽反彈光陰影，避免碎磚與牆角死黑
+      c.color = new Color(0.28, 0.17, 0.38);
       c.gammaCorrection = false;
       c.halfRes = q.ssao === 'half';
       ao.setQualityMode(q.ssao === 'half' ? 'Medium' : 'High');
@@ -128,14 +133,28 @@ export class RenderPipeline {
 
     const grade: Effect[] = [];
     this.bloomEffect = null;
+    this.sunGlowEffect = null;
+    this.dofEffect = null;
+    // 遠景輕微景深柔化（低畫質不載入，中／高畫質可由調參開關）
+    if (q.dof) {
+      const dof = new FarSoftDofEffect(this.pendingPost.dofEnabled ? this.pendingPost.dofStrength : 0);
+      this.dofEffect = dof;
+      grade.push(dof);
+    }
+    // 屏幕空間夕陽光暈與體積光束（位於 ToneMapping 前線性 HDR 階段，低畫質關閉）
+    if (q.godRays) {
+      const sunGlow = new SunGlowEffect(this.pendingPost.sunGlowIntensity);
+      this.sunGlowEffect = sunGlow;
+      grade.push(sunGlow);
+    }
     if (q.bloom) {
       const b = this.pendingBloom;
       const bloom = new BloomEffect({
         mipmapBlur: true,
-        intensity: b?.intensity ?? 0.78,
-        luminanceThreshold: b?.threshold ?? 0.88,
+        intensity: b?.intensity ?? 0.58,
+        luminanceThreshold: b?.threshold ?? 0.9,
         luminanceSmoothing: 0.3,
-        radius: b?.radius ?? 0.68,
+        radius: b?.radius ?? 0.65,
         levels: q.bloomLevels,
       });
       this.bloomEffect = bloom;
@@ -146,7 +165,7 @@ export class RenderPipeline {
       this.lut ??= createDuskLUT(32);
       grade.push(new LUT3DEffect(this.lut, { tetrahedralInterpolation: false }));
     }
-    if (q.vignette) grade.push(new VignetteEffect({ offset: 0.36, darkness: 0.32 }));
+    if (q.vignette) grade.push(new VignetteEffect({ offset: 0.34, darkness: 0.28 }));
     this.composer.addPass(new EffectPass(this.camera, ...grade));
 
     // 抗鋸齒屬卷積效果，須在色調映射後的獨立 pass
@@ -188,10 +207,24 @@ export class RenderPipeline {
     this.bloomEffect.intensity = base + this.bloomBoost;
   }
 
+  /** 套用後處理開關（太陽光暈、遠景景深柔化） */
+  applyPostTuning(post: PostTuning): void {
+    this.pendingPost = { ...post };
+    this.dofEffect?.setStrength(post.dofEnabled, post.dofStrength);
+  }
+
+  /** 更新世界太陽方向供屏幕空間太陽光暈投影 */
+  setSunDirection(dir: Vector3): void {
+    this.sunDirRef.copy(dir).normalize();
+  }
+
   /** resize 後的回呼（例如更新 CSM 視錐） */
   onResize: (() => void) | null = null;
 
   render(realDelta: number): void {
+    this.sunGlowEffect?.updateSun(
+      this.camera, this.sunDirRef, this.pendingPost.sunGlowEnabled, this.pendingPost.sunGlowIntensity,
+    );
     this.renderer.info.reset();
     this.composer.render(realDelta);
     const info = this.renderer.info;

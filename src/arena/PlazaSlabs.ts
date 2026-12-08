@@ -1,12 +1,14 @@
 import {
-  BoxGeometry, Color, DodecahedronGeometry, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3,
+  Color, DodecahedronGeometry, Euler, Group, InstancedMesh, Matrix4, MeshStandardMaterial,
+  Quaternion, Vector2, Vector3,
 } from 'three';
 import { sampleIslandHeight } from './islandGeo';
+import { buildBeveledSlabGeo, getStoneTextures } from './ProceduralStoneTex';
 
 /**
- * 中央廣場灰紫石板地與邊緣青苔草叢（共 2 個 InstancedMesh = 2 draw calls）：
- * - 石板依同心圓與格狀錯縫排列，帶有縫隙、高低差與灰紫色階變化
- * - 外緣（r = 10..15 m）滲入青苔石塊與草叢，自然過渡至草地
+ * 中央廣場細塊石板路與石縫青苔草簇（2 個 InstancedMesh = 2 draw calls）：
+ * - 每塊石板約 0.65–0.96 m，帶幾何倒角、法線貼圖、微高低差與輕微傾斜
+ * - 石色為暖灰紫（受夕陽照出暖金邊緣高光），石縫與外緣生長青苔草簇
  */
 export function buildPlazaSlabs(rand: () => number): Group {
   const group = new Group();
@@ -14,45 +16,72 @@ export function buildPlazaSlabs(rand: () => number): Group {
 
   const matrices: Matrix4[] = [];
   const colors: Color[] = [];
+  const seamSpots: { x: number; z: number; r: number }[] = [];
   const p = new Vector3();
   const q = new Quaternion();
+  const e = new Euler();
   const sc = new Vector3();
-  const up = new Vector3(0, 1, 0);
 
-  // 1) 中央圓形石板（r = 0..13.6 m，留出石縫與微高低起伏）
-  const step = 1.62;
-  for (let gx = -13.5; gx <= 13.5; gx += step) {
-    for (let gz = -13.5; gz <= 13.5; gz += step) {
-      const rowOffset = (Math.round(gz / step) & 1) * (step * 0.48);
-      const x = gx + rowOffset + (rand() - 0.5) * 0.16;
-      const z = gz + (rand() - 0.5) * 0.16;
+  // 1) 細塊錯縫石板（step = 0.90 m，單塊 0.66–0.92 m，總計 ~640 塊）
+  const stepX = 0.92;
+  const stepZ = 0.88;
+  const palette = [
+    new Color('#a99ab8'), // 暖灰紫
+    new Color('#b6a4b8'), // 帶粉暖灰石
+    new Color('#9487a6'), // 陰影灰紫石
+    new Color('#b4a2a0'), // 夕陽暖米灰石
+  ];
+
+  for (let row = -15; row <= 15; row++) {
+    const gz = row * stepZ;
+    const rowShift = (row & 1) * (stepX * 0.48);
+    for (let colIdx = -15; colIdx <= 15; colIdx++) {
+      const x = colIdx * stepX + rowShift + (rand() - 0.5) * 0.08;
+      const z = gz + (rand() - 0.5) * 0.08;
       const r = Math.hypot(x, z);
-      // 外緣做自然缺口，讓草地滲入石板縫
-      if (r > 13.8 || (r > 11.4 && rand() < (r - 11.4) / 3.0)) continue;
+      // 偶爾留出小廢墟裂隙，外圈自然漸疏
+      if (r > 13.8 || (r > 11.2 && rand() < (r - 11.2) / 2.8)) continue;
+      if (r > 4.0 && rand() < 0.035) {
+        seamSpots.push({ x, z, r });
+        continue;
+      }
 
       const y = sampleIslandHeight(x, z);
-      const hOffset = (rand() - 0.5) * 0.065;
-      const sx = 1.32 + (rand() - 0.5) * 0.22;
-      const sy = 0.14 + rand() * 0.06;
-      const sz = 1.34 + (rand() - 0.5) * 0.22;
-      const yaw = (rand() - 0.5) * 0.14;
-      q.setFromAxisAngle(up, yaw);
-      p.set(x, y + sy * 0.35 + hOffset, z);
+      const sx = 0.70 + rand() * 0.24;
+      const sz = 0.66 + rand() * 0.22;
+      const sy = 0.13 + rand() * 0.06;
+      const hOffset = (rand() - 0.5) * 0.055;
+      e.set((rand() - 0.5) * 0.06, (rand() - 0.5) * 0.14, (rand() - 0.5) * 0.06);
+      q.setFromEuler(e);
+      p.set(x, y + sy * 0.3 + hOffset, z);
       sc.set(sx, sy, sz);
       matrices.push(new Matrix4().compose(p, q, sc));
 
-      // 灰紫色石板色調，外圈混入少許青苔綠意
-      const col = new Color('#8c8398');
-      col.offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.05, (rand() - 0.5) * 0.12);
-      if (r > 9.5 && rand() < (r - 9.2) * 0.14) {
-        col.lerp(new Color('#5f8746'), 0.35 + rand() * 0.35);
+      const base = palette[Math.floor(rand() * palette.length)]!.clone();
+      base.offsetHSL((rand() - 0.5) * 0.025, (rand() - 0.5) * 0.05, (rand() - 0.5) * 0.09);
+      // 外緣石板混入柔和青苔調
+      if (r > 8.6 && rand() < (r - 8.2) * 0.11) {
+        base.lerp(new Color('#6d8c52'), 0.28 + rand() * 0.3);
       }
-      colors.push(col);
+      colors.push(base);
+
+      if (rand() < (r > 9.5 ? 0.28 : 0.075)) {
+        seamSpots.push({ x: x + stepX * 0.45, z: z + stepZ * 0.42, r });
+      }
     }
   }
 
-  const slabGeo = new BoxGeometry(1, 1, 1);
-  const slabMat = new MeshStandardMaterial({ color: '#ffffff', flatShading: true, roughness: 0.9, metalness: 0.04 });
+  const tex = getStoneTextures();
+  const slabGeo = buildBeveledSlabGeo();
+  const slabMat = new MeshStandardMaterial({
+    color: '#ffffff',
+    map: tex.albedo,
+    normalMap: tex.normal,
+    normalScale: new Vector2(0.85, 0.85),
+    roughnessMap: tex.roughness,
+    roughness: 0.92,
+    metalness: 0.04,
+  });
   const slabMesh = new InstancedMesh(slabGeo, slabMat, matrices.length);
   slabMesh.receiveShadow = true;
   slabMesh.castShadow = false;
@@ -64,27 +93,36 @@ export function buildPlazaSlabs(rand: () => number): Group {
   if (slabMesh.instanceColor) slabMesh.instanceColor.needsUpdate = true;
   group.add(slabMesh);
 
-  // 2) 廣場邊緣青苔與低矮草簇（沿 r = 9.5..14.8 m 滲入石縫）
-  const mossCount = 110;
-  const mossGeo = new DodecahedronGeometry(0.32, 0);
+  // 2) 石縫青苔與草叢（由內圈石縫延展至廣場外緣）
+  const mossCount = Math.min(220, seamSpots.length + 60);
+  const mossGeo = new DodecahedronGeometry(0.24, 0);
   const mossMat = new MeshStandardMaterial({ color: '#ffffff', flatShading: true, roughness: 0.88, metalness: 0.02 });
   const mossMesh = new InstancedMesh(mossGeo, mossMat, mossCount);
   mossMesh.receiveShadow = true;
-  const mossColors = [new Color('#4f8236'), new Color('#699c3e'), new Color('#7fb044')];
+  const mossCols = [new Color('#56853c'), new Color('#729f46'), new Color('#8eb24a'), new Color('#4c7638')];
   for (let i = 0; i < mossCount; i++) {
-    const angle = rand() * Math.PI * 2;
-    const r = 9.6 + Math.pow(rand(), 0.7) * 5.2;
-    const x = Math.cos(angle) * r;
-    const z = Math.sin(angle) * r;
+    const sp = seamSpots[i];
+    let x = 0;
+    let z = 0;
+    let r = 11;
+    if (sp) {
+      x = sp.x; z = sp.z; r = sp.r;
+    } else {
+      const a = rand() * Math.PI * 2;
+      r = 10.2 + rand() * 4.6;
+      x = Math.cos(a) * r; z = Math.sin(a) * r;
+    }
     const y = sampleIslandHeight(x, z);
-    const sx = 0.8 + rand() * 1.4;
-    const sy = 0.22 + rand() * 0.32;
-    const sz = 0.8 + rand() * 1.3;
-    q.setFromAxisAngle(up, rand() * Math.PI * 2);
-    p.set(x, y + sy * 0.18, z);
+    const outerMul = r > 10 ? 1.25 : 0.65;
+    const sx = (0.45 + rand() * 0.75) * outerMul;
+    const sy = (0.16 + rand() * 0.22) * outerMul;
+    const sz = (0.45 + rand() * 0.75) * outerMul;
+    e.set(0, rand() * Math.PI * 2, 0);
+    q.setFromEuler(e);
+    p.set(x, y + sy * 0.25 + 0.02, z);
     sc.set(sx, sy, sz);
     mossMesh.setMatrixAt(i, new Matrix4().compose(p, q, sc));
-    mossMesh.setColorAt(i, mossColors[i % mossColors.length]!);
+    mossMesh.setColorAt(i, mossCols[i % mossCols.length]!);
   }
   mossMesh.instanceMatrix.needsUpdate = true;
   if (mossMesh.instanceColor) mossMesh.instanceColor.needsUpdate = true;

@@ -6,6 +6,7 @@ import { CROSSFADE, type CastKind, TARGET_CHAR_HEIGHT } from '../character/AnimC
 import { CharacterAnimController } from '../character/CharacterAnimController';
 import { HitFlashController } from '../character/HitFlash';
 import { FlowingCape, HandGlowRig, styleKayKitModel } from '../character/KayKitRig';
+import { HandLightningArcs } from '../../skills/HandLightningArcs';
 
 export interface MageMotionState {
   velocity: Vector3;
@@ -27,6 +28,7 @@ export class MageAvatar {
   private anim: CharacterAnimController | null = null;
   private cape: FlowingCape | null = null;
   private handGlow: HandGlowRig | null = null;
+  private handArcs: HandLightningArcs | null = null;
   private readonly hitFlash = new HitFlashController();
 
   private phase = 0;
@@ -65,13 +67,22 @@ export class MageAvatar {
     model.scale.setScalar(scale);
     model.position.y = -box.min.y * scale;
 
-    styleKayKitModel(model, '#ffd4a6', 0.95);
-    this.cape = new FlowingCape('#b31c24', '#ffb870');
+    styleKayKitModel(model, '#ffe0b8', 0.26);
+    this.cape = new FlowingCape({
+      baseHex: '#b81d28',
+      darkHex: '#6c101b',
+      trimHex: '#d49a34',
+      trimLightHex: '#ffdf82',
+      rimHex: '#ffd89e',
+    });
     (model.getObjectByName('chest') ?? model).add(this.cape.mesh);
 
-    // 施法與懸浮時左手火光、右手紫色電光
+    // 施法與懸浮時左手火／電光＋跳動紫色電弧、右手元素光
     this.handGlow = new HandGlowRig('#ff7a1c', '#a855ff');
-    (model.getObjectByName('hand.l') ?? model).add(this.handGlow.left);
+    this.handArcs = new HandLightningArcs();
+    const leftHand = model.getObjectByName('hand.l') ?? model;
+    leftHand.add(this.handGlow.left);
+    leftHand.add(this.handArcs.lines);
     (model.getObjectByName('hand.r') ?? model).add(this.handGlow.right);
 
     this.modelHolder.add(model);
@@ -160,6 +171,13 @@ export class MageAvatar {
     this.handBoostL = Math.max(0, this.handBoostL - dt * 3.2);
     this.handBoostR = Math.max(0, this.handBoostR - dt * 3.2);
     this.handGlow?.update(dt, this.dead ? 0 : glowTarget, this.handBoostL, this.handBoostR);
+    // 施法中或剛出招時主角左手紫電弧強烈跳動，懸浮／衝刺時中等活躍（對照目標圖）
+    const arcTarget = this.dead
+      ? 0
+      : this.anim?.isCasting
+        ? 1.35
+        : Math.max(this.handBoostL * 0.85, this.handBoostR * 0.7, state.hovering ? 0.85 : state.dashing ? 0.55 : 0);
+    this.handArcs?.update(dt, arcTarget);
     this.cape?.update(dt, speed, state.verticalSpeed, state.dashing);
     this.hitFlash.update(dt);
 

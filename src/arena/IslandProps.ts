@@ -1,9 +1,10 @@
 import {
-  BoxGeometry, Color, CylinderGeometry, DodecahedronGeometry, Group, IcosahedronGeometry, InstancedMesh,
-  Matrix4, MeshStandardMaterial, Quaternion, Vector3,
+  Color, CylinderGeometry, DodecahedronGeometry, Group, IcosahedronGeometry, InstancedMesh,
+  Matrix4, MeshStandardMaterial, Quaternion, Vector2, Vector3,
 } from 'three';
 import { islandEdgeRadius, sampleIslandHeight, stonePathFactor } from './islandGeo';
 import { buildPlazaSlabs } from './PlazaSlabs';
+import { buildBeveledSlabGeo, getStoneTextures } from './ProceduralStoneTex';
 
 export interface PropExclusion {
   readonly x: number;
@@ -46,31 +47,43 @@ export function buildIslandProps(exclusions: readonly PropExclusion[]): Group {
   const up = new Vector3(0, 1, 0);
   const col = new Color();
 
-  // 1) 石板小路立體石塊（沿 4 條主路鋪設）
-  const slabGeo = new BoxGeometry(1.15, 0.14, 0.85);
-  const slabMat = new MeshStandardMaterial({ color: '#aba2ab', flatShading: true, roughness: 0.88, metalness: 0.04 });
+  // 1) 石板小路細塊立體倒角石（沿 4 條主路鋪設，與廣場質感統一）
+  const stoneTex = getStoneTextures();
+  const slabGeo = buildBeveledSlabGeo();
+  const slabMat = new MeshStandardMaterial({
+    color: '#ffffff',
+    map: stoneTex.albedo,
+    normalMap: stoneTex.normal,
+    normalScale: new Vector2(0.8, 0.8),
+    roughnessMap: stoneTex.roughness,
+    roughness: 0.9,
+    metalness: 0.04,
+  });
   const slabMatrices: Matrix4[] = [];
   const slabColors: Color[] = [];
   const addPathSlabs = (axis: 'north' | 'south' | 'east' | 'west'): void => {
-    for (let dist = 13.5; dist <= 41; dist += 1.65) {
+    for (let dist = 13.8; dist <= 45; dist += 1.05) {
       const sign = axis === 'north' || axis === 'west' ? -1 : 1;
-      const lateral = (rand() - 0.5) * 1.4;
-      let x = 0;
-      let z = 0;
-      if (axis === 'north' || axis === 'south') {
-        z = sign * dist;
-        x = Math.sin(z * 0.105) * (axis === 'north' ? 1.8 : 2.1) + lateral;
-      } else {
-        x = sign * dist;
-        z = -2 + Math.sin(x * 0.1) * 1.6 + lateral;
+      for (let lane = -1; lane <= 1; lane++) {
+        if (lane === 0 && rand() < 0.2) continue;
+        const lateral = lane * 0.92 + (rand() - 0.5) * 0.25;
+        let x = 0;
+        let z = 0;
+        if (axis === 'north' || axis === 'south') {
+          z = sign * dist;
+          x = Math.sin(z * 0.105) * (axis === 'north' ? 1.8 : 2.1) + lateral;
+        } else {
+          x = sign * dist;
+          z = -2 + Math.sin(x * 0.1) * 1.6 + lateral;
+        }
+        if (isNearExclusion(x, z, 0.6, exclusions)) continue;
+        const y = sampleIslandHeight(x, z) + 0.04;
+        q.setFromAxisAngle(up, (rand() - 0.5) * 0.35);
+        sc.set(0.70 + rand() * 0.28, 0.13 + rand() * 0.05, 0.68 + rand() * 0.26);
+        p.set(x, y, z);
+        slabMatrices.push(new Matrix4().compose(p, q, sc));
+        slabColors.push(new Color('#ab9db8').offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.05, (rand() - 0.5) * 0.1));
       }
-      if (isNearExclusion(x, z, 0.8, exclusions)) continue;
-      const y = sampleIslandHeight(x, z) + 0.03;
-      q.setFromAxisAngle(up, rand() * Math.PI);
-      sc.set(0.75 + rand() * 0.65, 0.8 + rand() * 0.5, 0.75 + rand() * 0.65);
-      p.set(x, y, z);
-      slabMatrices.push(new Matrix4().compose(p, q, sc));
-      slabColors.push(new Color('#a59da8').offsetHSL(0, (rand() - 0.5) * 0.04, (rand() - 0.5) * 0.12));
     }
   };
   addPathSlabs('north');
@@ -135,34 +148,36 @@ function addTreesAndFlowers(group: Group, rand: () => number, exclusions: readon
   const up = new Vector3(0, 1, 0);
   const col = new Color();
 
-  const treeCount = 28;
-  const bushCount = 32;
-  const trunkGeo = new CylinderGeometry(0.16, 0.32, 2.8, 6);
-  trunkGeo.translate(0, 1.4, 0);
-  const trunkMat = new MeshStandardMaterial({ color: '#6b4f42', flatShading: true, roughness: 0.92, metalness: 0.02 });
+  const treeCount = 14;
+  const bushCount = 28;
+  const trunkGeo = new CylinderGeometry(0.14, 0.28, 2.5, 6);
+  trunkGeo.translate(0, 1.25, 0);
+  const trunkMat = new MeshStandardMaterial({ color: '#695350', flatShading: true, roughness: 0.92, metalness: 0.02 });
   const trunks = new InstancedMesh(trunkGeo, trunkMat, treeCount);
   trunks.castShadow = true;
   trunks.receiveShadow = true;
 
-  // 樹冠與灌木共用低多邊形球體（每棵樹 2 層樹冠 + 灌木）
+  // 樹冠與灌木共用低多邊形球體（收斂比例與色調，讓位給古堡建築與夕陽構圖）
   const foliageGeo = new IcosahedronGeometry(1, 1);
-  const foliageMat = new MeshStandardMaterial({ color: '#ffffff', flatShading: true, roughness: 0.82, metalness: 0.02 });
+  const foliageMat = new MeshStandardMaterial({ color: '#ffffff', flatShading: true, roughness: 0.84, metalness: 0.02 });
   const foliage = new InstancedMesh(foliageGeo, foliageMat, treeCount * 2 + bushCount);
-  foliage.castShadow = true;
+  foliage.castShadow = false;
   foliage.receiveShadow = true;
 
-  const treePalette = [new Color('#e8a238'), new Color('#d98c32'), new Color('#7db342'), new Color('#9ec445')];
+  const treePalette = [new Color('#c9954c'), new Color('#7fa64e'), new Color('#95b254'), new Color('#b58958')];
   let ti = 0;
   let fi = 0;
   for (let tries = 0; tries < 500 && ti < treeCount; tries++) {
     const angle = rand() * Math.PI * 2;
+    // 避開正前方（-Z 古堡與拱橋主視線扇區）
+    if (Math.sin(angle) < -0.55 && Math.abs(Math.cos(angle)) < 0.65) continue;
     const edge = islandEdgeRadius(angle);
-    const r = (0.38 + rand() * 0.48) * edge;
+    const r = (0.56 + rand() * 0.34) * edge;
     const x = Math.cos(angle) * r;
     const z = Math.sin(angle) * r;
-    if (stonePathFactor(x, z) > 0.15 || isNearExclusion(x, z, 4.2, exclusions)) continue;
+    if (stonePathFactor(x, z) > 0.15 || isNearExclusion(x, z, 4.5, exclusions)) continue;
     const y = sampleIslandHeight(x, z);
-    const scale = 0.85 + rand() * 0.75;
+    const scale = 0.68 + rand() * 0.52;
     const yaw = rand() * Math.PI * 2;
 
     q.setFromAxisAngle(up, yaw);

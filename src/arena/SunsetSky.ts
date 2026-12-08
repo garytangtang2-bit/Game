@@ -18,11 +18,12 @@ export function createSunsetSkyMaterial(sunDir: Vector3, sunColor: Color): Shade
   const uniforms: SunsetSkyUniforms = {
     uSunDir: { value: sunDir.clone().normalize() },
     uSunColor: { value: sunColor.clone() },
-    uZenith: { value: new Color('#2c3a7c') },
-    uUpperMid: { value: new Color('#9f73ba') },
-    uLowerMid: { value: new Color('#f29486') },
-    uHorizon: { value: new Color('#ffd98c') },
-    uBelow: { value: new Color('#584475') },
+    // 對照目標圖四段夕陽層次：地平線暖金黃 → 粉紅 → 夢幻紫 → 高空淡藍
+    uZenith: { value: new Color('#4b6fc2') },
+    uUpperMid: { value: new Color('#9e6bc4') },
+    uLowerMid: { value: new Color('#f68ba6') },
+    uHorizon: { value: new Color('#ffe499') },
+    uBelow: { value: new Color('#7b5b9e') },
   };
   return new ShaderMaterial({
     name: 'SunsetSky',
@@ -49,20 +50,35 @@ void main() {
   float h = clamp(d.y, -1.0, 1.0);
   float up = max(h, 0.0);
 
-  // 四段夕陽漸層：地平線金黃 → 粉橙 → 淡紫 → 藍紫天頂
+  // 四段夕陽漸層：地平線金黃 → 粉桃 → 夢幻紫 → 淡藍天頂
   vec3 sky = mix(uHorizon, uLowerMid, smoothstep(0.0, 0.14, up));
   sky = mix(sky, uUpperMid, smoothstep(0.11, 0.36, up));
-  sky = mix(sky, uZenith, smoothstep(0.30, 0.82, up));
-  // 地平線以下柔順融入粉紫雲海
-  sky = mix(sky, uBelow, smoothstep(0.03, -0.24, h));
+  sky = mix(sky, uZenith, smoothstep(0.32, 0.78, up));
+  sky = mix(sky, uBelow, smoothstep(0.04, -0.26, h));
 
-  // 太陽方向暖金大氣光暈與太陽圓盤（柔和不刺眼）
-  float sunCos = max(dot(d, normalize(uSunDir)), 0.0);
-  float horizonMask = smoothstep(-0.12, 0.06, h);
-  vec3 warmGlow = mix(vec3(1.0, 0.72, 0.62), uSunColor, 0.65);
-  vec3 glow = warmGlow * (pow(sunCos, 5.0) * 0.38 + pow(sunCos, 36.0) * 0.85) * horizonMask;
-  float disc = smoothstep(0.9982, 0.9994, sunCos) * horizonMask;
-  vec3 color = sky + glow + vec3(1.0, 0.93, 0.78) * disc * 2.4;
+  // 太陽方向大氣散射光暈、放射光束與明亮太陽圓盤
+  vec3 sDir = normalize(uSunDir);
+  float sunCos = max(dot(d, sDir), 0.0);
+  float horizonMask = smoothstep(-0.14, 0.05, h);
+  vec3 warmGlow = mix(vec3(1.0, 0.68, 0.72), uSunColor, 0.62);
+  // 寬域粉金夕陽霞光＋中域暖金光暈＋近太陽強光環
+  vec3 glow = warmGlow * (
+    pow(sunCos, 3.0) * 0.42 +
+    pow(sunCos, 16.0) * 0.68 +
+    pow(sunCos, 72.0) * 1.15
+  ) * horizonMask;
+  // 太陽方向柔和雲隙放射光束（輕量角向波紋，營造體積光感）
+  vec3 sRight = normalize(cross(vec3(0.0, 1.0, 0.0), sDir));
+  vec3 sUp = cross(sDir, sRight);
+  float ang = atan(dot(d, sUp), dot(d, sRight));
+  float rays = 0.5 + 0.5 * sin(ang * 7.0 + 0.6) * cos(ang * 13.0 - 0.9);
+  vec3 rayCol = vec3(1.0, 0.86, 0.68) * pow(sunCos, 6.0) * (0.14 + 0.22 * rays) * horizonMask;
+
+  float disc = smoothstep(0.9965, 0.9990, sunCos) * horizonMask;
+  float discCore = smoothstep(0.9988, 0.9996, sunCos) * horizonMask;
+  vec3 color = sky + glow + rayCol
+    + vec3(1.0, 0.88, 0.64) * disc * 1.85
+    + vec3(1.0, 0.98, 0.90) * discCore * 2.2;
 
   gl_FragColor = vec4(color, 1.0);
 }`,

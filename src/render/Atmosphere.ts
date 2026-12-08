@@ -70,26 +70,26 @@ export class Atmosphere {
     scene.fog = new FogExp2(new Color('#d9a4bc'), 0.0014);
     renderer.toneMappingExposure = 1.05;
 
-    // 單一太陽平行光：覆蓋整個主浮空島（直徑 120 m）
-    this.sunLight = new DirectionalLight('#ffd29d', 3.2);
+    // 單一太陽平行光：覆蓋主浮空島與 3 座拱橋衛星浮空島
+    this.sunLight = new DirectionalLight('#ffd49c', 3.3);
     this.sunLight.castShadow = true;
     const sc = this.sunLight.shadow.camera;
-    sc.left = -74;
-    sc.right = 74;
-    sc.top = 74;
-    sc.bottom = -74;
+    sc.left = -88;
+    sc.right = 88;
+    sc.top = 88;
+    sc.bottom = -88;
     sc.near = 10;
-    sc.far = 260;
+    sc.far = 290;
     this.sunLight.shadow.bias = -0.0003;
-    this.sunLight.shadow.normalBias = 0.04;
+    this.sunLight.shadow.normalBias = 0.045;
     sc.layers.set(LAYER_SHARED);
     sc.layers.enable(LAYER_SHADOW);
     sc.layers.enable(LAYER_PROP);
-    this.sunLight.target.position.set(0, 0, 0);
+    this.sunLight.target.position.set(0, 0, -14);
     scene.add(this.sunLight, this.sunLight.target);
 
-    // 半球補光：天空暖粉紫 + 地面暗綠
-    this.hemiLight = new HemisphereLight('#e8a8d4', '#3d5634', 1.0);
+    // 半球補光：天空粉紫霞光 + 地面暖紫反彈光（確保暗部呈紫色而非死黑）
+    this.hemiLight = new HemisphereLight('#f2a4d8', '#6b5486', 1.25);
     scene.add(this.hemiLight);
   }
 
@@ -174,8 +174,8 @@ export class Atmosphere {
       (u['uSunDir']?.value as Vector3 | undefined)?.copy(this.sunDirection);
       (u['uSunColor']?.value as Color | undefined)?.copy(this.sunColor);
     }
-    // 太陽平行光置於 sunDirection * 120 處，永遠高於地平線並照向島中心
-    this.sunLight.position.copy(this.sunDirection).multiplyScalar(120);
+    // 太陽平行光置於目標中心沿 sunDirection * 135 處，覆蓋主島與北側衛星島群
+    this.sunLight.position.copy(this.sunLight.target.position).addScaledVector(this.sunDirection, 135);
     this.sunLight.intensity = light.sunIntensity;
     this.sunLight.color.copy(this.sunColor);
     this.sunLight.target.updateMatrixWorld();

@@ -21,12 +21,12 @@ export function generateWallWithArch(
   const colliders: StaticBoxSpec[] = [];
   const banners: BannerSpec[] = [];
 
-  const brickW = 0.78;
-  const brickH = 0.64;
-  const brickD = 0.66;
+  const brickW = 0.88;
+  const brickH = 0.72;
+  const brickD = 0.72;
   const cols = Math.round(length / brickW);
   const layers = Math.round(height / brickH);
-  const archHalfW = 1.85;
+  const archHalfW = 1.9;
   const archH = 3.6;
 
   const pushWallBrick = (lx: number, ly: number, lz: number, layer: number, isTrim: boolean): void => {
@@ -58,18 +58,19 @@ export function generateWallWithArch(
         if (Math.hypot(lx, dy) < archHalfW) continue;
       }
       if (isTop) {
-        // 前後雉堞垛口
-        if ((ci & 1) === 0) {
+        // 前後雉堞垛口＋廢墟缺口，營造滄桑古堡感
+        if ((ci & 1) === 0 && rand() > 0.16) {
           pushWallBrick(lx, yPos, thickness * 0.36, ly, true);
           pushWallBrick(lx, yPos, -thickness * 0.36, ly, true);
         }
       } else if (isWalk) {
-        // 城牆走道鋪滿
-        pushWallBrick(lx, yPos, -thickness * 0.3, ly, true);
-        pushWallBrick(lx, yPos, 0, ly, false);
-        pushWallBrick(lx, yPos, thickness * 0.3, ly, true);
+        // 城牆走道與兩側矮欄杆邊緣
+        pushWallBrick(lx, yPos, -thickness * 0.32, ly, true);
+        if (rand() > 0.08) pushWallBrick(lx, yPos, 0, ly, false);
+        pushWallBrick(lx, yPos, thickness * 0.32, ly, true);
       } else {
-        // 前後雙面磚牆
+        // 前後雙面磚牆（中高層偶有細小風化缺口）
+        if (ly >= layers - 3 && rand() < 0.06) continue;
         pushWallBrick(lx, yPos, thickness * 0.32, ly, false);
         pushWallBrick(lx, yPos, -thickness * 0.32, ly, false);
       }
@@ -123,9 +124,9 @@ export function generateStoneBridge(
   const colliders: StaticBoxSpec[] = [];
   const banners: BannerSpec[] = [];
 
-  const brickW = 0.76;
-  const brickH = 0.58;
-  const brickD = 0.74;
+  const brickW = 0.92;
+  const brickH = 0.68;
+  const brickD = 0.88;
   const cols = Math.round(length / brickW);
   const rows = Math.max(4, Math.round(width / brickD));
   const archSpan = length * 0.36;
@@ -163,9 +164,14 @@ export function generateStoneBridge(
       const lz = (ri - (rows - 1) * 0.5) * brickD;
       addBrick(lx, (deckLayer + 0.5) * brickH, lz, deckLayer, ri === 0 || ri === rows - 1);
     }
-    if ((ci & 1) === 0) {
-      addBrick(lx, (deckLayer + 1.5) * brickH, -width * 0.44, deckLayer + 1, true);
-      addBrick(lx, (deckLayer + 1.5) * brickH, width * 0.44, deckLayer + 1, true);
+    if ((ci & 1) === 0 && rand() > 0.14) {
+      addBrick(lx, (deckLayer + 1.45) * brickH, -width * 0.44, deckLayer + 1, true);
+      addBrick(lx, (deckLayer + 1.45) * brickH, width * 0.44, deckLayer + 1, true);
+      // 每隔 4 格立高一截石欄柱，呼應目標圖拱橋石墩
+      if (ci % 4 === 0) {
+        addBrick(lx, (deckLayer + 2.25) * brickH, -width * 0.44, deckLayer + 2, true);
+        addBrick(lx, (deckLayer + 2.25) * brickH, width * 0.44, deckLayer + 2, true);
+      }
     }
   }
 
@@ -209,11 +215,11 @@ export function generateClockTower(
   const banners: BannerSpec[] = [];
   const waterfalls: TowerWaterfallSpec[] = [];
 
-  const brickW = 0.78;
-  const brickH = 0.68;
-  const brickD = 0.68;
+  const brickW = 0.88;
+  const brickH = 0.76;
+  const brickD = 0.74;
   const layers = Math.round(height / brickH);
-  const perSide = Math.max(6, Math.round(width / brickW));
+  const perSide = Math.max(5, Math.round(width / brickW));
   const half = (perSide - 1) * brickW * 0.5;
 
   const pushSide = (
@@ -244,9 +250,10 @@ export function generateClockTower(
       const cs = Math.cos(sYaw);
       const sn = Math.sin(sYaw);
       for (let i = 0; i < perSide - 1; i++) {
-        // 雉堞頂隔塊留空；鐘室四面中央留大拱窗；正面底層留入口
+        // 雉堞頂隔塊留空並帶廢墟殘缺；鐘室四面中央留大拱窗；正面底層留入口
         const centerDist = Math.abs(i - (perSide - 2) * 0.5);
-        if (isTop && (i & 1) === 1) continue;
+        if (isTop && ((i & 1) === 1 || rand() < 0.18)) continue;
+        if (isCornice && rand() < 0.08) continue;
         if (isBelfry && centerDist < 1.1) continue;
         if (isDoor && side === 0 && centerDist < 1.0) continue;
 

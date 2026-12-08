@@ -13,13 +13,18 @@ interface SkyCloudSpec {
   rotY: number;
 }
 
-/** 生成 3 層立體低多邊形夕陽雲團座標（地平線帶、中空、高空） */
+/** 生成 4 層立體蓬鬆夕陽雲團座標（包圍島底前景雲環、地平線帶、中空、高空） */
 function buildSkyCloudSpecs(): SkyCloudSpec[] {
   const specs: SkyCloudSpec[] = [];
   const tiers = [
-    { count: 22, rMin: 170, rMax: 270, yMin: -6, yMax: 18, scale: 1.0 },
-    { count: 16, rMin: 150, rMax: 260, yMin: 28, yMax: 58, scale: 1.25 },
-    { count: 12, rMin: 120, rMax: 240, yMin: 66, yMax: 98, scale: 1.45 },
+    // 前景雲環：貼近主島與衛星島懸崖底（y = -19..-4），營造浮空島漂浮於厚實粉紫雲海之上
+    { count: 34, rMin: 56, rMax: 106, yMin: -19, yMax: -4, scale: 0.92 },
+    // 地平線低雲帶：厚重蓬鬆雲浪
+    { count: 26, rMin: 145, rMax: 245, yMin: -12, yMax: 16, scale: 1.22 },
+    // 中空霞雲
+    { count: 16, rMin: 140, rMax: 255, yMin: 26, yMax: 56, scale: 1.3 },
+    // 高空薄雲
+    { count: 12, rMin: 120, rMax: 240, yMin: 64, yMax: 96, scale: 1.4 },
   ];
   let seed = 17;
   const rand = (): number => {
@@ -28,15 +33,15 @@ function buildSkyCloudSpecs(): SkyCloudSpec[] {
   };
   for (const tier of tiers) {
     for (let i = 0; i < tier.count; i++) {
-      const baseAngle = (i / tier.count) * Math.PI * 2 + (rand() - 0.5) * 0.28;
+      const baseAngle = (i / tier.count) * Math.PI * 2 + (rand() - 0.5) * 0.25;
       const radius = tier.rMin + rand() * (tier.rMax - tier.rMin);
       const y = tier.yMin + rand() * (tier.yMax - tier.yMin);
-      const s = tier.scale * (11 + rand() * 14);
-      // 每朵主雲配 2 個側瓣，組成柔和蓬鬆剪影
-      specs.push({ angle: baseAngle, radius, y, sx: s * 1.6, sy: s * 0.52, sz: s * 1.1, rotY: rand() * Math.PI });
+      const s = tier.scale * (11 + rand() * 13);
+      // 每朵主雲配 2 個側瓣，組成柔和厚實積雲團
+      specs.push({ angle: baseAngle, radius, y, sx: s * 1.7, sy: s * 0.62, sz: s * 1.1, rotY: rand() * Math.PI });
       specs.push({
-        angle: baseAngle + 0.055, radius: radius + 4, y: y - s * 0.12,
-        sx: s * 1.1, sy: s * 0.42, sz: s * 0.85, rotY: rand() * Math.PI,
+        angle: baseAngle + 0.05, radius: radius + 5, y: y - s * 0.14,
+        sx: s * 1.2, sy: s * 0.5, sz: s * 0.9, rotY: rand() * Math.PI,
       });
     }
   }
@@ -163,15 +168,21 @@ float fbm(vec2 p) {
 void main() {
   vec2 uv = vWorldPos.xz * uScale + uDrift.xz * uTime * 0.08;
   float n = fbm(uv);
-  float billow = smoothstep(0.20, 0.80, n);
-  // 雲海柔和暖金粉光暈（太陽方向加強散射，整體柔和）
+  // 沿太陽方向偏移採樣，造出蓬鬆雲浪的迎陽亮面與粉紫陰影面（假體積光影）
+  vec2 sunStep = normalize(uSunDir.xz + vec2(1e-4)) * 0.22;
+  float nLit = fbm(uv + sunStep);
+  float billow = smoothstep(0.18, 0.78, n);
+  float crest = clamp((n - nLit) * 2.2 + 0.5, 0.0, 1.0);
+
   vec3 viewDir = normalize(vWorldPos - cameraPosition);
-  float sunGlow = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 3.0) * 0.48;
-  float rimMist = smoothstep(0.35, 0.9, billow) * 0.16;
-  vec3 col = mix(uColorLow, uColorHigh, billow) + vec3(1.0, 0.86, 0.72) * (sunGlow + rimMist);
-  // 遠方圓形淡出，柔和融入粉紫地平線
+  float sunGlow = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 3.0) * 0.55;
+  vec3 shadowCol = mix(uColorLow, vec3(0.56, 0.40, 0.72), 0.4);
+  vec3 litCol = mix(uColorHigh, vec3(1.0, 0.78, 0.76), 0.35);
+  vec3 col = mix(shadowCol, litCol, clamp(billow * 0.65 + crest * 0.45, 0.0, 1.0));
+  col += vec3(1.0, 0.84, 0.68) * (sunGlow + smoothstep(0.45, 0.92, billow) * 0.22);
+
   float dist = length(vWorldPos.xz);
-  float edgeFade = 1.0 - smoothstep(230.0, 460.0, dist);
+  float edgeFade = 1.0 - smoothstep(240.0, 470.0, dist);
   float alpha = billow * uOpacity * edgeFade;
   if (alpha < 0.01) discard;
   gl_FragColor = vec4(col, alpha);
@@ -215,35 +226,41 @@ varying vec2 vUv;
 varying vec3 vCenterW;
 varying float vSeed;
 
-// 柔和圓形雲瓣
+// 柔和圓形雲瓣與微噪聲
 float puff(vec2 p, vec2 c, vec2 r) {
   vec2 d = (p - c) / r;
-  return smoothstep(1.0, 0.15, dot(d, d));
+  return smoothstep(1.0, 0.12, dot(d, d));
 }
 
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
   float flip = vSeed > 0.5 ? 1.0 : -1.0;
-  // 5 個重疊柔邊雲瓣組成蓬鬆積雲輪廓
+  // 7 個重疊柔邊雲瓣組成厚實蓬鬆積雲輪廓（前景雲海與夕陽霞雲共用）
   float d = 0.0;
-  d = max(d, puff(p, vec2(0.0, -0.05), vec2(0.58, 0.54)));
-  d = max(d, puff(p, vec2(-0.46 * flip, -0.16), vec2(0.42, 0.40)));
-  d = max(d, puff(p, vec2(0.48 * flip, -0.18), vec2(0.44, 0.38)));
-  d = max(d, puff(p, vec2(-0.22 * flip, 0.24), vec2(0.38, 0.42)));
-  d = max(d, puff(p, vec2(0.24 * flip, 0.18), vec2(0.36, 0.38)));
-  // 底部略為平整、邊緣再加微弱波紋
-  float ripple = 0.06 * sin(p.x * 7.0 + vSeed * 12.0) * cos(p.y * 6.0);
-  float alpha = smoothstep(0.08, 0.72, d + ripple) * smoothstep(-0.92, -0.35, p.y);
+  d = max(d, puff(p, vec2(0.0, -0.04), vec2(0.60, 0.56)));
+  d = max(d, puff(p, vec2(-0.48 * flip, -0.14), vec2(0.45, 0.42)));
+  d = max(d, puff(p, vec2(0.50 * flip, -0.16), vec2(0.46, 0.40)));
+  d = max(d, puff(p, vec2(-0.26 * flip, 0.24), vec2(0.42, 0.44)));
+  d = max(d, puff(p, vec2(0.26 * flip, 0.20), vec2(0.38, 0.40)));
+  d = max(d, puff(p, vec2(-0.68 * flip, -0.26), vec2(0.30, 0.28)));
+  d = max(d, puff(p, vec2(0.68 * flip, -0.24), vec2(0.30, 0.28)));
+
+  // 多頻蓬鬆雲絮邊緣，消除硬邊平板感
+  float wisp = 0.08 * sin(p.x * 8.0 + vSeed * 15.0) * cos(p.y * 7.0)
+             + 0.045 * cos(p.x * 16.0 - p.y * 12.0 + vSeed * 9.0);
+  float alpha = smoothstep(0.06, 0.68, d + wisp) * smoothstep(-0.95, -0.32, p.y);
   if (alpha < 0.015) discard;
 
   vec3 viewDir = normalize(vCenterW - cameraPosition);
-  float sunAlign = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 2.4);
-  float topGrad = smoothstep(-0.55, 0.65, p.y);
-  // 雲邊透光（alpha 中段最亮，形成蓬鬆夕陽金邊）
-  float rim = smoothstep(0.08, 0.42, alpha) * (1.0 - smoothstep(0.42, 0.92, alpha));
-  vec3 base = mix(uColorLow * 1.12, uColorHigh, topGrad * 0.78 + 0.15);
-  vec3 goldEdge = vec3(1.0, 0.86, 0.56) * (rim * (0.65 + 1.15 * sunAlign) + topGrad * sunAlign * 0.42);
-  gl_FragColor = vec4(base + goldEdge, alpha * 0.78);
+  float sunAlign = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 2.2);
+  float topGrad = smoothstep(-0.55, 0.72, p.y);
+  // 雲腹呈現粉紫色陰影、雲頂受夕陽染成暖粉金、外緣具銀金透光邊
+  float rim = smoothstep(0.06, 0.42, alpha) * (1.0 - smoothstep(0.44, 0.92, alpha));
+  vec3 underCol = mix(uColorLow * 1.18, vec3(0.56, 0.40, 0.72), 0.45);
+  vec3 topCol = mix(uColorHigh, vec3(1.0, 0.80, 0.84), 0.35);
+  vec3 base = mix(underCol, topCol, topGrad * 0.82 + 0.12);
+  vec3 goldEdge = vec3(1.0, 0.86, 0.60) * (rim * (0.72 + 1.25 * sunAlign) + topGrad * sunAlign * 0.48);
+  gl_FragColor = vec4(base + goldEdge, alpha * 0.84);
 }`,
     });
   }

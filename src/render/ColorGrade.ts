@@ -2,16 +2,16 @@ import { LinearFilter, RGBAFormat, SRGBColorSpace, UnsignedByteType } from 'thre
 import { LookupTexture } from 'postprocessing';
 
 /**
- * 程序化 3D LUT 調色（不需外部 .cube 檔）：
- *  - 暖高光、冷陰影（split toning）：亮部推向琥珀，暗部推向藍青
- *  - 輕微 S 曲線提高對比
- *  - 略降飽和後再補回中間調飽和，避免夕陽過艷
- * 輸入／輸出皆為 sRGB（色調映射之後套用）。
+ * 程序化 3D LUT 調色（對照目標圖粉紫夕陽＋暖金高光）：
+ *  - 暗部推向夢幻紫藍並微提底色，防止陰影死黑
+ *  - 中間調帶柔和粉紫夕陽氛圍
+ *  - 高光推向暖金琥珀，配合輕微 S 曲線與鮮明色彩飽和
  */
 export function createDuskLUT(size = 32): LookupTexture {
   const data = new Uint8Array(size * size * size * 4);
-  const shadowTint = [0.86, 0.95, 1.12];
-  const highTint = [1.08, 1.0, 0.86];
+  const shadowTint = [1.05, 0.86, 1.24];
+  const midTint = [1.04, 0.96, 1.05];
+  const highTint = [1.11, 1.01, 0.83];
   let i = 0;
   for (let b = 0; b < size; b++) {
     for (let g = 0; g < size; g++) {
@@ -20,29 +20,35 @@ export function createDuskLUT(size = 32): LookupTexture {
         let G = g / (size - 1);
         let B = b / (size - 1);
         const lum = 0.2126 * R + 0.7152 * G + 0.0722 * B;
-        // split toning 權重：陰影權重在暗部最大，高光權重在亮部最大
-        const ws = Math.pow(1 - lum, 2.2);
-        const wh = Math.pow(lum, 1.6);
+        const ws = Math.pow(1 - lum, 2.1);
+        const wm = 4 * lum * (1 - lum);
+        const wh = Math.pow(lum, 1.55);
         const tint = (c: number, idx: 0 | 1 | 2): number => {
           const s = shadowTint[idx] ?? 1;
+          const m = midTint[idx] ?? 1;
           const h = highTint[idx] ?? 1;
-          return c * (1 + (s - 1) * ws * 0.55 + (h - 1) * wh * 0.6);
+          return c * (1 + (s - 1) * ws * 0.58 + (m - 1) * wm * 0.35 + (h - 1) * wh * 0.65);
         };
         R = tint(R, 0);
         G = tint(G, 1);
         B = tint(B, 2);
-        // S 曲線（以 0.5 為中心的 smoothstep 混合）
-        const s = (c: number): number => {
+        // 極暗部微幅注入紫韻，確保暗部呈紫色而非死黑
+        const lift = Math.pow(1 - lum, 3.0);
+        R += 0.024 * lift;
+        G += 0.011 * lift;
+        B += 0.044 * lift;
+        // 輕柔 S 曲線強化畫面立體層次
+        const sCurve = (c: number): number => {
           const x = Math.min(1, Math.max(0, c));
           const sm = x * x * (3 - 2 * x);
-          return x + (sm - x) * 0.22;
+          return x + (sm - x) * 0.18;
         };
-        R = s(R);
-        G = s(G);
-        B = s(B);
-        // 飽和度：整體 0.94
+        R = sCurve(R);
+        G = sCurve(G);
+        B = sCurve(B);
+        // 鮮明夕陽飽和度（1.06）
         const l2 = 0.2126 * R + 0.7152 * G + 0.0722 * B;
-        const sat = 0.94;
+        const sat = 1.06;
         R = l2 + (R - l2) * sat;
         G = l2 + (G - l2) * sat;
         B = l2 + (B - l2) * sat;

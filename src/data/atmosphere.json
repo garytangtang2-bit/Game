@@ -1,35 +1,35 @@
 {
   "sun": {
-    "elevationDeg": 14,
-    "azimuthDeg": 285,
+    "elevationDeg": 15,
+    "azimuthDeg": 214,
     "color": [
       1.0,
-      0.68,
-      0.44
+      0.83,
+      0.62
     ],
     "intensity": 24
   },
   "sky": {
     "intensity": 0.4,
     "ground": [
-      0.15,
-      0.125,
-      0.1
+      0.18,
+      0.13,
+      0.24
     ],
     "backgroundBelow": [
+      0.16,
       0.11,
-      0.095,
-      0.1
+      0.22
     ]
   },
-  "environmentIntensity": 1.0,
-  "exposure": 0.82,
+  "environmentIntensity": 0.88,
+  "exposure": 1.1,
   "fog": {
-    "density": 0.0042,
-    "heightDensity": 0.012,
-    "heightFalloff": 0.12,
-    "heightBase": -6.0,
-    "maxLuminance": 1.4,
-    "start": 14
+    "density": 0.0022,
+    "heightDensity": 0.015,
+    "heightFalloff": 0.095,
+    "heightBase": -8.0,
+    "maxLuminance": 1.35,
+    "start": 16
   }
 }
