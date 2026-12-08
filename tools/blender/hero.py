@@ -349,6 +349,85 @@ def hierarchy(arm: bpy.types.Object) -> list[str]:
 #: 轉接時不做擺盪對齊的骨頭（只套用世界空間旋轉差）
 NO_SWING = {'pelvis'}
 
+#: 站立類動畫的雙腳平均位置（相對盆骨平均位置；x 側向、y 前後（−y 向前），公尺）。
+#: UAL 原本雙腳前後左右各闊開約 35–38 cm（相距約 52 cm），但長裙下襬只有約 50 × 39 cm，企定時對腳會穿出裙；
+#: 設定圖係併腳企（雙腳相距約 11 cm），所以用雙骨 IK 收窄，保留原本嘅盆骨擺動、膝頭方向同腳掌角度。
+_NARROW = {'l': (0.07, -0.02), 'r': (-0.07, 0.03)}
+STANCE: dict[str, dict[str, tuple[float, float]]] = {
+    name: _NARROW for name in ('idle', 'talk', 'castIdle', 'castEnter', 'castExit', 'castShoot')
+}
+#: 持劍待機保留少少架勢（相距約 30 cm），但仍然收喺裙襬入面
+STANCE['swordIdle'] = {'l': (0.11, -0.09), 'r': (-0.11, 0.10)}
+
+
+def _leg_ik(W: dict[str, Matrix], side: str, target: Vector, Mt: dict[str, Matrix],
+            desc: list[str]) -> None:
+    """
+    雙骨 IK：將 thigh→calf→foot 拉到 target（腳眼位置），直接改世界矩陣 W。
+    - 膝頭留喺原本動畫膝頭所在嘅平面（保持原本屈膝方向）；冇屈膝時向前（−y）。
+    - 大腿、小腿用最小旋轉轉向新方向，保留原本扭轉；腳掌保持原本世界角度（照舊平貼地面）。
+    - 腳掌以下嘅子骨（ball 等）跟住腳眼平移。
+    """
+    th, ca, ft = f'thigh_{side}', f'calf_{side}', f'foot_{side}'
+    H = W[th].translation.copy()
+    off1 = (Mt[th].inverted() @ Mt[ca]).translation
+    off2 = (Mt[ca].inverted() @ Mt[ft]).translation
+    L1, L2 = off1.length, off2.length
+    R1, R2, R3 = W[th].to_3x3(), W[ca].to_3x3(), W[ft].to_3x3()
+    K0, F0 = W[ca].translation.copy(), W[ft].translation.copy()
+    v = target - H
+    d = min(max(v.length, abs(L1 - L2) + 1e-4), (L1 + L2) * 0.9995)
+    u = v.normalized()
+    a = (L1 * L1 - L2 * L2 + d * d) / (2.0 * d)
+    h = math.sqrt(max(L1 * L1 - a * a, 0.0))
+    pole = K0 - H
+    pole -= u * pole.dot(u)
+    if pole.length < 1e-5:
+        fwd = Vector((0.0, -1.0, 0.0))
+        pole = fwd - u * fwd.dot(u)
+    pole.normalize()
+    K = H + u * a + pole * h
+    T = H + u * d
+    D1 = (R1 @ off1).rotation_difference(K - H).to_matrix()
+    R2a = D1 @ R2
+    D2 = (R2a @ off2).rotation_difference(T - K).to_matrix()
+    W[th] = Matrix.Translation(H) @ (D1 @ R1).to_4x4()
+    W[ca] = Matrix.Translation(K) @ (D2 @ R2a).to_4x4()
+    shift = T - F0
+    W[ft] = Matrix.Translation(T) @ R3.to_4x4()
+    for b in desc:
+        W[b] = Matrix.Translation(W[b].translation + shift) @ W[b].to_3x3().to_4x4()
+
+
+def narrow_stance(frames: list[dict[str, Matrix]], stance: dict[str, tuple[float, float]],
+                  Mt: dict[str, Matrix], parents: dict[str, str | None]) -> tuple[float, float]:
+    """
+    將一段站立動畫嘅雙腳平均位置移到 stance（相對盆骨平均位置），逐格保留原本嘅細微腳部移動。
+    回傳（原本雙腳平均距離, 新距離），用嚟印出驗收。
+    """
+    def descendants(root: str) -> list[str]:
+        out, todo = [], [root]
+        while todo:
+            p = todo.pop()
+            kids = [b for b, q in parents.items() if q == p]
+            out += kids
+            todo += kids
+        return out
+
+    pel = sum((W['pelvis'].translation for W in frames), Vector()) / len(frames)
+    before: dict[str, Vector] = {}
+    for s in ('l', 'r'):
+        before[s] = sum((W[f'foot_{s}'].translation for W in frames), Vector()) / len(frames)
+    for s in ('l', 'r'):
+        dx, dy = stance[s]
+        want = Vector((pel.x + dx, pel.y + dy, before[s].z))
+        delta = want - before[s]
+        desc = descendants(f'foot_{s}')
+        for W in frames:
+            _leg_ik(W, s, W[f'foot_{s}'].translation + delta, Mt, desc)
+    after = {s: sum((W[f'foot_{s}'].translation for W in frames), Vector()) / len(frames) for s in ('l', 'r')}
+    return (before['l'] - before['r']).xy.length, (after['l'] - after['r']).xy.length
+
 
 def retarget(tgt: bpy.types.Object) -> None:
     bpy.ops.import_scene.gltf(filepath=str(UAL))
@@ -391,6 +470,7 @@ def retarget(tgt: bpy.types.Object) -> None:
         act_t = bpy.data.actions.new(gname)
         tgt.animation_data.action = act_t
         prev: dict[str, Quaternion] = {}
+        frames: list[dict[str, Matrix]] = []
         for f in range(f0, f1 + 1):
             scn.frame_set(f)
             W: dict[str, Matrix] = {}
@@ -407,6 +487,12 @@ def retarget(tgt: bpy.types.Object) -> None:
                 else:
                     pos = W[p] @ (Mt[p].inverted() @ Mt[b]).translation
                 W[b] = Matrix.Translation(pos) @ R.to_4x4()
+            frames.append(W)
+        # 站立類動畫：雙腳收窄到裙襬入面（見 STANCE）
+        if gname in STANCE:
+            d0, d1 = narrow_stance(frames, STANCE[gname], Mt, parents)
+            print(f'    {gname}：雙腳距離 {d0:.3f} → {d1:.3f} m')
+        for k, W in enumerate(frames):
             for b in names:
                 p = parents[b]
                 basis = rest_local[b].inverted() @ ((W[p].inverted() @ W[b]) if p else W[b])
@@ -417,10 +503,10 @@ def retarget(tgt: bpy.types.Object) -> None:
                 pb = tgt.pose.bones[b]
                 pb.rotation_mode = 'QUATERNION'
                 pb.rotation_quaternion = q
-                pb.keyframe_insert('rotation_quaternion', frame=f - f0, group=b)
+                pb.keyframe_insert('rotation_quaternion', frame=k, group=b)
                 if b == 'pelvis':
                     pb.location = loc
-                    pb.keyframe_insert('location', frame=f - f0, group=b)
+                    pb.keyframe_insert('location', frame=k, group=b)
         act_t.use_fake_user = True
         print(f'    {sname} → {gname}：{f1 - f0 + 1} 格')
     tgt.animation_data.action = None
