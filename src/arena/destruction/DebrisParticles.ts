@@ -52,7 +52,7 @@ export class DebrisParticles {
     this.chipSlots = Array.from({ length: maxChips }, makeSlot);
 
     const zero = new Matrix4().makeScale(0, 0, 0);
-    const chipCol = new Color('#827791');
+    const chipCol = new Color('#9a8f82');
     for (let i = 0; i < maxDust; i++) this.dustMesh.setMatrixAt(i, zero);
     for (let i = 0; i < maxChips; i++) {
       this.chipMesh.setMatrixAt(i, zero);

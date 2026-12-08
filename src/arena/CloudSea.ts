@@ -17,14 +17,14 @@ interface SkyCloudSpec {
 function buildSkyCloudSpecs(): SkyCloudSpec[] {
   const specs: SkyCloudSpec[] = [];
   const tiers = [
-    // 前景雲環：貼近主島與衛星島懸崖底（y = -19..-4），營造浮空島漂浮於厚實粉紫雲海之上
-    { count: 34, rMin: 56, rMax: 106, yMin: -19, yMax: -4, scale: 0.92 },
-    // 地平線低雲帶：厚重蓬鬆雲浪
-    { count: 26, rMin: 145, rMax: 245, yMin: -12, yMax: 16, scale: 1.22 },
-    // 中空霞雲
-    { count: 16, rMin: 140, rMax: 255, yMin: 26, yMax: 56, scale: 1.3 },
+    // 前景厚實雲環：緊貼 36 m 主島懸崖與拱橋下方（y = -14..-2.5），一開局兩側與橋底即見翻湧雲海
+    { count: 44, rMin: 34, rMax: 78, yMin: -14.5, yMax: -2.4, scale: 0.85 },
+    // 中景雲海帶：連接衛星島與遠景浮空島之間
+    { count: 34, rMin: 82, rMax: 155, yMin: -12.5, yMax: 2.5, scale: 1.15 },
+    // 地平線霞雲帶
+    { count: 24, rMin: 155, rMax: 255, yMin: 6, yMax: 34, scale: 1.32 },
     // 高空薄雲
-    { count: 12, rMin: 120, rMax: 240, yMin: 64, yMax: 96, scale: 1.4 },
+    { count: 14, rMin: 130, rMax: 245, yMin: 46, yMax: 84, scale: 1.42 },
   ];
   let seed = 17;
   const rand = (): number => {

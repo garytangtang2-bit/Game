@@ -5,24 +5,24 @@ import type { QualityLevel } from '../render/Quality';
 import { islandEdgeRadius, sampleIslandHeight, stonePathFactor } from './islandGeo';
 import type { PropExclusion } from './IslandProps';
 
-const MAX_GRASS_CLUMPS = 14000;
+const MAX_GRASS_CLUMPS = 18000;
 const QUALITY_GRASS_COUNT: Readonly<Record<QualityLevel, number>> = {
   low: 4200,
-  medium: 9000,
-  high: 14000,
+  medium: 11500,
+  high: 18000,
 };
 
-/** 建立一叢 3 片交叉草葉的輕量幾何（每叢 3 個三角形，uv.y 代表草高 0..1） */
+/** 建立一叢 3 片交叉草葉的輕量幾何（低矮草叢高 0.34 m，不遮擋懸崖與雲海視線） */
 function createClumpGeometry(): BufferGeometry {
   const pos: number[] = [];
   const uv: number[] = [];
   const angles = [0, Math.PI / 3, (Math.PI * 2) / 3];
   for (const a of angles) {
-    const dx = Math.cos(a) * 0.14;
-    const dz = Math.sin(a) * 0.14;
-    const leanX = -Math.sin(a) * 0.06;
-    const leanZ = Math.cos(a) * 0.06;
-    pos.push(-dx, 0, -dz, dx, 0, dz, leanX, 0.52, leanZ);
+    const dx = Math.cos(a) * 0.13;
+    const dz = Math.sin(a) * 0.13;
+    const leanX = -Math.sin(a) * 0.05;
+    const leanZ = Math.cos(a) * 0.05;
+    pos.push(-dx, 0, -dz, dx, 0, dz, leanX, 0.34, leanZ);
     uv.push(0, 0, 1, 0, 0.5, 1);
   }
   const geo = new BufferGeometry();
@@ -49,9 +49,9 @@ export class GrassField {
       uniforms: {
         uTime: { value: 0 },
         uSunDir: { value: sunDir.clone().normalize() },
-        uColorRoot: { value: new Color('#366926') },
-        uColorMid: { value: new Color('#73b038') },
-        uColorTip: { value: new Color('#d6d44b') },
+        uColorRoot: { value: new Color('#364f25') },
+        uColorMid: { value: new Color('#627d37') },
+        uColorTip: { value: new Color('#b5a454') },
         uFogColor: { value: new Color('#d9a4bc') },
         uFogDensity: { value: 0.0014 },
       },
@@ -123,21 +123,22 @@ void main() {
     for (let tries = 0; tries < MAX_GRASS_CLUMPS * 3 && count < MAX_GRASS_CLUMPS; tries++) {
       const angle = rand() * Math.PI * 2;
       const edge = islandEdgeRadius(angle);
-      const frac = Math.sqrt(0.065 + rand() * 0.70); // 避開中心石台與最外懸崖岩邊
+      // 貼近石板走道外緣生長，但避開最外懸崖緣（frac <= 0.80）免擋住雲海
+      const frac = Math.sqrt(0.025 + rand() * 0.62);
       const r = edge * frac;
       const x = Math.cos(angle) * r;
       const z = Math.sin(angle) * r;
-      if (r < 15.2 || stonePathFactor(x, z) > 0.22) continue;
+      if (r < 4.4 || stonePathFactor(x, z) > 0.28) continue;
       let blocked = false;
       for (const e of exclusions) {
-        if (Math.hypot(x - e.x, z - e.z) < e.radius + 0.6) { blocked = true; break; }
+        if (Math.hypot(x - e.x, z - e.z) < e.radius + 0.5) { blocked = true; break; }
       }
       if (blocked) continue;
       const y = sampleIslandHeight(x, z);
       q.setFromAxisAngle(up, rand() * Math.PI * 2);
-      const s = 0.75 + rand() * 0.85;
-      p.set(x, y - 0.03, z);
-      sc.set(s, s * (0.75 + rand() * 0.65), s);
+      const s = 0.68 + rand() * 0.72;
+      p.set(x, y - 0.02, z);
+      sc.set(s, s * (0.65 + rand() * 0.55), s);
       m.compose(p, q, sc);
       this.mesh.setMatrixAt(count++, m);
     }

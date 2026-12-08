@@ -1,6 +1,7 @@
 import './ui/hud.css';
 import { Bench } from './core/Bench';
 import { createBus } from './core/Events';
+import { startKeyartShot } from './core/KeyartShot';
 import { isSafari } from './core/Platform';
 import { loadSettings } from './core/Settings';
 import { Game } from './Game';
@@ -46,6 +47,12 @@ async function boot(): Promise<void> {
   // 自動化測試／除錯用：?debug 時把遊戲實例掛到 window
   if (debugMode) window.__game = game;
   await game.init((p, label) => title.setProgress(p, label));
+
+  const shot = params.get('shot');
+  if (shot === 'keyart') {
+    startKeyartShot(game);
+    return;
+  }
 
   if (bench) {
     const b = new Bench(game, {

@@ -1,122 +1,199 @@
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, LineBasicMaterial, LineSegments,
+  AdditiveBlending, BufferAttribute, BufferGeometry, DoubleSide, Mesh, ShaderMaterial, Vector3,
 } from 'three';
 
-const BOLT_COUNT = 6;
-const SEGS_PER_BOLT = 5;
-const BRANCHES_PER_BOLT = 2;
-const TOTAL_SEGMENTS = BOLT_COUNT * (SEGS_PER_BOLT + BRANCHES_PER_BOLT * 2);
+const MAIN_BOLTS = 4;
+const MAIN_SEGS = 7;
+const BRANCH_SEGS = 3;
+const BRANCH_SLOTS = 4; // 每條主電弧抽出 4 條副分支（共 4 主弧＋16 分支）
+const TOTAL_SEGS = MAIN_BOLTS * (MAIN_SEGS + BRANCH_SLOTS * BRANCH_SEGS);
+const VERTS_PER_SEG = 8; // 每段以十字交叉雙片立體帶（8 頂點、4 三角形）確保任何角度皆粗實可見
+const INDICES_PER_SEG = 12;
+
+const ARC_VERT = /* glsl */ `
+attribute float aGlow;
+varying vec2 vUv;
+varying float vGlow;
+void main() {
+  vUv = uv;
+  vGlow = aGlow;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+const ARC_FRAG = /* glsl */ `
+uniform float uOpacity;
+varying vec2 vUv;
+varying float vGlow;
+void main() {
+  float across = abs(vUv.y * 2.0 - 1.0);
+  float core = exp(-across * across * 11.0);
+  float halo = exp(-across * across * 2.6);
+  // 中心白紫高能電核＋外層飽滿電紫光暈（HDR 數值觸發 Bloom 發光）
+  vec3 purple = vec3(1.15, 0.18, 2.85) * halo;
+  vec3 whiteCore = vec3(2.75, 2.15, 3.85) * core;
+  float alpha = halo * uOpacity * vGlow;
+  if (alpha < 0.015) discard;
+  gl_FragColor = vec4((purple + whiteCore) * vGlow, alpha);
+}`;
 
 /**
- * 掛載於主角左手（hand.l）的程序化紫色跳動電弧（單一 LineSegments = 1 draw call，零每幀 GC）。
- * 對照目標圖：施法、蓄力或懸浮時左手周圍持續閃動白心亮紫的鋸齒狀分支電弧。
+ * 掛載於主角座標空間的 3D 體積紫色閃電帶（單一 Mesh = 1 draw call，零每幀 GC）：
+ * - 長度 2.2–4.0 m、4 主弧＋多級分支，粗度由手心漸細至電尖，additive HDR 觸發 Bloom
+ * - 每 50–80 ms 重新生成鋸齒路徑，成為施法畫面主角級視覺元素
  */
 export class HandLightningArcs {
-  readonly lines: LineSegments;
+  readonly mesh: Mesh;
   private readonly positions: Float32Array;
-  private readonly colors: Float32Array;
-  private readonly mat: LineBasicMaterial;
+  private readonly glows: Float32Array;
+  private readonly mat: ShaderMaterial;
   private rebuildTimer = 0;
   private activeLevel = 0;
+  private segCursor = 0;
+  private readonly dir = new Vector3();
+  private readonly sideA = new Vector3();
+  private readonly sideB = new Vector3();
+  private readonly upRef = new Vector3(0, 1, 0);
+  private readonly altRef = new Vector3(1, 0, 0);
 
   constructor() {
-    this.positions = new Float32Array(TOTAL_SEGMENTS * 2 * 3);
-    this.colors = new Float32Array(TOTAL_SEGMENTS * 2 * 3);
+    this.positions = new Float32Array(TOTAL_SEGS * VERTS_PER_SEG * 3);
+    this.glows = new Float32Array(TOTAL_SEGS * VERTS_PER_SEG);
+    const uvs = new Float32Array(TOTAL_SEGS * VERTS_PER_SEG * 2);
+    const indices = new Uint16Array(TOTAL_SEGS * INDICES_PER_SEG);
+
+    for (let s = 0; s < TOTAL_SEGS; s++) {
+      const vb = s * VERTS_PER_SEG;
+      const ib = s * INDICES_PER_SEG;
+      for (let p = 0; p < 2; p++) {
+        const o = (vb + p * 4) * 2;
+        uvs[o] = 0; uvs[o + 1] = 0; uvs[o + 2] = 0; uvs[o + 3] = 1;
+        uvs[o + 4] = 1; uvs[o + 5] = 0; uvs[o + 6] = 1; uvs[o + 7] = 1;
+        const q = vb + p * 4;
+        const io = ib + p * 6;
+        indices[io] = q; indices[io + 1] = q + 2; indices[io + 2] = q + 1;
+        indices[io + 3] = q + 1; indices[io + 4] = q + 2; indices[io + 5] = q + 3;
+      }
+    }
+
     const geo = new BufferGeometry();
     geo.setAttribute('position', new BufferAttribute(this.positions, 3));
-    geo.setAttribute('color', new BufferAttribute(this.colors, 3));
+    geo.setAttribute('uv', new BufferAttribute(uvs, 2));
+    geo.setAttribute('aGlow', new BufferAttribute(this.glows, 1));
+    geo.setIndex(new BufferAttribute(indices, 1));
 
-    this.mat = new LineBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0,
-      blending: AdditiveBlending,
-      depthWrite: false,
+    this.mat = new ShaderMaterial({
+      vertexShader: ARC_VERT, fragmentShader: ARC_FRAG, transparent: true,
+      depthWrite: false, blending: AdditiveBlending, side: DoubleSide,
+      uniforms: { uOpacity: { value: 0 } },
     });
-    this.lines = new LineSegments(geo, this.mat);
-    this.lines.name = 'handLightningArcs';
-    this.lines.frustumCulled = false;
-    this.lines.visible = false;
-    this.lines.renderOrder = 6;
+    this.mesh = new Mesh(geo, this.mat);
+    this.mesh.name = 'handLightningArcs';
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+    this.mesh.renderOrder = 7;
   }
 
-  /** 每幀更新電弧活躍程度（0..1.6），定時重繪鋸齒折線模擬高頻跳動 */
-  update(dt: number, targetLevel: number): void {
-    if (dt <= 0) return;
-    this.activeLevel += (targetLevel - this.activeLevel) * Math.min(1, dt * 16);
+  /** 更新電弧強度（0..1.6），每 50–80 ms 重新隨機生成 2–4 m 粗細漸變多分支閃電 */
+  update(dt: number, targetLevel: number, forceRebuild = false): void {
+    if (dt > 0) this.activeLevel += (targetLevel - this.activeLevel) * Math.min(1, dt * 14);
+    else this.activeLevel = targetLevel;
     if (this.activeLevel < 0.04) {
-      this.lines.visible = false;
+      this.mesh.visible = false;
       return;
     }
-    this.lines.visible = true;
-    this.mat.opacity = Math.min(1, this.activeLevel * 0.95);
+    this.mesh.visible = true;
+    this.mat.uniforms['uOpacity']!.value = Math.min(1, this.activeLevel * 0.96);
 
     this.rebuildTimer -= dt;
-    if (this.rebuildTimer <= 0) {
-      // 約 22 Hz 重繪電弧路徑，呈現活靈活現的跳動感
-      this.rebuildTimer = 0.038 + Math.random() * 0.022;
+    if (forceRebuild || this.rebuildTimer <= 0) {
+      this.rebuildTimer = 0.05 + Math.random() * 0.03; // 50–80 ms 重生形狀
       this.rebuildBolts(Math.min(1.5, this.activeLevel));
     }
   }
 
-  private rebuildBolts(power: number): void {
-    let segIdx = 0;
-    const maxReach = 0.62 + power * 0.78;
-    const writeSeg = (
-      x0: number, y0: number, z0: number,
-      x1: number, y1: number, z1: number,
-      bright: number,
-    ): void => {
-      const i = segIdx * 6;
-      this.positions[i] = x0; this.positions[i + 1] = y0; this.positions[i + 2] = z0;
-      this.positions[i + 3] = x1; this.positions[i + 4] = y1; this.positions[i + 5] = z1;
-      // 核心偏白紫、末端偏飽和電紫（HDR 觸發 Bloom 柔暈）
-      const r0 = 1.65 * bright; const g0 = 1.12 * bright; const b0 = 2.65 * bright;
-      const r1 = 1.15 * bright; const g1 = 0.36 * bright; const b1 = 2.45 * bright;
-      this.colors[i] = r0; this.colors[i + 1] = g0; this.colors[i + 2] = b0;
-      this.colors[i + 3] = r1; this.colors[i + 4] = g1; this.colors[i + 5] = b1;
-      segIdx++;
+  private pushRibbon(
+    x0: number, y0: number, z0: number, x1: number, y1: number, z1: number,
+    w0: number, w1: number, g0: number, g1: number,
+  ): void {
+    if (this.segCursor >= TOTAL_SEGS) return;
+    this.dir.set(x1 - x0, y1 - y0, z1 - z0);
+    const len = this.dir.length();
+    if (len < 1e-4) return;
+    this.dir.divideScalar(len);
+    const ref = Math.abs(this.dir.y) > 0.88 ? this.altRef : this.upRef;
+    this.sideA.crossVectors(this.dir, ref).normalize();
+    this.sideB.crossVectors(this.dir, this.sideA).normalize();
+
+    const vb = this.segCursor * VERTS_PER_SEG;
+    const writePlane = (off: number, ax: number, ay: number, az: number): void => {
+      const p = (vb + off) * 3;
+      this.positions[p] = x0 - ax * w0; this.positions[p + 1] = y0 - ay * w0; this.positions[p + 2] = z0 - az * w0;
+      this.positions[p + 3] = x0 + ax * w0; this.positions[p + 4] = y0 + ay * w0; this.positions[p + 5] = z0 + az * w0;
+      this.positions[p + 6] = x1 - ax * w1; this.positions[p + 7] = y1 - ay * w1; this.positions[p + 8] = z1 - az * w1;
+      this.positions[p + 9] = x1 + ax * w1; this.positions[p + 10] = y1 + ay * w1; this.positions[p + 11] = z1 + az * w1;
+      this.glows[vb + off] = g0; this.glows[vb + off + 1] = g0;
+      this.glows[vb + off + 2] = g1; this.glows[vb + off + 3] = g1;
     };
+    writePlane(0, this.sideA.x, this.sideA.y, this.sideA.z);
+    writePlane(4, this.sideB.x, this.sideB.y, this.sideB.z);
+    this.segCursor++;
+  }
 
-    for (let b = 0; b < BOLT_COUNT; b++) {
-      // 球面隨機放射方向，稍微偏左後與外側展開（貼合目標圖左手張開放電構圖）
-      const theta = Math.random() * Math.PI * 2;
-      const phi = (Math.random() - 0.35) * Math.PI * 0.85;
-      const dx = Math.cos(theta) * Math.cos(phi);
-      const dy = Math.sin(phi);
-      const dz = Math.sin(theta) * Math.cos(phi);
-      const reach = maxReach * (0.62 + Math.random() * 0.55);
-
+  private rebuildBolts(power: number): void {
+    this.segCursor = 0;
+    // 4 條主電弧展開方向（角色空間：左 -X、前 -Z、上 +Y、後下 +Z/-Y，呼應目標圖左手大閃電）
+    const baseDirs: readonly (readonly [number, number, number])[] = [
+      [-0.90, 0.24, -0.35], [-0.82, -0.25, 0.52], [-0.55, 0.62, -0.55], [-0.72, -0.55, 0.40],
+    ];
+    for (let b = 0; b < MAIN_BOLTS; b++) {
+      const bd = baseDirs[b]!;
+      const reach = (2.1 + Math.random() * 1.65) * (0.78 + power * 0.22); // 2.1–4.0 m
+      const dx = bd[0] + (Math.random() - 0.5) * 0.45;
+      const dy = bd[1] + (Math.random() - 0.5) * 0.42;
+      const dz = bd[2] + (Math.random() - 0.5) * 0.45;
+      const inv = 1 / Math.hypot(dx, dy, dz);
       let px = 0; let py = 0; let pz = 0;
-      for (let s = 1; s <= SEGS_PER_BOLT; s++) {
-        const t = s / SEGS_PER_BOLT;
-        const jag = (1 - t * 0.35) * (0.14 + power * 0.12);
-        const nx = dx * reach * t + (Math.random() - 0.5) * jag;
-        const ny = dy * reach * t + (Math.random() - 0.5) * jag;
-        const nz = dz * reach * t + (Math.random() - 0.5) * jag;
-        writeSeg(px, py, pz, nx, ny, nz, 1.05 - t * 0.3);
-
-        // 中段抽出細小紫電分支
-        if (s === 2 || s === 3) {
+      let branches = 0;
+      for (let s = 1; s <= MAIN_SEGS; s++) {
+        const t0 = (s - 1) / MAIN_SEGS;
+        const t1 = s / MAIN_SEGS;
+        const jag = (1 - t1 * 0.25) * 0.46;
+        const nx = dx * inv * reach * t1 + (Math.random() - 0.5) * jag;
+        const ny = dy * inv * reach * t1 + (Math.random() - 0.5) * jag;
+        const nz = dz * inv * reach * t1 + (Math.random() - 0.5) * jag;
+        const w0 = (0.145 - t0 * 0.115) * (0.85 + Math.random() * 0.35);
+        const w1 = (0.145 - t1 * 0.115) * (0.85 + Math.random() * 0.35);
+        this.pushRibbon(px, py, pz, nx, ny, nz, w0, w1, 1.35 - t0 * 0.45, 1.35 - t1 * 0.45);
+        if (s >= 2 && s <= 5 && branches < BRANCH_SLOTS) {
+          branches++;
           let bx = nx; let by = ny; let bz = nz;
-          const bScale = reach * 0.24;
-          for (let k = 0; k < 2; k++) {
-            const bnx = bx + (Math.random() - 0.5) * bScale;
-            const bny = by + (Math.random() - 0.5) * bScale;
-            const bnz = bz + (Math.random() - 0.5) * bScale;
-            writeSeg(bx, by, bz, bnx, bny, bnz, 0.72 - k * 0.2);
+          const bReach = reach * (0.36 + Math.random() * 0.28);
+          const bdx = dx * inv + (Math.random() - 0.5) * 1.15;
+          const bdy = dy * inv + (Math.random() - 0.5) * 1.05;
+          const bdz = dz * inv + (Math.random() - 0.5) * 1.15;
+          const binv = 1 / Math.hypot(bdx, bdy, bdz);
+          for (let k = 1; k <= BRANCH_SEGS; k++) {
+            const bt = k / BRANCH_SEGS;
+            const bnx = bx + (bdx * binv * bReach) / BRANCH_SEGS + (Math.random() - 0.5) * 0.32;
+            const bny = by + (bdy * binv * bReach) / BRANCH_SEGS + (Math.random() - 0.5) * 0.32;
+            const bnz = bz + (bdz * binv * bReach) / BRANCH_SEGS + (Math.random() - 0.5) * 0.32;
+            this.pushRibbon(bx, by, bz, bnx, bny, bnz, 0.068 * (1 - bt * 0.72), 0.022, 0.95 * (1 - bt * 0.4), 0.52);
             bx = bnx; by = bny; bz = bnz;
           }
         }
         px = nx; py = ny; pz = nz;
       }
     }
-    this.lines.geometry.attributes['position']!.needsUpdate = true;
-    this.lines.geometry.attributes['color']!.needsUpdate = true;
+    for (let s = this.segCursor; s < TOTAL_SEGS; s++) {
+      const o = s * VERTS_PER_SEG * 3;
+      this.positions.fill(0, o, o + VERTS_PER_SEG * 3);
+    }
+    this.mesh.geometry.attributes['position']!.needsUpdate = true;
+    this.mesh.geometry.attributes['aGlow']!.needsUpdate = true;
   }
 
   dispose(): void {
-    this.lines.geometry.dispose();
+    this.mesh.geometry.dispose();
     this.mat.dispose();
   }
 }

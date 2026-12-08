@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { islandEdgeRadius } from '../../arena/islandGeo';
 import type { AiTuning, SkillTuning } from '../../arena/tuning';
 import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
@@ -189,8 +190,9 @@ export class OpponentAI {
 
   private applyObstacleAvoidance(selfPos: Vector3, grounded: boolean): boolean {
     const r = Math.hypot(selfPos.x, selfPos.z);
-    if (r > 46) {
-      // 接近懸崖邊緣時強行轉向島嶼中央
+    const safeEdge = islandEdgeRadius(Math.atan2(selfPos.z, selfPos.x)) - 5.2;
+    if (r > safeEdge) {
+      // 接近懸崖邊緣時強行轉向島嶼中央，避免跌入雲海
       const inv = 1 / Math.max(1, r);
       this.moveDir.x = this.moveDir.x * 0.25 - selfPos.x * inv * 0.95;
       this.moveDir.z = this.moveDir.z * 0.25 - selfPos.z * inv * 0.95;

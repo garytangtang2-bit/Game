@@ -1,4 +1,5 @@
 import GUI from 'lil-gui';
+import type { QualityLevel } from '../render/Quality';
 import { h } from './dom';
 
 export interface DebugStatsSource {
@@ -16,14 +17,27 @@ export interface DebugStatsSource {
   pixelRatio: number;
   renderScale: number;
   quality: string;
+  qualityLevel: QualityLevel;
 }
 
 interface MemoryInfo {
   usedJSHeapSize: number;
 }
 
-/** 效能預算（超過即標紅：M1 中畫質 draw call < 150、三角形 < 30 萬、動態碎片上限 800） */
-const BUDGET = { drawCalls: 150, triangles: 300_000, activeBodies: 800 } as const;
+/** 各畫質效能預算（超過即標紅：低 <150/30萬、中 <400/150萬、高 <800/300萬） */
+const BUDGET_BY_QUALITY: Readonly<Record<QualityLevel, {
+  readonly drawCalls: number;
+  readonly triangles: number;
+  readonly activeBodies: number;
+}>> = {
+  low: { drawCalls: 150, triangles: 300_000, activeBodies: 800 },
+  medium: { drawCalls: 400, triangles: 1_500_000, activeBodies: 800 },
+  high: { drawCalls: 800, triangles: 3_000_000, activeBodies: 800 },
+};
+
+function formatTris(n: number): string {
+  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}k`;
+}
 
 /**
  * 除錯面板：按 ` 開關，正式版預設隱藏。
@@ -66,15 +80,16 @@ export class DebugPanel {
     this.acc += realDt;
     if (this.acc < 0.25) return;
     this.acc = 0;
-    const cls = (v: number, budget: number): string => (v > budget ? 'bad' : v > budget * 0.85 ? 'warn' : '');
+    const budget = BUDGET_BY_QUALITY[s.qualityLevel];
+    const cls = (v: number, lim: number): string => (v > lim ? 'bad' : v > lim * 0.85 ? 'warn' : '');
     const fpsCls = s.fps < 55 ? 'bad' : s.fps < 58 ? 'warn' : '';
     const mem = (performance as Performance & { memory?: MemoryInfo }).memory;
     const lines: [string, string, string][] = [
       ['FPS', s.fps.toFixed(1), fpsCls],
       ['幀時間', `${s.frameMsAvg.toFixed(2)} ms（最大 ${s.frameMsMax.toFixed(1)}）`, ''],
-      ['Draw calls', `${s.drawCalls} / ${BUDGET.drawCalls}`, cls(s.drawCalls, BUDGET.drawCalls)],
-      ['三角形', `${(s.triangles / 1000).toFixed(1)}k / 300k`, cls(s.triangles, BUDGET.triangles)],
-      ['活躍剛體', `${s.activeBodies} / ${BUDGET.activeBodies}（總 ${s.totalBodies}）`, cls(s.activeBodies, BUDGET.activeBodies)],
+      ['Draw calls', `${s.drawCalls} / ${budget.drawCalls}`, cls(s.drawCalls, budget.drawCalls)],
+      ['三角形', `${(s.triangles / 1000).toFixed(1)}k / ${formatTris(budget.triangles)}`, cls(s.triangles, budget.triangles)],
+      ['活躍剛體', `${s.activeBodies} / ${budget.activeBodies}（總 ${s.totalBodies}）`, cls(s.activeBodies, budget.activeBodies)],
       ['幾何 / 貼圖', `${s.geometries} / ${s.textures}`, ''],
       ['渲染尺寸', `${s.width}×${s.height}`, ''],
       ['像素比', `${s.pixelRatio.toFixed(2)}（動態 ${Math.round(s.renderScale * 100)}%）`, s.renderScale < 1 ? 'warn' : ''],

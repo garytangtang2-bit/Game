@@ -29,15 +29,18 @@ export function generateWallWithArch(
   const archHalfW = 1.9;
   const archH = 3.6;
 
-  const pushWallBrick = (lx: number, ly: number, lz: number, layer: number, isTrim: boolean): void => {
-    const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx + (rand() - 0.5) * 0.04, ly, lz + (rand() - 0.5) * 0.04);
-    const look = pickBrickLook(rand, isTrim, layer < 3 ? 0.34 : 0.14);
+  const pushWallBrick = (
+    lx: number, ly: number, lz: number, layer: number, isTrim: boolean, scaleX = 1, scaleY = 1, scaleZ = 1,
+  ): void => {
+    const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx + (rand() - 0.5) * 0.06, ly, lz + (rand() - 0.5) * 0.06);
+    const mossBias = layer < 3 ? 0.34 : layer >= layers - 2 ? 0.28 : 0.12;
+    const look = pickBrickLook(rand, isTrim, mossBias);
     bricks.push({
       buildingId: id,
-      x: wx, y: wy, z: wz, yaw,
-      sx: brickW * (0.94 + rand() * 0.1),
-      sy: brickH * (0.95 + rand() * 0.08),
-      sz: brickD * (0.92 + rand() * 0.12),
+      x: wx, y: wy, z: wz, yaw: yaw + (rand() - 0.5) * 0.06,
+      sx: brickW * scaleX * (0.88 + rand() * 0.22),
+      sy: brickH * scaleY * (0.90 + rand() * 0.16),
+      sz: brickD * scaleZ * (0.88 + rand() * 0.22),
       material: look.material,
       color: look.color,
       layer,
@@ -52,24 +55,26 @@ export function generateWallWithArch(
 
     for (let ci = 0; ci < cols; ci++) {
       const lx = (ci - (cols - 1) * 0.5) * brickW + rowShift * 0.5;
-      // 拱門開口（下半為矩形，上半為圓弧）
       if (Math.abs(lx) < archHalfW && yPos < archH) {
         const dy = Math.max(0, yPos - (archH - archHalfW));
         if (Math.hypot(lx, dy) < archHalfW) continue;
       }
       if (isTop) {
-        // 前後雉堞垛口＋廢墟缺口，營造滄桑古堡感
-        if ((ci & 1) === 0 && rand() > 0.16) {
-          pushWallBrick(lx, yPos, thickness * 0.36, ly, true);
-          pushWallBrick(lx, yPos, -thickness * 0.36, ly, true);
+        // 前側雉堞垛口與後側石欄杆矮柱（帶少許風化殘缺）
+        if ((ci & 1) === 0 && rand() > 0.14) {
+          pushWallBrick(lx, yPos, thickness * 0.38, ly, true, 0.92, 1.15, 0.72);
+          pushWallBrick(lx, yPos, -thickness * 0.38, ly, true, 0.92, 1.15, 0.72);
+        } else if (rand() > 0.25) {
+          // 垛口之間的矮石欄杆
+          pushWallBrick(lx, yPos - brickH * 0.28, thickness * 0.38, ly, true, 0.85, 0.48, 0.42);
+          pushWallBrick(lx, yPos - brickH * 0.28, -thickness * 0.38, ly, true, 0.85, 0.48, 0.42);
         }
       } else if (isWalk) {
-        // 城牆走道與兩側矮欄杆邊緣
-        pushWallBrick(lx, yPos, -thickness * 0.32, ly, true);
-        if (rand() > 0.08) pushWallBrick(lx, yPos, 0, ly, false);
-        pushWallBrick(lx, yPos, thickness * 0.32, ly, true);
+        // 城牆頂部石板走道與凸出簷口邊石
+        pushWallBrick(lx, yPos, -thickness * 0.38, ly, true, 1.0, 0.95, 0.95);
+        if (rand() > 0.06) pushWallBrick(lx, yPos, 0, ly, false);
+        pushWallBrick(lx, yPos, thickness * 0.38, ly, true, 1.0, 0.95, 0.95);
       } else {
-        // 前後雙面磚牆（中高層偶有細小風化缺口）
         if (ly >= layers - 3 && rand() < 0.06) continue;
         pushWallBrick(lx, yPos, thickness * 0.32, ly, false);
         pushWallBrick(lx, yPos, -thickness * 0.32, ly, false);
@@ -124,53 +129,62 @@ export function generateStoneBridge(
   const colliders: StaticBoxSpec[] = [];
   const banners: BannerSpec[] = [];
 
-  const brickW = 0.92;
+  const brickW = 0.88;
   const brickH = 0.68;
-  const brickD = 0.88;
+  const brickD = 0.86;
   const cols = Math.round(length / brickW);
   const rows = Math.max(4, Math.round(width / brickD));
-  const archSpan = length * 0.36;
+  // 加寬並提高清晰圓拱跨度，令拱橋底部拱形一目了然（對照目標圖）
+  const archSpan = length * 0.41;
+  const archRise = Math.max(2.4, deckY - 0.55);
   const deckLayer = Math.round(deckY / brickH);
 
-  const addBrick = (lx: number, ly: number, lz: number, layer: number, isTrim: boolean): void => {
-    const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx + (rand() - 0.5) * 0.03, ly, lz + (rand() - 0.5) * 0.03);
-    const look = pickBrickLook(rand, isTrim, layer < 2 ? 0.4 : 0.18);
+  const addBrick = (
+    lx: number, ly: number, lz: number, layer: number, isTrim: boolean, scaleY = 1, scaleZ = 1,
+  ): void => {
+    const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx + (rand() - 0.5) * 0.05, ly, lz + (rand() - 0.5) * 0.05);
+    const mossBias = layer < 2 ? 0.38 : layer >= deckLayer ? 0.25 : 0.12;
+    const look = pickBrickLook(rand, isTrim, mossBias);
     bricks.push({
-      buildingId: id, x: wx, y: wy, z: wz, yaw,
-      sx: brickW * (0.94 + rand() * 0.1),
-      sy: brickH * (0.94 + rand() * 0.08),
-      sz: brickD * (0.94 + rand() * 0.1),
+      buildingId: id, x: wx, y: wy, z: wz, yaw: yaw + (rand() - 0.5) * 0.05,
+      sx: brickW * (0.88 + rand() * 0.20),
+      sy: brickH * scaleY * (0.90 + rand() * 0.16),
+      sz: brickD * scaleZ * (0.88 + rand() * 0.20),
       material: look.material, color: look.color, layer,
     });
   };
 
-  // 橋墩與拱腹
+  // 橋墩與明顯弧形拱腹（底部拱圈空透，讓下方雲海穿過拱洞可見）
   for (let ly = 0; ly < deckLayer; ly++) {
     const yPos = (ly + 0.5) * brickH;
     for (let ci = 0; ci < cols; ci++) {
       const lx = (ci - (cols - 1) * 0.5) * brickW;
-      const archCurve = Math.sqrt(Math.max(0, 1 - (lx / archSpan) * (lx / archSpan))) * (deckY - 0.45);
+      const nx = lx / archSpan;
+      const archCurve = Math.abs(nx) < 1 ? Math.sqrt(Math.max(0, 1 - nx * nx)) * archRise : 0;
       if (Math.abs(lx) < archSpan && yPos < archCurve) continue;
-      for (const zSide of [-width * 0.38, width * 0.38]) {
-        addBrick(lx, yPos, zSide, ly, false);
+      // 拱圈內緣以深一階拱券石勾出明顯拱形輪廓
+      const isArchRim = Math.abs(lx) < archSpan && yPos < archCurve + brickH * 1.15;
+      for (const zSide of [-width * 0.4, width * 0.4]) {
+        addBrick(lx, yPos, zSide, ly, isArchRim, 1.0, isArchRim ? 1.12 : 0.96);
       }
     }
   }
 
-  // 橋面石板與兩側矮護欄（含每隔 3 格石柱）
+  // 橋面石板與兩側石欄杆＋每隔 3 格石欄墩
   for (let ci = 0; ci < cols; ci++) {
     const lx = (ci - (cols - 1) * 0.5) * brickW;
     for (let ri = 0; ri < rows; ri++) {
       const lz = (ri - (rows - 1) * 0.5) * brickD;
       addBrick(lx, (deckLayer + 0.5) * brickH, lz, deckLayer, ri === 0 || ri === rows - 1);
     }
-    if ((ci & 1) === 0 && rand() > 0.14) {
-      addBrick(lx, (deckLayer + 1.45) * brickH, -width * 0.44, deckLayer + 1, true);
-      addBrick(lx, (deckLayer + 1.45) * brickH, width * 0.44, deckLayer + 1, true);
-      // 每隔 4 格立高一截石欄柱，呼應目標圖拱橋石墩
-      if (ci % 4 === 0) {
-        addBrick(lx, (deckLayer + 2.25) * brickH, -width * 0.44, deckLayer + 2, true);
-        addBrick(lx, (deckLayer + 2.25) * brickH, width * 0.44, deckLayer + 2, true);
+    if (rand() > 0.10) {
+      // 矮石欄杆
+      addBrick(lx, (deckLayer + 1.25) * brickH, -width * 0.44, deckLayer + 1, true, 0.72, 0.45);
+      addBrick(lx, (deckLayer + 1.25) * brickH, width * 0.44, deckLayer + 1, true, 0.72, 0.45);
+      // 每隔 3 格立高石欄柱，呼應目標圖拱橋石墩與雉堞感
+      if (ci % 3 === 0) {
+        addBrick(lx, (deckLayer + 2.0) * brickH, -width * 0.44, deckLayer + 2, true, 0.95, 0.62);
+        addBrick(lx, (deckLayer + 2.0) * brickH, width * 0.44, deckLayer + 2, true, 0.95, 0.62);
       }
     }
   }
@@ -225,13 +239,14 @@ export function generateClockTower(
   const pushSide = (
     lx: number, ly: number, lz: number, localYaw: number, layer: number, isTrim: boolean,
   ): void => {
-    const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx + (rand() - 0.5) * 0.04, ly, lz + (rand() - 0.5) * 0.04);
-    const look = pickBrickLook(rand, isTrim, layer < 4 ? 0.36 : 0.16);
+    const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx + (rand() - 0.5) * 0.06, ly, lz + (rand() - 0.5) * 0.06);
+    const mossBias = layer < 4 ? 0.36 : layer >= layers - 2 ? 0.28 : 0.12;
+    const look = pickBrickLook(rand, isTrim, mossBias);
     bricks.push({
-      buildingId: id, x: wx, y: wy, z: wz, yaw: yaw + localYaw,
-      sx: brickW * (0.94 + rand() * 0.11),
-      sy: brickH * (0.95 + rand() * 0.08),
-      sz: brickD * (0.94 + rand() * 0.11),
+      buildingId: id, x: wx, y: wy, z: wz, yaw: yaw + localYaw + (rand() - 0.5) * 0.06,
+      sx: brickW * (0.88 + rand() * 0.22),
+      sy: brickH * (0.90 + rand() * 0.16),
+      sz: brickD * (0.88 + rand() * 0.22),
       material: look.material, color: look.color, layer,
     });
   };

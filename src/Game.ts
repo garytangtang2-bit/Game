@@ -184,6 +184,7 @@ export class Game {
       this.tuning.camera.pivotHeight,
       this.tuning.camera.shoulderOffset,
       this.tuning.camera.distance,
+      this.level.playerStartYaw,
     );
     this.pause.close();
     this.hud.setVisible(true);
@@ -482,6 +483,7 @@ export class Game {
       pixelRatio: s.pixelRatio,
       renderScale: s.renderScale,
       quality: QUALITY_LABELS[this.pipeline.level],
+      qualityLevel: this.pipeline.level,
     });
   }
 

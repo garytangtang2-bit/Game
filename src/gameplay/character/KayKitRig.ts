@@ -66,23 +66,23 @@ export class FlowingCape {
   readonly mesh: Mesh;
   private readonly geo: PlaneGeometry;
   private readonly basePos: Float32Array;
-  private pitch = 0.28;
+  private pitch = 0.44;
   private pitchVel = 0;
   private sway = 0;
   private swayVel = 0;
   private phase = 0;
 
   constructor(style: CapeStyle) {
-    this.geo = new PlaneGeometry(0.56, 1.06, 4, 7);
-    // 上緣收窄貼合肩領，往下自然展開並略帶布褶波紋與向後弧度
+    // 加長加寬披風（1.38 m）並增加細分，營造目標圖迎風大擺幅長披風
+    this.geo = new PlaneGeometry(0.66, 1.38, 6, 9);
     const pos = this.geo.attributes['position']!;
     for (let i = 0; i < pos.count; i++) {
-      const y0 = pos.getY(i) - 0.53;
-      const t = Math.min(1, Math.max(0, -y0 / 1.06));
+      const y0 = pos.getY(i) - 0.69;
+      const t = Math.min(1, Math.max(0, -y0 / 1.38));
       const rawX = pos.getX(i);
-      const x = rawX * (0.58 + t * 0.72);
-      const foldZ = Math.cos((rawX / 0.28) * Math.PI * 2.0) * 0.025 * t;
-      const z = -0.05 - t * 0.16 + foldZ;
+      const x = rawX * (0.54 + t * 0.86);
+      const foldZ = Math.cos((rawX / 0.33) * Math.PI * 2.0) * 0.036 * t;
+      const z = -0.06 - t * 0.22 + foldZ;
       pos.setXYZ(i, x, y0, z);
     }
     this.geo.computeVertexNormals();
@@ -94,42 +94,41 @@ export class FlowingCape {
     const mat = new MeshStandardMaterial({
       map,
       normalMap,
-      normalScale: new Vector2(0.55, 0.55),
-      roughness: 0.76,
-      metalness: 0.08,
+      normalScale: new Vector2(0.75, 0.75),
+      roughness: 0.74,
+      metalness: 0.12,
       side: DoubleSide,
     });
-    attachFresnelRim(mat, style.rimHex, 0.24, 4.0);
+    attachFresnelRim(mat, style.rimHex, 0.2, 4.6);
     this.mesh = new Mesh(this.geo, mat);
     this.mesh.name = 'flowingCape';
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
-    // 掛在 chest 骨後側稍高處，令背面可見腰帶、小袋與靴
-    this.mesh.position.set(0, 0.27, -0.21);
+    this.mesh.position.set(0, 0.28, -0.22);
   }
 
   update(dt: number, speed: number, verticalSpeed: number, dashing: boolean): void {
     if (dt <= 0) return;
-    this.phase += dt * (4.4 + speed * 1.15);
-    // 靜止亦帶夕陽微風後擺，加速／衝刺／懸浮時大片揚起
-    const targetPitch = Math.min(1.25, 0.28 + speed * 0.09 + (dashing ? 0.38 : 0) + Math.max(0, -verticalSpeed) * 0.045);
-    const targetSway = 0.08 + Math.sin(this.phase * 0.85) * (0.05 + speed * 0.015);
-    const k = 38;
-    const damp = 8.5;
+    this.phase += dt * (5.2 + speed * 1.25);
+    // 靜止亦帶夕陽高空強風向後飄揚，移動／衝刺／施法時大片拉長擺動
+    const targetPitch = Math.min(1.42, 0.46 + speed * 0.1 + (dashing ? 0.42 : 0) + Math.max(0, -verticalSpeed) * 0.05);
+    const targetSway = 0.16 + Math.sin(this.phase * 0.9) * (0.11 + speed * 0.02);
+    const k = 34;
+    const damp = 7.5;
     this.pitchVel += ((targetPitch - this.pitch) * k - this.pitchVel * damp) * dt;
     this.pitch += this.pitchVel * dt;
-    this.swayVel += ((targetSway - this.sway) * 26 - this.swayVel * 6.8) * dt;
+    this.swayVel += ((targetSway - this.sway) * 24 - this.swayVel * 6.2) * dt;
     this.sway += this.swayVel * dt;
 
     const pos = this.geo.attributes['position']!;
-    const amp = 0.05 + Math.min(0.17, speed * 0.017);
+    const amp = 0.085 + Math.min(0.24, speed * 0.022);
     for (let i = 0; i < pos.count; i++) {
       const bx = this.basePos[i * 3]!;
       const by = this.basePos[i * 3 + 1]!;
       const bz = this.basePos[i * 3 + 2]!;
-      const t = Math.min(1, Math.max(0, -by / 1.06));
+      const t = Math.min(1, Math.max(0, -by / 1.38));
       const bend = t * t;
-      const wave = Math.sin(this.phase - t * 3.8 + bx * 3.2) * amp * bend;
+      const wave = Math.sin(this.phase - t * 4.2 + bx * 3.5) * amp * bend;
       const sinP = Math.sin(this.pitch * t);
       const cosP = Math.cos(this.pitch * t);
       const ny = by * cosP;

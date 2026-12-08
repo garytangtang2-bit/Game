@@ -12,21 +12,22 @@ export function createSeededRng(seed: number): () => number {
 
 const tmpColor = new Color();
 
-/** 挑選磚塊材質與微偏移暖灰紫／青苔色調（提亮避免碎磚在夕陽背光下死黑） */
+/** 挑選磚塊材質與低飽和灰米舊石色（#9c9184 至 #b8ab98，亮度隨機 ±10%，頂底帶青苔） */
 export function pickBrickLook(
   rand: () => number,
   isTrim: boolean,
   mossBias: number,
 ): { material: BrickMaterialKind; color: number } {
-  if (isTrim) {
-    tmpColor.set('#8f82a2').offsetHSL((rand() - 0.5) * 0.02, (rand() - 0.5) * 0.04, (rand() - 0.5) * 0.08);
-    return { material: 'trim', color: tmpColor.getHex() };
-  }
   if (rand() < mossBias) {
-    tmpColor.set('#7a9462').offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.06, (rand() - 0.5) * 0.09);
+    tmpColor.set('#738252').offsetHSL((rand() - 0.5) * 0.025, (rand() - 0.5) * 0.05, (rand() - 0.5) * 0.14);
     return { material: 'moss', color: tmpColor.getHex() };
   }
-  tmpColor.set('#a89ab8').offsetHSL((rand() - 0.5) * 0.025, (rand() - 0.5) * 0.05, (rand() - 0.5) * 0.11);
+  if (isTrim) {
+    tmpColor.set('#9c9184').offsetHSL((rand() - 0.5) * 0.015, (rand() - 0.5) * 0.03, (rand() - 0.5) * 0.16);
+    return { material: 'trim', color: tmpColor.getHex() };
+  }
+  const baseHex = rand() < 0.5 ? '#aa9e8e' : '#b4a796';
+  tmpColor.set(baseHex).offsetHSL((rand() - 0.5) * 0.018, (rand() - 0.5) * 0.035, (rand() - 0.5) * 0.20);
   return { material: 'stone', color: tmpColor.getHex() };
 }
 
@@ -70,7 +71,8 @@ export function generateRoundTower(
     const isCornice = ly === layers - 2;
     const r = isCornice || isTop ? radius + 0.18 : radius;
     const stagger = (ly & 1) * (Math.PI / segs);
-    const mossBias = ly < 4 ? 0.38 : 0.18;
+    // 底部潮濕與頂部雉堞邊緣皆加上青苔色，呈現古老風化感
+    const mossBias = ly < 3 ? 0.36 : isTop || isCornice ? 0.28 : 0.12;
 
     for (let si = 0; si < segs; si++) {
       // 雉堞頂隔一塊留空，且加上少許廢墟缺口
@@ -81,7 +83,7 @@ export function generateRoundTower(
       if (winBand && (si % Math.max(3, Math.floor(segs / 4)) === 0)) continue;
 
       const ang = (si / segs) * Math.PI * 2 + stagger;
-      const jitterR = (rand() - 0.5) * 0.05;
+      const jitterR = (rand() - 0.5) * 0.08;
       const lx = Math.cos(ang) * (r + jitterR);
       const lz = Math.sin(ang) * (r + jitterR);
       const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx, (ly + 0.5) * brickH, lz);
@@ -89,10 +91,10 @@ export function generateRoundTower(
       bricks.push({
         buildingId: id,
         x: wx, y: wy, z: wz,
-        yaw: yaw - ang + Math.PI * 0.5,
-        sx: brickW * (0.94 + rand() * 0.12),
-        sy: brickH * (0.95 + rand() * 0.08),
-        sz: brickD * (0.94 + rand() * 0.12),
+        yaw: yaw - ang + Math.PI * 0.5 + (rand() - 0.5) * 0.07,
+        sx: brickW * (0.88 + rand() * 0.22),
+        sy: brickH * (0.90 + rand() * 0.16),
+        sz: brickD * (0.88 + rand() * 0.22),
         material: look.material,
         color: look.color,
         layer: ly,

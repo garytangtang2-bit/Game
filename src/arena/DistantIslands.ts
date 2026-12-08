@@ -17,26 +17,36 @@ interface DistantIslandSpec {
   waterfall?: { offsetX: number; offsetZ: number; width: number; height: number; yaw: number };
 }
 
-/** 11 座遠景浮空島（前方與兩側層層疊疊，多數載有低模古堡廢墟剪影與落雲瀑布） */
+/** 15 座層次遠景浮空島（移開正中擋視線巨島，左右分層並露開夕陽雲海走廊） */
 const DISTANT_ISLANDS: readonly DistantIslandSpec[] = [
-  { x: -128, y: 18, z: -132, sx: 26, sy: 20, phase: 0.0, yaw: 0.4, hasCastle: true, waterfall: { offsetX: 14, offsetZ: 12, width: 3.4, height: 48, yaw: 0.7 } },
-  { x: 132, y: 24, z: -138, sx: 28, sy: 22, phase: 1.2, yaw: -0.5, hasCastle: true, waterfall: { offsetX: -16, offsetZ: 14, width: 4.0, height: 54, yaw: -0.6 } },
-  { x: -12, y: 26, z: -178, sx: 36, sy: 26, phase: 2.0, yaw: 0.12, hasCastle: true, waterfall: { offsetX: 6, offsetZ: 24, width: 4.8, height: 58, yaw: 0.1 } },
-  { x: 76, y: 12, z: -148, sx: 22, sy: 17, phase: 0.7, yaw: -0.9, hasCastle: true, waterfall: { offsetX: -10, offsetZ: 14, width: 2.8, height: 40, yaw: -0.4 } },
-  { x: -82, y: 11, z: -124, sx: 20, sy: 16, phase: 1.9, yaw: 0.8, hasCastle: true, waterfall: { offsetX: 11, offsetZ: 12, width: 2.6, height: 38, yaw: 0.5 } },
-  { x: -180, y: 8, z: 25, sx: 22, sy: 16, phase: 2.8, yaw: 1.4, hasCastle: true, waterfall: { offsetX: 14, offsetZ: -4, width: 2.8, height: 36, yaw: 1.4 } },
-  { x: 172, y: 12, z: 48, sx: 24, sy: 18, phase: 3.5, yaw: -1.3, hasCastle: true, waterfall: { offsetX: -15, offsetZ: -6, width: 3.0, height: 38, yaw: -1.3 } },
-  { x: -95, y: 22, z: 185, sx: 26, sy: 19, phase: 4.2, yaw: 2.6, hasCastle: true },
-  { x: 110, y: 14, z: 170, sx: 23, sy: 17, phase: 5.0, yaw: -2.4, hasCastle: true },
-  { x: -158, y: 34, z: -215, sx: 32, sy: 24, phase: 1.4, yaw: 0.3, hasCastle: true },
-  { x: 168, y: 32, z: -210, sx: 34, sy: 24, phase: 2.7, yaw: -0.35, hasCastle: true },
+  // 左上懸空小孤島（呼應目標圖左上角帶瀑布浮空島）
+  { x: -92, y: 24, z: -132, sx: 14, sy: 16, phase: 0.2, yaw: 0.45, hasCastle: true, waterfall: { offsetX: 8, offsetZ: 8, width: 2.2, height: 38, yaw: 0.6 } },
+  // 中遠景左右分層島群（中間留出寬闊雲海與夕陽走廊）
+  { x: -118, y: 5, z: -96, sx: 21, sy: 16, phase: 1.0, yaw: 0.55, hasCastle: true, waterfall: { offsetX: 12, offsetZ: 10, width: 2.8, height: 38, yaw: 0.7 } },
+  { x: 112, y: 8, z: -102, sx: 22, sy: 17, phase: 1.5, yaw: -0.55, hasCastle: true, waterfall: { offsetX: -12, offsetZ: 10, width: 3.0, height: 42, yaw: -0.6 } },
+  { x: -72, y: 2, z: -158, sx: 20, sy: 15, phase: 2.1, yaw: 0.35, hasCastle: true, waterfall: { offsetX: 10, offsetZ: 11, width: 2.6, height: 36, yaw: 0.45 } },
+  { x: 76, y: 4, z: -152, sx: 21, sy: 16, phase: 0.7, yaw: -0.75, hasCastle: true, waterfall: { offsetX: -10, offsetZ: 12, width: 2.6, height: 38, yaw: -0.45 } },
+  // 地平線深處層疊古堡群（低伏於雲海之上，絕不遮擋前景視線）
+  { x: -18, y: -3, z: -222, sx: 26, sy: 18, phase: 2.4, yaw: 0.15, hasCastle: true, waterfall: { offsetX: 8, offsetZ: 16, width: 3.6, height: 44, yaw: 0.1 } },
+  { x: 34, y: -1, z: -206, sx: 22, sy: 16, phase: 3.1, yaw: -0.3, hasCastle: true },
+  { x: -146, y: 14, z: -188, sx: 28, sy: 20, phase: 1.4, yaw: 0.3, hasCastle: true },
+  { x: 152, y: 16, z: -184, sx: 28, sy: 20, phase: 2.7, yaw: -0.35, hasCastle: true },
+  { x: -102, y: -2, z: -248, sx: 30, sy: 20, phase: 3.9, yaw: 0.25, hasCastle: true },
+  { x: 108, y: 0, z: -242, sx: 30, sy: 20, phase: 4.5, yaw: -0.25, hasCastle: true },
+  // 兩側與後方環景浮空島
+  { x: -145, y: 6, z: 18, sx: 20, sy: 15, phase: 2.8, yaw: 1.4, hasCastle: true, waterfall: { offsetX: 12, offsetZ: -4, width: 2.6, height: 34, yaw: 1.4 } },
+  { x: 142, y: 9, z: 32, sx: 22, sy: 16, phase: 3.5, yaw: -1.3, hasCastle: true, waterfall: { offsetX: -13, offsetZ: -5, width: 2.8, height: 36, yaw: -1.3 } },
+  { x: -88, y: 14, z: 145, sx: 24, sy: 17, phase: 4.2, yaw: 2.6, hasCastle: true },
+  { x: 96, y: 10, z: 138, sx: 22, sy: 16, phase: 5.0, yaw: -2.4, hasCastle: true },
 ];
 
-/** 主島懸崖邊緣直落雲海的 3 條瀑布（呼應目標圖島邊瀑布） */
+/** 主島懸崖邊緣直落雲海的 5 條瀑布（貼合 36 m 新懸崖半徑） */
 const MAIN_EDGE_WATERFALLS = [
-  { x: -46, y: -1.8, z: -34, width: 3.2, height: 38, yaw: 0.9 },
-  { x: 46, y: -1.8, z: -36, width: 3.4, height: 40, yaw: -0.85 },
-  { x: 4, y: -2.0, z: -58, width: 3.8, height: 42, yaw: 0.05 },
+  { x: -29, y: -1.5, z: -23, width: 2.6, height: 32, yaw: 0.82 },
+  { x: 29, y: -1.5, z: -23, width: 2.8, height: 34, yaw: -0.82 },
+  { x: 3, y: -1.8, z: -37.5, width: 3.0, height: 36, yaw: 0.06 },
+  { x: -35.5, y: -1.6, z: 4, width: 2.4, height: 30, yaw: 1.45 },
+  { x: 35.5, y: -1.6, z: 2, width: 2.4, height: 30, yaw: -1.45 },
 ] as const;
 
 /** 建立帶夕陽邊緣光（rim lighting）的遠景島材質 */
@@ -143,12 +153,12 @@ export class DistantIslands {
     const rockGeo = new ConeGeometry(1, 1.55, 8);
     rockGeo.rotateX(Math.PI);
     rockGeo.translate(0, -0.78, 0);
-    this.rockMat = createRimIslandMaterial('#816f8a', sunDir);
+    this.rockMat = createRimIslandMaterial('#877c74', sunDir);
     this.rocks = new InstancedMesh(rockGeo, this.rockMat, totalIslands);
 
     const capGeo = new CylinderGeometry(0.96, 1.04, 0.32, 8);
     capGeo.translate(0, 0.12, 0);
-    this.capMat = createRimIslandMaterial('#7c9f58', sunDir);
+    this.capMat = createRimIslandMaterial('#6a7e4a', sunDir);
     this.caps = new InstancedMesh(capGeo, this.capMat, totalIslands);
 
     DISTANT_ISLANDS.forEach((d, idx) => {
@@ -198,14 +208,17 @@ export class DistantIslands {
       islandCursor++;
     }
 
-    // 2) 遠景浮空島（緩慢起伏）與島頂古堡剪影
+    // 2) 遠景浮空島（緩慢起伏）與島頂古堡剪影（修訂草帽厚度，避免巨型綠柱蓋住天空）
     for (let i = 0; i < DISTANT_ISLANDS.length; i++) {
       const d = DISTANT_ISLANDS[i]!;
-      const bob = Math.sin(elapsed * 0.35 + d.phase) * 1.0;
+      const bob = Math.sin(elapsed * 0.35 + d.phase) * 0.9;
       this.posVec.set(d.x, d.y + bob, d.z);
       this.dummy.makeScale(d.sx, d.sy, d.sx);
       this.dummy.setPosition(this.posVec);
       this.rocks.setMatrixAt(islandCursor, this.dummy);
+      const capH = Math.min(2.6, d.sy * 0.14);
+      this.dummy.makeScale(d.sx, capH, d.sx);
+      this.dummy.setPosition(this.posVec);
       this.caps.setMatrixAt(islandCursor, this.dummy);
       islandCursor++;
     }
@@ -214,11 +227,12 @@ export class DistantIslands {
 
     for (let ci = 0; ci < this.castleIndices.length; ci++) {
       const d = DISTANT_ISLANDS[this.castleIndices[ci]!]!;
-      const bob = Math.sin(elapsed * 0.35 + d.phase) * 1.0;
+      const bob = Math.sin(elapsed * 0.35 + d.phase) * 0.9;
+      const capH = Math.min(2.6, d.sy * 0.14);
       this.rot.makeRotationY(d.yaw ?? 0);
       this.sc.makeScale(d.sx * 0.92, d.sx * 0.92, d.sx * 0.92);
       this.dummy.multiplyMatrices(this.rot, this.sc);
-      this.dummy.setPosition(d.x, d.y + bob + d.sy * 0.24, d.z);
+      this.dummy.setPosition(d.x, d.y + bob + capH * 0.25, d.z);
       this.castles.setMatrixAt(ci, this.dummy);
     }
     this.castles.instanceMatrix.needsUpdate = true;

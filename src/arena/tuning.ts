@@ -186,9 +186,9 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
     sunAzimuthDeg: 214,
     sunIntensity: 3.3,
     sunColor: '#ffd49c',
-    hemiSkyColor: '#f2a4d8',
-    hemiGroundColor: '#6b5486',
-    hemiIntensity: 1.25,
+    hemiSkyColor: '#e4b2d2',
+    hemiGroundColor: '#63517a',
+    hemiIntensity: 1.12,
     envIntensity: 0.85,
     exposure: 1.1,
   },
@@ -210,9 +210,9 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
   clouds: {
     colorHigh: '#ffb8c6',
     colorLow: '#7d5a9e',
-    opacity: 0.84,
+    opacity: 0.88,
     speed: 0.45,
-    height: -16,
+    height: -11,
   },
   destruction: {
     maxDebris: 800,
@@ -237,9 +237,9 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
     bloomFlashPeak: 0.42,
   },
   camera: {
-    shoulderOffset: 0.7,
-    pivotHeight: 1.5,
-    distance: 5.2,
+    shoulderOffset: 1.18,
+    pivotHeight: 1.68,
+    distance: 4.4,
   },
   ai: {
     difficulty: 'medium',

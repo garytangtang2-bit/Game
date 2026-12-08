@@ -30,48 +30,48 @@ export function createCapeTextures(
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
-    // 2) 柔和垂直布褶陰影與高光（4 道放射狀皺褶，往下展開）
+    // 2) 深酒紅褶皺陰影與鮮紅脊線高光（強化背後立體布料層次）
     for (let i = 0; i < 4; i++) {
       const topX = size * (0.22 + i * 0.19);
       const botX = size * (0.14 + i * 0.24);
-      const gFold = ctx.createLinearGradient(botX - 24, 0, botX + 24, 0);
+      const gFold = ctx.createLinearGradient(botX - 26, 0, botX + 26, 0);
       gFold.addColorStop(0, 'rgba(0,0,0,0)');
-      gFold.addColorStop(0.35, 'rgba(18,4,16,0.34)');
-      gFold.addColorStop(0.55, 'rgba(255,220,190,0.14)');
+      gFold.addColorStop(0.32, 'rgba(14,2,10,0.52)');
+      gFold.addColorStop(0.58, 'rgba(255,135,105,0.22)');
       gFold.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = gFold;
       ctx.beginPath();
       ctx.moveTo(topX - 10, 0);
       ctx.lineTo(topX + 10, 0);
-      ctx.lineTo(botX + 26, size);
-      ctx.lineTo(botX - 26, size);
+      ctx.lineTo(botX + 28, size);
+      ctx.lineTo(botX - 28, size);
       ctx.closePath();
       ctx.fill();
     }
 
-    // 3) 兩側與下擺雙層金／銀織邊（外粗內細，對照目標圖紅袍金邊披風）
-    const outer = 16;
-    const innerOff = 24;
-    const innerW = 4;
+    // 3) 加闊提亮的雙層金／銀織邊（遠鏡與背影亦清楚見到金邊輪廓）
+    const outer = 26;
+    const innerOff = 36;
+    const innerW = 7;
     ctx.fillStyle = trimHex;
     ctx.fillRect(0, 0, outer, size);
     ctx.fillRect(size - outer, 0, outer, size);
-    ctx.fillRect(0, size - outer - 4, size, outer + 4);
+    ctx.fillRect(0, size - outer - 6, size, outer + 6);
 
-    // 織邊亮線高光與內細線
+    // 亮金高光主條與內雙邊飾紋
     ctx.fillStyle = trimLightHex;
-    ctx.fillRect(4, 0, 5, size);
-    ctx.fillRect(size - 9, 0, 5, size);
-    ctx.fillRect(0, size - outer + 1, size, 5);
+    ctx.fillRect(6, 0, 9, size);
+    ctx.fillRect(size - 15, 0, 9, size);
+    ctx.fillRect(0, size - outer + 2, size, 9);
     ctx.fillRect(innerOff, 0, innerW, size - innerOff);
     ctx.fillRect(size - innerOff - innerW, 0, innerW, size - innerOff);
-    ctx.fillRect(innerOff, size - innerOff - 4, size - innerOff * 2, innerW);
+    ctx.fillRect(innerOff, size - innerOff - 6, size - innerOff * 2, innerW);
 
-    // 領口裝飾邊
+    // 領口加厚亮金裝飾邊
     ctx.fillStyle = trimHex;
-    ctx.fillRect(0, 0, size, 12);
+    ctx.fillRect(0, 0, size, 18);
     ctx.fillStyle = trimLightHex;
-    ctx.fillRect(0, 3, size, 4);
+    ctx.fillRect(0, 4, size, 7);
   }
 
   const map = new CanvasTexture(canvas);

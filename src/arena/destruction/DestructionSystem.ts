@@ -81,19 +81,19 @@ export class DestructionSystem {
     this.buildings = buildArenaBuildings();
     this.brickGeo = new BoxGeometry(1, 1, 1);
     const stoneTex = getStoneTextures();
-    // 磚塊全面共用程序化古石紋＋法線貼圖，受光正確立體，碎磚不再黑成一團
+    // 磚塊全面共用程序化古石紋＋加強法線貼圖，呈現風化灰米石塊立體感
     this.materials = {
       stone: new MeshStandardMaterial({
-        color: '#ffffff', map: stoneTex.albedo, normalMap: stoneTex.normal, normalScale: new Vector2(0.75, 0.75),
-        roughnessMap: stoneTex.roughness, roughness: 0.88, metalness: 0.04,
+        color: '#ffffff', map: stoneTex.albedo, normalMap: stoneTex.normal, normalScale: new Vector2(1.25, 1.25),
+        roughnessMap: stoneTex.roughness, roughness: 0.93, metalness: 0.03,
       }),
       moss: new MeshStandardMaterial({
-        color: '#ffffff', map: stoneTex.albedo, normalMap: stoneTex.normal, normalScale: new Vector2(0.8, 0.8),
-        roughness: 0.92, metalness: 0.02,
+        color: '#ffffff', map: stoneTex.albedo, normalMap: stoneTex.normal, normalScale: new Vector2(1.2, 1.2),
+        roughness: 0.95, metalness: 0.02,
       }),
       trim: new MeshStandardMaterial({
-        color: '#ffffff', map: stoneTex.albedo, normalMap: stoneTex.normal, normalScale: new Vector2(0.7, 0.7),
-        roughness: 0.82, metalness: 0.08,
+        color: '#ffffff', map: stoneTex.albedo, normalMap: stoneTex.normal, normalScale: new Vector2(1.15, 1.15),
+        roughnessMap: stoneTex.roughness, roughness: 0.88, metalness: 0.05,
       }),
     };
 

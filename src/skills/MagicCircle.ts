@@ -5,20 +5,15 @@ import {
 
 const VERT = /* glsl */ `
 attribute float aAlpha;
-#ifdef USE_INSTANCING_COLOR
-  attribute vec3 instanceColor;
-#endif
+// 使用自訂屬性 aCircleColor 避開 three.js InstancedMesh 自動注入的 instanceColor 重覆宣告
+attribute vec3 aCircleColor;
 varying vec2 vUv;
 varying float vAlpha;
 varying vec3 vColor;
 void main() {
   vUv = uv;
   vAlpha = aAlpha;
-  #ifdef USE_INSTANCING_COLOR
-    vColor = instanceColor;
-  #else
-    vColor = vec3(1.0, 0.55, 0.15);
-  #endif
+  vColor = aCircleColor;
   gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
 }
 `;
@@ -71,7 +66,9 @@ export class MagicCircle {
   readonly mesh: InstancedMesh;
   private readonly mat: ShaderMaterial;
   private readonly alphas = new Float32Array(MAX_CIRCLES);
+  private readonly colors = new Float32Array(MAX_CIRCLES * 3);
   private readonly alphaAttr: InstancedBufferAttribute;
+  private readonly colorAttr: InstancedBufferAttribute;
   private readonly slots: CircleSlot[] = [];
   private cursor = 0;
   private time = 0;
@@ -85,7 +82,9 @@ export class MagicCircle {
     const geo = new PlaneGeometry(1, 1);
     geo.rotateX(-Math.PI / 2);
     this.alphaAttr = new InstancedBufferAttribute(this.alphas, 1);
+    this.colorAttr = new InstancedBufferAttribute(this.colors, 3);
     geo.setAttribute('aAlpha', this.alphaAttr);
+    geo.setAttribute('aCircleColor', this.colorAttr);
 
     this.mat = new ShaderMaterial({
       vertexShader: VERT,
@@ -98,14 +97,17 @@ export class MagicCircle {
     });
     this.mesh = new InstancedMesh(geo, this.mat, MAX_CIRCLES);
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 4;
+    this.mesh.renderOrder = 5;
+    this.color.set('#ff8828');
     for (let i = 0; i < MAX_CIRCLES; i++) {
       this.slots.push({ life: 0, duration: 1, radius: 3.4, pos: new Vector3(), follow: null });
       this.mesh.setMatrixAt(i, this.zeroMat);
-      this.mesh.setColorAt(i, this.color.set('#ff8828'));
+      this.colors[i * 3] = this.color.r;
+      this.colors[i * 3 + 1] = this.color.g;
+      this.colors[i * 3 + 2] = this.color.b;
     }
     this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    this.colorAttr.needsUpdate = true;
   }
 
   /** 在指定世界位置激發一個發光法陣（可選擇跟隨角色座標或固定於地面出招點） */
@@ -113,13 +115,16 @@ export class MagicCircle {
     const idx = this.cursor;
     this.cursor = (this.cursor + 1) % MAX_CIRCLES;
     const s = this.slots[idx]!;
-    s.pos.set(pos.x, pos.y + 0.08, pos.z);
+    s.pos.set(pos.x, pos.y + 0.14, pos.z);
     s.follow = follow ?? null;
     s.duration = Math.max(0.1, duration);
     s.life = s.duration;
     s.radius = radius;
-    this.mesh.setColorAt(idx, this.color.set(colorHex));
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    this.color.set(colorHex);
+    this.colors[idx * 3] = this.color.r;
+    this.colors[idx * 3 + 1] = this.color.g;
+    this.colors[idx * 3 + 2] = this.color.b;
+    this.colorAttr.needsUpdate = true;
   }
 
   update(dt: number): void {
@@ -136,7 +141,7 @@ export class MagicCircle {
         this.mesh.setMatrixAt(i, this.zeroMat);
         continue;
       }
-      if (s.follow) s.pos.set(s.follow.x, s.follow.y + 0.08, s.follow.z);
+      if (s.follow) s.pos.set(s.follow.x, s.follow.y + 0.14, s.follow.z);
       const p = 1 - s.life / s.duration;
       const fadeIn = Math.min(1, p * 7.0);
       const fadeOut = Math.min(1, (1 - p) * 2.2);

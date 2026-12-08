@@ -1,16 +1,16 @@
 import { BufferAttribute, BufferGeometry, Color } from 'three';
 
-/** 主浮空島基準半徑（直徑約 120 m） */
-export const ISLAND_RADIUS = 60;
+/** 主浮空島基準半徑（直徑約 72 m，令邊緣懸崖與下方雲海自然入鏡） */
+export const ISLAND_RADIUS = 36;
 
-/** 計算指定角度處的懸崖不規則半徑（54–65 m） */
+/** 計算指定角度處的懸崖不規則半徑（約 30.5–40 m，於拱橋間留出觀雲海缺口） */
 export function islandEdgeRadius(angle: number): number {
   return (
     ISLAND_RADIUS +
-    Math.sin(angle * 3 + 0.4) * 3.0 +
-    Math.cos(angle * 5 - 0.9) * 2.1 +
-    Math.sin(angle * 8 + 1.7) * 1.1 +
-    Math.cos(angle * 13 - 0.5) * 0.55
+    Math.cos(angle * 4) * 2.4 +
+    Math.sin(angle * 3 + 0.5) * 1.7 +
+    Math.cos(angle * 7 - 0.8) * 1.15 +
+    Math.sin(angle * 11 + 1.4) * 0.55
   );
 }
 
@@ -19,22 +19,32 @@ function smoothstep(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** 計算 (x, z) 落在 4 條石板小路上的權重（0..1），供地形著色、石板與草叢避讓共用 */
+/** 計算 (x, z) 落在窄身石板走道（寬約 3.8–5.2 m）上的權重（0..1） */
 export function stonePathFactor(x: number, z: number): number {
   const r = Math.hypot(x, z);
-  if (r < 12.5 || r > 46) return 0;
-  // 4 條微彎石板路：北（往北塔）、東（往東牆）、西（往西牆）、南（往觀景崖）
-  const northDist = z < 0 ? Math.abs(x - Math.sin(z * 0.11) * 1.8) : 99;
-  const southDist = z > 0 ? Math.abs(x - Math.sin(z * 0.1) * 2.1) : 99;
-  const eastDist = x > 0 ? Math.abs(z + 2 - Math.sin(x * 0.1) * 1.6) : 99;
-  const westDist = x < 0 ? Math.abs(z + 2 - Math.sin(x * 0.1) * 1.6) : 99;
-  const d = Math.min(northDist, southDist, eastDist, westDist);
-  const fadeEnd = 1 - smoothstep(38, 46, r);
-  return (1 - smoothstep(1.8, 3.3, d)) * fadeEnd;
+  const edge = islandEdgeRadius(Math.atan2(z, x));
+  if (r > edge - 1.5) return 0;
+
+  // 1) 中央小小石磚交會圓台（半徑約 4.4 m，而非填滿整個廣場）
+  const hub = 1 - smoothstep(3.8, 5.2, r);
+  // 2) 南北主對戰石板走道（寬 ~4.8 m，貫通開局位至北鐘樓／拱橋）
+  const nsX = Math.sin(z * 0.085) * 1.1;
+  const nsDist = Math.abs(x - nsX);
+  const nsPath = (1 - smoothstep(2.15, 2.95, nsDist)) * (1 - smoothstep(edge - 4.5, edge - 1.2, Math.abs(z)));
+  // 3) 東西向城牆走道（寬 ~3.8 m）
+  const ewZ = -3 + Math.sin(x * 0.09) * 1.2;
+  const ewDist = Math.abs(z - ewZ);
+  const ewPath = (1 - smoothstep(1.65, 2.35, ewDist)) * (1 - smoothstep(edge - 4.5, edge - 1.2, Math.abs(x)));
+  // 4) 往西北與東北跨空拱橋的斜向石板引道（寬 ~3.8 m）
+  const nwDist = z < -4 && x < 2 ? Math.abs((x + 4) * 0.78 - (z + 4) * 0.62) : 99;
+  const neDist = z < -4 && x > -2 ? Math.abs((x - 4) * 0.78 + (z + 4) * 0.62) : 99;
+  const diagPath = (1 - smoothstep(1.65, 2.35, Math.min(nwDist, neDist))) * smoothstep(3.0, 7.0, r);
+
+  return Math.max(hub, nsPath, ewPath, diagPath);
 }
 
 /**
- * 主浮空島頂面高度函數（供高模渲染、低模碰撞、道具與出生點共用）。
+ * 主浮空島頂面高度函數：石板主走道略高如城牆脊道，兩側緩落為草坡、碎石與雲海懸崖。
  */
 export function sampleIslandHeight(x: number, z: number): number {
   const r = Math.hypot(x, z);
@@ -42,63 +52,60 @@ export function sampleIslandHeight(x: number, z: number): number {
   const edge = islandEdgeRadius(angle);
   const t = Math.min(1, r / Math.max(1, edge));
 
-  // 中央競技石台微拱
-  const centerDome = Math.max(0, 1 - (r / 17) * (r / 17)) * 0.48;
-  // 中外環自然草坡起伏（石板路處稍微壓平）
-  const pathFlat = 1 - stonePathFactor(x, z) * 0.55;
-  const blend = smoothstep(12, 23, r) * (1 - smoothstep(edge - 8, edge, r));
+  const pf = stonePathFactor(x, z);
+  // 主石板走道與中央高台略微墊高（+1.15 m），令玩家站於走道上時俯瞰兩側草坡與雲海
+  const ridge = pf * 1.15 * (1 - smoothstep(0.76, 0.96, t));
+  const centerDome = Math.max(0, 1 - (r / 20) * (r / 20)) * 0.45;
+  const blend = smoothstep(5, 16, r) * (1 - smoothstep(edge - 6, edge, r));
   const hills =
-    (Math.sin(x * 0.08 + 0.4) * Math.cos(z * 0.07 - 0.3) * 1.9 +
-      Math.sin((x + z) * 0.055) * 1.15 +
-      Math.cos((x - z) * 0.12 + 1.1) * 0.65 +
-      Math.sin(x * 0.21 - z * 0.17) * 0.28) *
+    (Math.sin(x * 0.10 + 0.4) * Math.cos(z * 0.09 - 0.3) * 1.05 +
+      Math.sin((x + z) * 0.075) * 0.65 +
+      Math.cos((x - z) * 0.14 + 1.1) * 0.35) *
     blend *
-    pathFlat;
-  // 懸崖邊緣階梯微落
-  const cliffDrop = smoothstep(0.84, 0.93, t) * -0.85 + smoothstep(0.93, 1.0, t) * -1.45;
-  return centerDome + hills + cliffDrop;
+    (1 - pf * 0.72);
+  // 懸崖外緣微降，自然過渡至雲海與石拱橋頭
+  const cliffDrop = smoothstep(0.80, 0.92, t) * -0.95 + smoothstep(0.92, 1.0, t) * -1.45;
+  return ridge + centerDome + hills + cliffDrop;
 }
 
-const COL_STONE_CENTER = new Color('#625a6c');
-const COL_STONE_RING = new Color('#4d574c');
-const COL_STONE_MOSS = new Color('#588042');
-const COL_PATH_STONE = new Color('#8e829c');
-const COL_GRASS_DEEP = new Color('#4e8238');
-const COL_GRASS_FRESH = new Color('#77a646');
-const COL_GRASS_GOLD = new Color('#bfa958');
-const COL_CLIFF_TOP = new Color('#8c7a84');
+// 暖灰褐泥石與自然草地低飽和基色（不含紫色，紫色氛圍完全交由夕陽光與霧表現）
+const COL_MORTAR_DARK = new Color('#4d453f');
+const COL_MORTAR_WARM = new Color('#645a51');
+const COL_STONE_MOSS = new Color('#556b3b');
+const COL_DIRT_WARM = new Color('#7d6f61');
+const COL_GRASS_DEEP = new Color('#4d6834');
+const COL_GRASS_FRESH = new Color('#6e8640');
+const COL_GRASS_GOLD = new Color('#a39452');
+const COL_CLIFF_TOP = new Color('#857a70');
 
-/** 依半徑、斑塊噪聲與高度計算草地（鮮綠到金黃）、石路與暖灰褐懸崖頂點色 */
+/** 依石板走道、泥土碎石斑塊與草地計算頂點色（全部低飽和暖灰／自然草泥色） */
 function sampleSurfaceColor(x: number, z: number, y: number, out: Color): void {
-  const r = Math.hypot(x, z);
   const angle = Math.atan2(z, x);
   const edge = islandEdgeRadius(angle);
-  const t = r / edge;
+  const t = Math.hypot(x, z) / edge;
 
-  if (r < 14.5) {
-    // 廣場底層為深灰紫石縫色，外緣滲入青苔綠
-    const grain = 0.5 + 0.5 * Math.sin(x * 0.9 + Math.cos(z * 0.8) * 1.4);
-    out.copy(COL_STONE_CENTER).lerp(COL_STONE_RING, 0.35 + grain * 0.45);
-    const mossRim = smoothstep(9.8, 14.2, r) * (0.45 + 0.55 * Math.sin(angle * 7 + x * 0.4));
-    out.lerp(COL_STONE_MOSS, mossRim * 0.65);
-    return;
-  }
+  // 自然草地與裸露泥土碎石斑塊
+  const patch1 = 0.5 + 0.5 * Math.sin(x * 0.14 + Math.cos(z * 0.12) * 1.5);
+  const patch2 = 0.5 + 0.5 * Math.cos(z * 0.17 - x * 0.09 + 0.8);
+  const dirtNoise = 0.5 + 0.5 * Math.sin(x * 0.21 - z * 0.19 + Math.cos(x * 0.08) * 1.4);
+  const sunWarm = smoothstep(-0.4, 1.6, y) * 0.5 + patch2 * 0.5;
 
-  // 多頻自然草地色塊：深綠、鮮綠、夕陽暖金黃
-  const patch1 = 0.5 + 0.5 * Math.sin(x * 0.11 + Math.cos(z * 0.09) * 1.6);
-  const patch2 = 0.5 + 0.5 * Math.cos(z * 0.14 - x * 0.07 + 0.8);
-  const sunWarm = smoothstep(-0.6, 1.8, y) * 0.55 + patch2 * 0.45;
   out.copy(COL_GRASS_DEEP).lerp(COL_GRASS_FRESH, patch1);
-  out.lerp(COL_GRASS_GOLD, smoothstep(0.42, 0.95, sunWarm) * 0.68);
+  out.lerp(COL_GRASS_GOLD, smoothstep(0.45, 0.95, sunWarm) * 0.52);
+  // 混入乾燥泥地與碎石斑塊
+  out.lerp(COL_DIRT_WARM, smoothstep(0.56, 0.88, dirtNoise) * 0.62);
 
-  // 石板小路與中央石台過渡
+  // 石板路底下為深暖灰石縫泥土＋青苔縫
   const pf = stonePathFactor(x, z);
-  if (pf > 0.01) out.lerp(COL_PATH_STONE, pf * 0.92);
-  if (r < 18) out.lerp(COL_STONE_RING, 1 - smoothstep(13.5, 18, r));
-  // 懸崖外緣過渡到暖灰褐岩石
-  if (t > 0.78) out.lerp(COL_CLIFF_TOP, smoothstep(0.78, 0.95, t));
+  if (pf > 0.01) {
+    const seam = 0.5 + 0.5 * Math.sin(x * 1.2 + Math.cos(z * 1.1) * 1.3);
+    const mortar = COL_MORTAR_DARK.clone().lerp(COL_MORTAR_WARM, seam * 0.65);
+    mortar.lerp(COL_STONE_MOSS, smoothstep(0.55, 0.92, patch1) * 0.36);
+    out.lerp(mortar, Math.min(1, pf * 1.05));
+  }
+  if (t > 0.76) out.lerp(COL_CLIFF_TOP, smoothstep(0.76, 0.95, t));
 
-  out.multiplyScalar(0.95 + Math.max(-0.08, Math.min(0.12, y * 0.032)));
+  out.multiplyScalar(0.94 + Math.max(-0.08, Math.min(0.12, y * 0.03)));
 }
 
 export interface IslandGeoResult {
@@ -176,12 +183,12 @@ export function buildMainIslandGeometries(): IslandGeoResult {
 /** 浮空島底部多層階梯懸崖與錐形岩底（暖灰褐過渡至灰紫暗岩） */
 function buildUndersideGeometry(segs: number): BufferGeometry {
   const layers = [
-    { scale: 1.0, depth: 0, color: new Color('#86746e') },
-    { scale: 0.99, depth: -3.2, color: new Color('#7c6a68') },
-    { scale: 0.91, depth: -7.5, color: new Color('#6e5d61') },
-    { scale: 0.78, depth: -13.5, color: new Color('#5f505a') },
-    { scale: 0.56, depth: -21.5, color: new Color('#4f4352') },
-    { scale: 0.30, depth: -30.0, color: new Color('#3f3548') },
+    { scale: 1.0, depth: 0, color: new Color('#857a70') },
+    { scale: 0.98, depth: -3.0, color: new Color('#796e65') },
+    { scale: 0.88, depth: -7.0, color: new Color('#6a6059') },
+    { scale: 0.74, depth: -12.5, color: new Color('#5a524e') },
+    { scale: 0.52, depth: -19.5, color: new Color('#4c4544') },
+    { scale: 0.28, depth: -27.0, color: new Color('#3f3a3d') },
   ];
   const vertCount = layers.length * segs + 1;
   const pos = new Float32Array(vertCount * 3);

@@ -203,6 +203,35 @@ export class SkillManager {
     return true;
   }
 
+  /** 截圖預設（?shot=keyart）專用：於指定位置展開雙方腳底法陣，並同時施放火龍捲與冰川突刺 */
+  triggerKeyartShowcase(playerPos: Vector3, oppPos: Vector3): void {
+    const flatToOpp = new Vector3(oppPos.x - playerPos.x, 0, oppPos.z - playerPos.z).normalize();
+    const flatToPlayer = flatToOpp.clone().negate();
+    this.magicCircle.trigger(playerPos, '#ff8828', 6.0, 3.8, playerPos);
+    this.magicCircle.trigger(oppPos, '#4de2ff', 6.0, 4.0, oppPos);
+    // 主角發射火龍捲往東北側鐘樓與對手之間推進
+    const fireDir = new Vector3(flatToOpp.x - 0.14, 0, flatToOpp.z).normalize();
+    const fireSpot = playerPos.clone().addScaledVector(fireDir, 2.2);
+    fireSpot.y = sampleIslandHeight(fireSpot.x, fireSpot.z);
+    this.magicCircle.trigger(fireSpot, '#ffaa38', 5.0, 3.0);
+    const fireHand = playerPos.clone().add(new Vector3(0.35, 0.92, -0.3));
+    this.skills.get('fire')?.cast({
+      casterId: 'player', hand: 'left', casterPos: playerPos.clone(), handPos: fireHand,
+      aim: { point: oppPos.clone(), direction: fireDir, flatDirection: fireDir, hit: true, distance: 16 },
+      destruction: this.destruction, tuning: this.tuning, targets: [],
+      onImpact: () => {}, onDamage: () => {},
+    });
+    // 對手側翼爆出飽和冰藍冰川突刺，對應目標圖右側冰晶陣
+    const iceDir = new Vector3(flatToPlayer.x + 0.32, 0, flatToPlayer.z).normalize();
+    const oppHand = oppPos.clone().add(new Vector3(-0.3, 0.95, 0.3));
+    this.skills.get('ice')?.cast({
+      casterId: 'opponent', hand: 'right', casterPos: oppPos.clone(), handPos: oppHand,
+      aim: { point: playerPos.clone(), direction: iceDir, flatDirection: iceDir, hit: true, distance: 14 },
+      destruction: this.destruction, tuning: this.tuning, targets: [],
+      onImpact: () => {}, onDamage: () => {},
+    });
+  }
+
   /** 除錯效能測試：無視冷卻與能量，在 2 秒內連放 10 招交替測試 FPS */
   triggerBurstTest(camera: PerspectiveCamera): void {
     const token = this.castGen;

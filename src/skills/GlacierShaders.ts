@@ -28,28 +28,28 @@ void main() {
   vec3 n = normalize(vNormalW);
   vec3 v = normalize(vViewDir);
   float ndv = clamp(abs(dot(n, v)), 0.0, 1.0);
-  float fresnel = pow(1.0 - ndv, 2.3);
 
-  // 多面體銳利鏡面反光（夕陽主光＋高空冷天光雙高光，強化冰晶切面質感）
+  // 多面體銳利鏡面反光（夕陽側光＋高空冷天光，收窄高光指數保留深藍主體）
   vec3 sunDir = normalize(vec3(-0.55, 0.45, -0.70));
   vec3 skyDir = normalize(vec3(0.35, 0.90, 0.25));
   vec3 h1 = normalize(sunDir + v);
   vec3 h2 = normalize(skyDir + v);
-  float specSun = pow(max(0.0, dot(n, h1)), 36.0);
-  float specSky = pow(max(0.0, dot(n, h2)), 18.0);
-  float facet = 0.48 + 0.52 * max(0.0, dot(n, skyDir));
-  float pulse = 0.90 + 0.10 * sin(uTime * 6.0 + vHeight * 6.0);
+  float specSun = pow(max(0.0, dot(n, h1)), 72.0);
+  float specSky = pow(max(0.0, dot(n, h2)), 48.0);
+  float facet = 0.46 + 0.54 * max(0.0, dot(n, skyDir));
+  float pulse = 0.92 + 0.08 * sin(uTime * 5.5 + vHeight * 5.5);
 
-  // 飽和深寶藍本體 → 晶透電青內部發光 → 切面鏡面高光與亮白 Fresnel 冰棱
-  vec3 deepIce = vec3(0.015, 0.24, 0.88) * facet;
-  vec3 midIce = vec3(0.04, 0.58, 1.18);
-  vec3 innerCore = vec3(0.20, 0.92, 1.55) * (0.35 + vHeight * 0.72) * (0.45 + 0.55 * ndv) * pulse;
-  vec3 specGlint = vec3(1.55, 1.78, 2.05) * specSky * 0.85 + vec3(1.45, 1.32, 1.65) * specSun * 0.72;
-  vec3 rimWhite = vec3(1.25, 1.72, 2.15) * fresnel * 1.1;
+  // 飽和冰藍（#4fc3ff 至 #9fe8ff）：壓低紅通道與整體發光免 ACES / Bloom 過曝變白，僅極邊與銳角泛白
+  float sharpRim = pow(1.0 - ndv, 4.0);
+  vec3 deepIce = vec3(0.01, 0.20, 0.68) * facet;
+  vec3 midIce = vec3(0.06, 0.50, 0.94);
+  vec3 innerCore = vec3(0.07, 0.58, 1.02) * (0.24 + vHeight * 0.42) * (0.45 + 0.55 * ndv) * pulse;
+  vec3 specGlint = vec3(0.76, 0.95, 1.15) * (specSky * 0.72 + specSun * 0.52);
+  vec3 rimWhite = vec3(0.58, 0.90, 1.12) * sharpRim * 0.78;
 
-  vec3 col = mix(deepIce, midIce, 0.35 + vHeight * 0.35) + innerCore * 0.58 + specGlint + rimWhite;
-  // 較透亮的冰晶透明度：中心清透、棱線與高光飽滿
-  float alpha = clamp(0.54 + fresnel * 0.38 + (specSun + specSky) * 0.22, 0.0, 0.94);
+  vec3 col = mix(deepIce, midIce, 0.38 + vHeight * 0.34) + innerCore * 0.36 + specGlint + rimWhite;
+  // 提高冰晶本體飽和度與遮覆率，避免背後夕陽／火焰混色變灰白
+  float alpha = clamp(0.74 + sharpRim * 0.20 + (specSun + specSky) * 0.16, 0.0, 0.96);
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -73,8 +73,8 @@ void main() {
   float mask = smoothstep(crystal, crystal * 0.28, r);
   float crack = smoothstep(0.055, 0.0, abs(sin(a * 6.0 + r * 4.5))) * smoothstep(0.95, 0.15, r);
   float rim = smoothstep(0.09, 0.0, abs(r - crystal * 0.74));
-  vec3 col = mix(vec3(0.18, 0.72, 1.38), vec3(1.35, 1.92, 2.45), clamp(rim + crack * 0.7 + exp(-r * 2.8) * 0.65, 0.0, 1.0));
-  gl_FragColor = vec4(col, mask * 0.76);
+  vec3 col = mix(vec3(0.06, 0.48, 0.96), vec3(0.62, 0.94, 1.24), clamp(rim + crack * 0.7 + exp(-r * 2.8) * 0.55, 0.0, 1.0));
+  gl_FragColor = vec4(col, mask * 0.78);
 }
 `;
 

@@ -24,10 +24,28 @@ export class IntroSequence {
   private readonly curPos = new Vector3();
   private readonly curLook = new Vector3();
 
-  reset(playerStart: Vector3, pivotHeight: number, shoulderOffset: number, distance: number): void {
+  reset(playerStart: Vector3, pivotHeight: number, shoulderOffset: number, distance: number, yaw = 0): void {
     this.elapsed = 0;
-    this.lookEnd.set(playerStart.x + shoulderOffset, playerStart.y + pivotHeight, playerStart.z);
-    this.endPos.set(this.lookEnd.x, this.lookEnd.y + 1.35, this.lookEnd.z + distance);
+    const rx = Math.cos(yaw);
+    const rz = -Math.sin(yaw);
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    this.lookEnd.set(
+      playerStart.x + rx * shoulderOffset * 0.62,
+      playerStart.y + pivotHeight,
+      playerStart.z + rz * shoulderOffset * 0.62,
+    );
+    const pitch = 0.25;
+    const cp = Math.cos(pitch);
+    const dx = fx * cp + rx * shoulderOffset * 0.13;
+    const dy = Math.sin(pitch);
+    const dz = fz * cp + rz * shoulderOffset * 0.13;
+    const inv = 1 / Math.hypot(dx, dy, dz);
+    this.endPos.set(
+      this.lookEnd.x + dx * inv * distance,
+      this.lookEnd.y + dy * inv * distance,
+      this.lookEnd.z + dz * inv * distance,
+    );
   }
 
   update(dt: number, cam: PerspectiveCamera): IntroTickResult {

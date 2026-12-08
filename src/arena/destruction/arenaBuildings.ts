@@ -21,61 +21,61 @@ export interface SatelliteIslandSpec {
   readonly waterfall: { readonly offsetX: number; readonly offsetZ: number; readonly width: number; readonly height: number; readonly yaw: number };
 }
 
-/** 3 座由石拱橋連通的近景衛星浮空島（含可通行平台與落入雲海的島邊瀑布） */
+/** 3 座由石拱橋連通的近景衛星浮空島（貼合 36 m 主島，讓開局即可見拱橋跨雲海連向古堡） */
 export const SATELLITE_ISLANDS: readonly SatelliteIslandSpec[] = [
   {
-    id: 'nw-sat', x: -36, topY: -1.3, z: -69, radius: 15.5, depth: 22,
-    waterfall: { offsetX: 8.5, offsetZ: 10.5, width: 2.6, height: 34, yaw: 0.65 },
+    id: 'nw-sat', x: -34, topY: -0.6, z: -47, radius: 13.5, depth: 22,
+    waterfall: { offsetX: 7.5, offsetZ: 8.8, width: 2.5, height: 34, yaw: 0.68 },
   },
   {
-    id: 'ne-sat', x: 38, topY: -1.1, z: -67, radius: 16.5, depth: 24,
-    waterfall: { offsetX: -9.0, offsetZ: 11.2, width: 2.8, height: 36, yaw: -0.62 },
+    id: 'ne-sat', x: 33, topY: -0.5, z: -47, radius: 14.5, depth: 23,
+    waterfall: { offsetX: -7.8, offsetZ: 9.2, width: 2.8, height: 36, yaw: -0.65 },
   },
   {
-    id: 'east-sat', x: 75, topY: -1.3, z: -4, radius: 15.0, depth: 21,
-    waterfall: { offsetX: -7.5, offsetZ: 10.5, width: 2.4, height: 32, yaw: -0.5 },
+    id: 'east-sat', x: 57, topY: -0.8, z: -3, radius: 13.0, depth: 21,
+    waterfall: { offsetX: -6.5, offsetZ: 8.5, width: 2.4, height: 32, yaw: -0.5 },
   },
 ];
 
 /** 主島上可破壞古堡建築與橋頭的佔地排除區 */
 export const DESTRUCTIBLE_FOOTPRINTS: readonly BuildingFootprint[] = [
-  { x: 11, z: -33, radius: 6.0 },
-  { x: -11, z: -32, radius: 8.2 },
-  { x: 30, z: -6, radius: 8.0 },
-  { x: -30, z: -8, radius: 8.0 },
-  { x: 25, z: 24, radius: 5.5 },
-  { x: -25, z: 24, radius: 5.5 },
-  { x: -26, z: -52, radius: 8.0 },
-  { x: 28, z: -51, radius: 8.0 },
-  { x: 57, z: -3.5, radius: 8.0 },
+  { x: 10, z: -26, radius: 5.5 },
+  { x: -12, z: -26, radius: 7.2 },
+  { x: 25, z: -4, radius: 7.0 },
+  { x: -25, z: -5, radius: 7.0 },
+  { x: 20, z: 20, radius: 5.2 },
+  { x: -20, z: 20, radius: 5.2 },
+  { x: -25, z: -35, radius: 7.5 },
+  { x: 24, z: -35, radius: 7.5 },
+  { x: 43, z: -3, radius: 7.0 },
 ];
 
 /**
- * 生成全部 11 座近景可破壞古堡廢墟建築（共用同 3 個磚塊 InstancedMesh）：
- * - 主島北面主鐘樓方塔＋帶拱門雉堞城牆走道、東西翼殘破城牆、東南／西南廢墟塔
- * - 3 條跨空石拱橋（西北、東北、正東）連接 3 座衛星浮空島
- * - 衛星島上之紅旗方塔與雉堞城牆，全部可轟塌並與主島同步破壞
+ * 生成全部 13 座近景可破壞古堡廢墟建築（共用同 3 個磚塊 InstancedMesh）：
+ * - 主島北面主鐘樓＋帶拱門雉堞城牆（中線留缺口望向夕陽雲海）、東西翼城牆、南側雙塔
+ * - 3 條高拱石橋跨越懸崖雲海連通 3 座衛星浮空島，拱橋側面輪廓清晰可見
+ * - 衛星島上紅旗方塔與雉堞城牆，全部可轟塌並與主島同步破壞
  */
 export function buildArenaBuildings(): BuildingData[] {
   const ground = (x: number, z: number): number => sampleIslandHeight(x, z) - 0.35;
   return [
-    // 主島北面古堡主群（開局正前方視覺焦點）
-    generateClockTower(0, 'north-keep', 11, ground(11, -33), -33, -0.18, 5.6, 15.6),
-    generateWallWithArch(1, 'north-wall', -11, ground(-11, -32), -32, 0.14, 13.4, 6.2, 2.0),
-    // 東西翼城牆走道（包夾對戰廣場）
-    generateWallWithArch(2, 'east-wall', 30, ground(30, -6), -6, Math.PI * 0.5 + 0.14, 12.6, 5.8, 2.0),
-    generateWallWithArch(3, 'west-wall', -30, ground(-30, -8), -8, Math.PI * 0.5 - 0.14, 12.6, 5.8, 2.0),
+    // 主島北面古堡主群（鐘樓偏右、城牆偏左，中間留出觀夕陽與遠景雲海之豁口）
+    generateClockTower(0, 'north-keep', 10, ground(10, -26), -26, -0.22, 5.4, 16.0),
+    generateWallWithArch(1, 'north-wall', -12, ground(-12, -26), -26, 0.20, 12.2, 6.0, 2.0),
+    // 東西翼城牆走道（與北牆間保留懸崖觀雲海缺口）
+    generateWallWithArch(2, 'east-wall', 25, ground(25, -4), -4, Math.PI * 0.5 + 0.16, 11.4, 5.8, 2.0),
+    generateWallWithArch(3, 'west-wall', -25, ground(-25, -5), -5, Math.PI * 0.5 - 0.16, 11.4, 5.8, 2.0),
     // 南側廢墟雙塔
-    generateClockTower(4, 'se-tower', 25, ground(25, 24), 24, 0.42, 4.6, 11.4),
-    generateRoundTower(5, 'sw-tower', -25, ground(-25, 24), 24, -0.38, 2.75, 11.8, true),
-    // 3 條主島邊緣跨空石拱橋（連接 3 座衛星浮空島，全部可轟斷）
-    generateStoneBridge(6, 'nw-bridge', -26.5, -5.2, -52.5, Math.atan2(15, -9), 17.5, 4.0, 3.6),
-    generateStoneBridge(7, 'ne-bridge', 28.0, -5.0, -51.0, Math.atan2(14, 10), 17.5, 4.0, 3.6),
-    generateStoneBridge(8, 'east-bridge', 57.5, -5.2, -3.5, Math.atan2(1, 15), 16.5, 4.0, 3.6),
+    generateClockTower(4, 'se-tower', 20, ground(20, 20), 20, 0.42, 4.4, 11.2),
+    generateRoundTower(5, 'sw-tower', -20, ground(-20, 20), 20, -0.38, 2.65, 11.4, true),
+    // 3 條主島邊緣跨空石拱橋（高圓拱 deckY = 4.5 m，橋面緊貼主島與衛星島頂）
+    generateStoneBridge(6, 'nw-bridge', -25.0, -5.4, -35.0, Math.atan2(13, -11), 18.0, 3.8, 4.5),
+    generateStoneBridge(7, 'ne-bridge', 24.5, -5.3, -35.0, Math.atan2(13, 11), 18.0, 3.8, 4.5),
+    generateStoneBridge(8, 'east-bridge', 43.0, -5.4, -3.0, 0.04, 17.5, 3.8, 4.5),
     // 3 座衛星浮空島上的可破壞古堡方塔與城牆（附紅旗與塔側瀑布）
-    generateClockTower(9, 'nw-sat-tower', -37, -1.6, -71, 0.35, 5.4, 14.5),
-    generateClockTower(10, 'ne-sat-tower', 41, -1.4, -70, -0.35, 5.0, 13.6),
-    generateWallWithArch(11, 'ne-sat-wall', 32, -1.4, -65, 0.52, 10.6, 5.4, 1.9),
-    generateClockTower(12, 'east-sat-tower', 77, -1.6, -5, -1.35, 4.8, 12.6),
+    generateClockTower(9, 'nw-sat-tower', -35, -0.9, -49, 0.40, 5.2, 14.5),
+    generateClockTower(10, 'ne-sat-tower', 36, -0.8, -50, -0.38, 5.0, 14.0),
+    generateWallWithArch(11, 'ne-sat-wall', 27, -0.8, -46, 0.55, 10.2, 5.4, 1.9),
+    generateClockTower(12, 'east-sat-tower', 59, -1.0, -4, -1.35, 4.6, 12.6),
   ];
 }

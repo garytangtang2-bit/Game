@@ -5,7 +5,7 @@ export const QUALITY_LEVELS: readonly QualityLevel[] = ['low', 'medium', 'high']
 export const QUALITY_LABELS: Readonly<Record<QualityLevel, string>> = { low: '低', medium: '中', high: '高' };
 
 export interface QualityPreset {
-  /** min(devicePixelRatio, 上限)：絕不使用 Retina 原生 2.0 */
+  /** min(devicePixelRatio, 上限)：低 1.0、中 1.25、高 1.75 */
   pixelRatioCap: number;
   shadowMapSize: number;
   shadowCascades: number;

@@ -1,5 +1,5 @@
 import {
-  Box3, DoubleSide, Group, Mesh, MeshBasicMaterial, RingGeometry, type Vector3, type WebGLRenderer,
+  Box3, DoubleSide, Group, Mesh, MeshBasicMaterial, RingGeometry, Vector3, type WebGLRenderer,
 } from 'three';
 import { getGltfLoader } from '../../render/Loaders';
 import { CROSSFADE, type CastKind, TARGET_CHAR_HEIGHT } from '../character/AnimConfig';
@@ -41,6 +41,9 @@ export class MageAvatar {
   private hitToggle = false;
   private handBoostL = 0;
   private handBoostR = 0;
+  private arcHoldTimer = 0;
+  private forcedArcLevel = 0;
+  private readonly tmpArcPos = new Vector3();
 
   constructor() {
     this.root.name = 'mageAvatar';
@@ -67,23 +70,23 @@ export class MageAvatar {
     model.scale.setScalar(scale);
     model.position.y = -box.min.y * scale;
 
-    styleKayKitModel(model, '#ffe0b8', 0.26);
+    styleKayKitModel(model, '#ffe0b8', 0.22);
     this.cape = new FlowingCape({
-      baseHex: '#b81d28',
-      darkHex: '#6c101b',
-      trimHex: '#d49a34',
-      trimLightHex: '#ffdf82',
+      baseHex: '#921422',
+      darkHex: '#460812',
+      trimHex: '#e6ae3c',
+      trimLightHex: '#fff1a6',
       rimHex: '#ffd89e',
     });
     (model.getObjectByName('chest') ?? model).add(this.cape.mesh);
 
-    // 施法與懸浮時左手火／電光＋跳動紫色電弧、右手元素光
+    // 施法與懸浮時左手火／電光、右手元素光；2–4 m 紫電弧掛於 root（1:1 真實公尺比例）並每幀對齊左手
     this.handGlow = new HandGlowRig('#ff7a1c', '#a855ff');
     this.handArcs = new HandLightningArcs();
     const leftHand = model.getObjectByName('hand.l') ?? model;
     leftHand.add(this.handGlow.left);
-    leftHand.add(this.handArcs.lines);
     (model.getObjectByName('hand.r') ?? model).add(this.handGlow.right);
+    this.root.add(this.handArcs.mesh);
 
     this.modelHolder.add(model);
     this.hitFlash.bind(model);
@@ -101,10 +104,17 @@ export class MageAvatar {
     this.handGlow?.setColors(leftHex, rightHex);
   }
 
-  /** 施法瞬間加劇指定手部發光（自動衰減） */
+  /** 施法瞬間加劇指定手部發光並觸發 2–4 m 紫色電弧放電（自動衰減） */
   pulseHandGlow(hand: 'left' | 'right', strength = 1.6): void {
     if (hand === 'left') this.handBoostL = Math.max(this.handBoostL, strength);
     else this.handBoostR = Math.max(this.handBoostR, strength);
+    this.arcHoldTimer = Math.max(this.arcHoldTimer, 1.15);
+  }
+
+  /** 截圖展示用：強制維持左手紫色電弧強度與指定動畫姿勢 */
+  setShowcaseArcs(level: number, animName?: string): void {
+    this.forcedArcLevel = level;
+    if (animName) this.anim?.play(animName, 0, false);
   }
 
   /** 取得指定手部世界座標（模型未載入時回退至胸口前方） */
@@ -147,6 +157,8 @@ export class MageAvatar {
     this.dead = false;
     this.handBoostL = 0;
     this.handBoostR = 0;
+    this.arcHoldTimer = 0;
+    this.forcedArcLevel = 0;
     this.modelHolder.position.set(0, 0, 0);
     this.hoverRingMat.opacity = 0;
     this.hitFlash.reset();
@@ -168,15 +180,25 @@ export class MageAvatar {
     this.hoverRingMat.opacity += (targetRing - this.hoverRingMat.opacity) * Math.min(1, dt * 10);
     this.hoverRing.rotation.z += dt * 2.4;
     const glowTarget = this.anim?.isCasting ? 1.15 : state.hovering ? 0.72 : state.dashing ? 0.55 : 0.18;
-    this.handBoostL = Math.max(0, this.handBoostL - dt * 3.2);
-    this.handBoostR = Math.max(0, this.handBoostR - dt * 3.2);
+    this.handBoostL = Math.max(0, this.handBoostL - dt * 2.4);
+    this.handBoostR = Math.max(0, this.handBoostR - dt * 2.4);
+    this.arcHoldTimer = Math.max(0, this.arcHoldTimer - dt);
     this.handGlow?.update(dt, this.dead ? 0 : glowTarget, this.handBoostL, this.handBoostR);
-    // 施法中或剛出招時主角左手紫電弧強烈跳動，懸浮／衝刺時中等活躍（對照目標圖）
+    // 施法中或剛出招 1.15 秒內主角左手爆發 2–4 m 紫色多分支電弧（掛於 root 對齊手心）
+    if (this.handArcs && this.handGlow) {
+      this.root.updateMatrixWorld(true);
+      this.handGlow.left.getWorldPosition(this.tmpArcPos);
+      this.root.worldToLocal(this.tmpArcPos);
+      this.handArcs.mesh.position.copy(this.tmpArcPos);
+    }
     const arcTarget = this.dead
       ? 0
-      : this.anim?.isCasting
-        ? 1.35
-        : Math.max(this.handBoostL * 0.85, this.handBoostR * 0.7, state.hovering ? 0.85 : state.dashing ? 0.55 : 0);
+      : Math.max(
+        this.forcedArcLevel,
+        this.anim?.isCasting || this.arcHoldTimer > 0
+          ? 1.45
+          : Math.max(this.handBoostL * 0.9, state.hovering ? 0.95 : state.dashing ? 0.65 : 0),
+      );
     this.handArcs?.update(dt, arcTarget);
     this.cape?.update(dt, speed, state.verticalSpeed, state.dashing);
     this.hitFlash.update(dt);
@@ -194,7 +216,7 @@ export class MageAvatar {
     this.jumpStartTimer = Math.max(0, this.jumpStartTimer - dt);
     this.landTimer = Math.max(0, this.landTimer - dt);
     this.hitTimer = Math.max(0, this.hitTimer - dt);
-    if (anim.isCasting || this.hitTimer > 0) return;
+    if (anim.isCasting || this.hitTimer > 0 || this.forcedArcLevel > 0) return;
 
     // 計算相對角色面向的本地前後／左右分量（前 = -Z，右 = +X）
     const fx = -Math.sin(state.yaw);

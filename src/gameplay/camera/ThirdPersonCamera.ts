@@ -76,16 +76,24 @@ export class ThirdPersonCamera {
       this.pivot.y += (this.pivotTarget.y - this.pivot.y) * ky;
     }
 
-    // 過肩偏移：樞軸與鏡頭同步沿鏡頭右方向偏移，讓主角位於畫面偏左、畫面正中準星不被遮擋
+    // 過肩斜側偏移：鏡頭比視線目標更偏右少許，令主角位於畫面左下 1/3 且呈現 3/4 側面與施法手臂
     this.shoulderPivot.copy(this.pivot);
+    const rx = Math.cos(this.yaw);
+    const rz = -Math.sin(this.yaw);
     if (this.shoulderOffset !== 0) {
-      this.shoulderPivot.x += Math.cos(this.yaw) * this.shoulderOffset;
-      this.shoulderPivot.z -= Math.sin(this.yaw) * this.shoulderOffset;
+      this.shoulderPivot.x += rx * this.shoulderOffset * 0.62;
+      this.shoulderPivot.z += rz * this.shoulderOffset * 0.62;
     }
 
-    // 鏡頭方向：從過肩樞軸指向鏡頭
+    // 鏡頭方向：從過肩樞軸指向略微偏右後方之鏡頭（約 14–15° 俯角）
     const cp = Math.cos(this.pitch);
     this.dir.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
+    if (this.shoulderOffset !== 0) {
+      // 額外微側偏讓角色露出側面輪廓與伸出施法的手
+      this.dir.x += rx * (this.shoulderOffset * 0.13);
+      this.dir.z += rz * (this.shoulderOffset * 0.13);
+      this.dir.normalize();
+    }
     const desired = this.distance + this.extraDistance;
     const allowed = this.probe(desired);
     const k = allowed < this.currentDistance ? damp(data.collisionPullIn, realDt) : damp(data.collisionEaseOut, realDt);

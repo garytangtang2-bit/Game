@@ -61,26 +61,30 @@ export function getStoneTextures(): StoneTextureSet {
       const dx = Math.min(u, 1 - u);
       const edge = Math.min(dx, dy);
 
-      // 邊緣倒角坡度與磨損感
-      const bevel = Math.min(1, edge / 0.11);
+      // 邊緣倒角磨損與更明顯的粗石肌理、凹坑及不規則裂紋
+      const bevel = Math.min(1, edge / 0.13);
       const bevelSmooth = bevel * bevel * (3 - 2 * bevel);
-      const grain = fbm(u * 9.0, v * 9.0);
-      const pit = vNoise(u * 24.0 + 3.1, v * 24.0 + 7.4);
-      // 細微斜向裂紋
-      const crackRaw = Math.abs(Math.sin((u * 4.2 + v * 2.7 + grain * 1.4) * Math.PI));
-      const crack = crackRaw < 0.045 ? (1 - crackRaw / 0.045) * 0.35 : 0;
+      const grain = fbm(u * 10.5, v * 10.5);
+      const micro = vNoise(u * 32.0 + 7.2, v * 32.0 + 13.5);
+      const pit = vNoise(u * 20.0 + 3.1, v * 20.0 + 7.4);
+      // 雙向風化裂縫（深淺錯落）
+      const c1 = Math.abs(Math.sin((u * 3.6 + v * 2.3 + grain * 1.5) * Math.PI));
+      const c2 = Math.abs(Math.sin((u * 2.1 - v * 3.8 + grain * 1.2) * Math.PI));
+      const crack1 = c1 < 0.055 ? (1 - c1 / 0.055) * 0.48 : 0;
+      const crack2 = c2 < 0.04 ? (1 - c2 / 0.04) * 0.34 : 0;
+      const crack = Math.min(0.62, crack1 + crack2);
 
-      const h = Math.max(0, Math.min(1, bevelSmooth * (0.72 + grain * 0.28 - (pit < 0.14 ? 0.12 : 0) - crack)));
+      const h = Math.max(0, Math.min(1, bevelSmooth * (0.68 + grain * 0.28 + (micro - 0.5) * 0.1 - (pit < 0.18 ? 0.18 : 0) - crack)));
       heightMap[y * size + x] = h;
 
       if (img) {
-        // 邊角微磨白＋內面石紋＋裂紋微暗（保持中性淺色以利 instanceColor 著色）
-        const edgeWear = edge > 0.06 && edge < 0.15 ? (1 - Math.abs(edge - 0.105) / 0.045) * 18 : 0;
-        const base = 194 + (grain - 0.5) * 44 - crack * 62 - (1 - bevelSmooth) * 46 + edgeWear;
+        // 暖灰中性石材底色（不含紫色，交由夕陽光與霧染紫）：裂紋深暗、邊緣磨損微亮
+        const edgeWear = edge > 0.05 && edge < 0.15 ? (1 - Math.abs(edge - 0.10) / 0.05) * 20 : 0;
+        const base = 198 + (grain - 0.5) * 52 + (micro - 0.5) * 18 - crack * 88 - (1 - bevelSmooth) * 56 + edgeWear;
         const idx = (y * size + x) * 4;
-        img.data[idx] = Math.max(85, Math.min(255, Math.round(base * 1.02)));
-        img.data[idx + 1] = Math.max(82, Math.min(255, Math.round(base * 0.98)));
-        img.data[idx + 2] = Math.max(88, Math.min(255, Math.round(base * 1.03)));
+        img.data[idx] = Math.max(70, Math.min(255, Math.round(base * 1.02)));
+        img.data[idx + 1] = Math.max(68, Math.min(255, Math.round(base * 0.99)));
+        img.data[idx + 2] = Math.max(64, Math.min(255, Math.round(base * 0.94)));
         img.data[idx + 3] = 255;
       }
     }
@@ -93,10 +97,10 @@ export function getStoneTextures(): StoneTextureSet {
   albedo.wrapT = RepeatWrapping;
   albedo.needsUpdate = true;
 
-  // 由高度圖 Sobel 差分計算 Normal Map 與 Roughness Map
+  // 由高度圖 Sobel 差分計算較深立體 Normal Map 與高粗糙 Roughness Map
   const normData = new Uint8Array(size * size * 4);
   const roughData = new Uint8Array(size * size * 4);
-  const strength = 4.2;
+  const strength = 6.6;
   for (let y = 0; y < size; y++) {
     const ym = (y - 1 + size) % size;
     const yp = (y + 1) % size;
@@ -118,7 +122,7 @@ export function getStoneTextures(): StoneTextureSet {
       normData[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
       normData[idx + 3] = 255;
 
-      const rVal = Math.round((0.72 + (1 - heightMap[y * size + x]!) * 0.24) * 255);
+      const rVal = Math.round((0.78 + (1 - heightMap[y * size + x]!) * 0.21) * 255);
       roughData[idx] = rVal; roughData[idx + 1] = rVal; roughData[idx + 2] = rVal; roughData[idx + 3] = 255;
     }
   }

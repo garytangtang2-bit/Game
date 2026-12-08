@@ -34,7 +34,7 @@
     "waterReflection": true
   },
   "high": {
-    "pixelRatioCap": 1.5,
+    "pixelRatioCap": 1.75,
     "shadowMapSize": 2048,
     "shadowCascades": 2,
     "shadowFar": 110,

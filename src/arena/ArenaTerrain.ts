@@ -82,9 +82,9 @@ export class ArenaTerrain {
       );
     }
 
-    // 3) 島上環境道具（石板路、石頭、樹、灌木、花叢）與風吹草叢（避開可破壞建築）
+    // 3) 島上環境道具（窄身石板走道、碎石、樹、灌木、花叢）與風吹草叢（避開可破壞建築）
     const exclusions: PropExclusion[] = [
-      { x: 0, z: 0, radius: 13.8 },
+      { x: 0, z: 0, radius: 4.8 },
       ...DESTRUCTIBLE_FOOTPRINTS.map((f) => ({ x: f.x, z: f.z, radius: f.radius })),
     ];
     this.group.add(buildIslandProps(exclusions));
