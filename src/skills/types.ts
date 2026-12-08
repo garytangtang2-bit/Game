@@ -2,6 +2,7 @@ import type { Group, Vector3 } from 'three';
 import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
 import type { SkillTuning } from '../arena/tuning';
 import type { CastKind } from '../gameplay/character/AnimConfig';
+import type { CombatTarget, DamageEvent, FighterId, SkillHazard } from '../gameplay/combat/types';
 
 /** 五大元素（T3 先開放火與冰，其餘保留作 T5 擴充） */
 export type ElementId = 'fire' | 'ice' | 'lightning' | 'wind' | 'earth';
@@ -53,13 +54,16 @@ export interface AimResult {
 
 /** 施法生效時交給各技能實例的共用上下文 */
 export interface SkillCastContext {
+  readonly casterId: FighterId;
   readonly hand: HandSide;
   readonly casterPos: Vector3;
   readonly handPos: Vector3;
   readonly aim: AimResult;
   readonly destruction: DestructionSystem;
   readonly tuning: SkillTuning;
+  readonly targets: readonly CombatTarget[];
   readonly onImpact: (bricksBroken: number, trauma: number, bloomBoost: number) => void;
+  readonly onDamage: (ev: DamageEvent) => void;
 }
 
 /** 單一技能實作介面 */
@@ -68,6 +72,7 @@ export interface SkillEffect {
   readonly group: Group;
   cast(ctx: SkillCastContext): void;
   update(dt: number, elapsed: number): void;
+  collectHazards?(out: SkillHazard[]): void;
   reset(): void;
   dispose(): void;
 }

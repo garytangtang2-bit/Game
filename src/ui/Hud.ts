@@ -1,136 +1,170 @@
-import { ELEMENT_META, ELEMENT_ORDER, type SkillsHudSnapshot } from '../skills/types';
+import { ELEMENT_META, ELEMENT_ORDER, type ElementId, type SkillsHudSnapshot } from '../skills/types';
 import { h } from './dom';
+import { ELEMENT_SVG, hoodPortraitSvg, LOCK_SVG, ULT_SVG } from './hudIcons';
 
-interface HandSlotDom {
-  root: HTMLDivElement;
-  elem: HTMLSpanElement;
-  skill: HTMLSpanElement;
-  cd: HTMLSpanElement;
+export interface DuelHudState {
+  readonly playerHp: number;
+  readonly playerMaxHp: number;
+  readonly opponentHp: number;
+  readonly opponentMaxHp: number;
+  readonly ultCharge: number;
+  readonly skills: SkillsHudSnapshot;
 }
 
+interface OrbDom {
+  root: HTMLDivElement;
+  icon: HTMLDivElement;
+  sweep: HTMLDivElement;
+  cdText: HTMLSpanElement;
+}
+
+const ENERGY_SEGMENTS = 10;
+
 /**
- * 遊戲中 HUD：
- * - 畫面正中瞄準準星
- * - 左右手元素槽（L/R + Q/E 輪換與冷卻顯示）＋ 5 元素狀態列
- * - 魔力能量條、懸浮體力條與操作提示
+ * 戰鬥 HUD（對照 docs/concept/magic-duel-keyart.png 重做）：
+ * - 頂部左：紅兜帽菱形頭像＋斜角紅色血條＋數值
+ * - 頂部右：紫兜帽菱形頭像＋斜角紫色血條＋數值
+ * - 底部中：5 格金屬框技能列（未開放變灰加鎖）＋分格青藍能量條
+ * - 左下：L／R 雙圓形元素球＋冷卻轉圈
+ * - 右下：大招儲能圓環（造成傷害累積，T5 開放施放）
  */
 export class Hud {
   readonly el: HTMLDivElement;
   private readonly crosshair: HTMLDivElement;
-  private readonly staminaFill: HTMLDivElement;
-  private readonly energyFill: HTMLDivElement;
-  private readonly energyLabel: HTMLSpanElement;
-  private readonly dashLabel: HTMLSpanElement;
-  private readonly leftSlot: HandSlotDom;
-  private readonly rightSlot: HandSlotDom;
-  private readonly elemBadges = new Map<string, HTMLSpanElement>();
+  private readonly playerHpFill: HTMLDivElement;
+  private readonly playerHpText: HTMLSpanElement;
+  private readonly oppHpFill: HTMLDivElement;
+  private readonly oppHpText: HTMLSpanElement;
+  private readonly leftOrb: OrbDom;
+  private readonly rightOrb: OrbDom;
+  private readonly skillSlots = new Map<ElementId, HTMLDivElement>();
+  private readonly energySegs: HTMLDivElement[] = [];
+  private readonly ultRing: HTMLDivElement;
+  private readonly ultPctText: HTMLSpanElement;
 
   constructor(parent: HTMLElement) {
     this.crosshair = h('div', { class: 'hud-crosshair' });
-    this.staminaFill = h('div', { class: 'hud-bar-fill' });
-    this.energyFill = h('div', { class: 'hud-bar-fill mana' });
-    this.energyLabel = h('span', { class: 'hud-mana-val' }, '100 / 100');
-    this.dashLabel = h('span', { class: 'hud-dash-status' }, '衝刺 就緒');
-    this.leftSlot = this.buildHandSlot('L · Q切', 'fire');
-    this.rightSlot = this.buildHandSlot('R · E切', 'ice');
+    this.playerHpFill = h('div', { class: 'hud-hp-fill player' });
+    this.playerHpText = h('span', { class: 'hud-hp-num' }, '4200 / 4200');
+    this.oppHpFill = h('div', { class: 'hud-hp-fill opponent' });
+    this.oppHpText = h('span', { class: 'hud-hp-num right' }, '4200 / 4200');
 
-    const badges = ELEMENT_ORDER.map((id) => {
+    const topLeft = this.buildHpBlock('player', this.playerHpFill, this.playerHpText);
+    const topRight = this.buildHpBlock('opponent', this.oppHpFill, this.oppHpText);
+    this.leftOrb = this.buildOrb('L', 'fire');
+    this.rightOrb = this.buildOrb('R', 'ice');
+
+    const skillCards = ELEMENT_ORDER.map((id) => {
       const m = ELEMENT_META[id];
-      const badge = h('span', {
-        class: `hud-elem-badge${m.unlocked ? '' : ' locked'}`,
-      }, m.name);
-      badge.style.setProperty('--elem-col', m.color);
-      this.elemBadges.set(id, badge);
-      return badge;
+      const card = h('div', { class: `hud-skill-slot${m.unlocked ? '' : ' locked'}` });
+      card.style.setProperty('--elem-col', m.color);
+      card.innerHTML = `<div class="hud-skill-icon">${ELEMENT_SVG[id]}</div>`
+        + (m.unlocked ? '' : `<div class="hud-skill-lock">${LOCK_SVG}</div>`);
+      this.skillSlots.set(id, card);
+      return card;
     });
+
+    const segWrap = h('div', { class: 'hud-energy-segs' });
+    for (let i = 0; i < ENERGY_SEGMENTS; i++) {
+      const seg = h('div', { class: 'hud-energy-seg' });
+      this.energySegs.push(seg);
+      segWrap.append(seg);
+    }
+
+    this.ultPctText = h('span', { class: 'hud-ult-pct' }, '0%');
+    const ultCore = h('div', { class: 'hud-ult-core' });
+    ultCore.innerHTML = ULT_SVG;
+    this.ultRing = h('div', { class: 'hud-ult-ring' }, ultCore, this.ultPctText);
 
     this.el = h(
       'div',
-      { class: 'hud hidden' },
+      { class: 'hud-duel hidden' },
       this.crosshair,
+      h('div', { class: 'hud-top-bar' }, topLeft, topRight),
+      h('div', { class: 'hud-bottom-left' }, this.leftOrb.root, this.rightOrb.root),
       h(
         'div',
-        { class: 'hud-bottom' },
-        h('div', { class: 'hud-hands' }, this.leftSlot.root, this.rightSlot.root),
-        h(
-          'div',
-          { class: 'hud-meters' },
-          h('div', { class: 'hud-elems' }, ...badges),
-          h('div', { class: 'hud-label' }, h('span', {}, '魔力能量'), this.energyLabel),
-          h('div', { class: 'hud-bar' }, this.energyFill),
-          h('div', { class: 'hud-label' }, h('span', {}, '懸浮體力'), this.dashLabel),
-          h('div', { class: 'hud-bar' }, this.staminaFill),
-        ),
+        { class: 'hud-bottom-center' },
+        h('div', { class: 'hud-skill-row' }, ...skillCards),
+        h('div', { class: 'hud-energy-frame' }, segWrap),
       ),
-      h(
-        'div',
-        { class: 'hud-controls' },
-        'WASD 移動 ｜ Space 跳／懸浮 ｜ Shift 衝刺 ｜ 左／右鍵 施法 ｜ Q／E 切換左右手元素 ｜ Esc 暫停',
-      ),
+      h('div', { class: 'hud-bottom-right' }, this.ultRing),
+      h('div', { class: 'hud-hint-bar' }, 'WASD 移動 ｜ Space 跳／懸浮 ｜ Shift 衝刺 ｜ 左／右鍵 施法 ｜ Q／E 切換元素 ｜ Esc 暫停'),
     );
     parent.append(this.el);
   }
 
-  private buildHandSlot(keyHint: string, initElem: SkillsHudSnapshot['left']['element']): HandSlotDom {
-    const m = ELEMENT_META[initElem];
-    const elem = h('span', { class: 'hud-hand-elem' }, m.name);
-    const skill = h('span', { class: 'hud-hand-skill' }, m.skillName);
-    const cd = h('span', { class: 'hud-hand-cd' }, '');
+  private buildHpBlock(side: 'player' | 'opponent', fill: HTMLDivElement, text: HTMLSpanElement): HTMLDivElement {
+    const portrait = h('div', { class: `hud-diamond ${side}` });
+    portrait.innerHTML = `<div class="hud-diamond-inner">${hoodPortraitSvg(side)}</div>`;
+    const track = h('div', { class: `hud-hp-track ${side}` }, fill);
+    const col = h('div', { class: `hud-hp-col ${side}` }, text, track);
+    return side === 'player'
+      ? h('div', { class: 'hud-hp-group left' }, portrait, col)
+      : h('div', { class: 'hud-hp-group right' }, col, portrait);
+  }
+
+  private buildOrb(badge: 'L' | 'R', initElem: ElementId): OrbDom {
+    const icon = h('div', { class: 'hud-orb-icon' });
+    icon.innerHTML = ELEMENT_SVG[initElem];
+    const sweep = h('div', { class: 'hud-orb-sweep' });
+    const cdText = h('span', { class: 'hud-orb-cd' }, '');
     const root = h(
       'div',
-      { class: 'hud-hand' },
-      h('span', { class: 'hud-hand-key' }, keyHint),
-      elem,
-      skill,
-      cd,
+      { class: 'hud-orb' },
+      h('div', { class: 'hud-orb-ring' }, icon, sweep, cdText),
+      h('span', { class: 'hud-orb-badge' }, badge),
     );
-    root.style.setProperty('--elem-col', m.color);
-    return { root, elem, skill, cd };
+    root.style.setProperty('--elem-col', ELEMENT_META[initElem].color);
+    return { root, icon, sweep, cdText };
   }
 
   setVisible(visible: boolean): void {
     this.el.classList.toggle('hidden', !visible);
   }
 
-  update(
-    stamina: number,
-    staminaMax: number,
-    dashCooldown: number,
-    hovering: boolean,
-    skills?: SkillsHudSnapshot,
-  ): void {
-    const pct = Math.max(0, Math.min(100, (stamina / Math.max(1, staminaMax)) * 100));
-    this.staminaFill.style.transform = `scaleX(${pct / 100})`;
-    this.staminaFill.classList.toggle('active', hovering);
-    if (dashCooldown > 0.02) {
-      this.dashLabel.textContent = `衝刺 ${dashCooldown.toFixed(1)}s`;
-      this.dashLabel.classList.add('cooling');
-    } else {
-      this.dashLabel.textContent = '衝刺 就緒';
-      this.dashLabel.classList.remove('cooling');
-    }
-    if (!skills) return;
+  update(s: DuelHudState): void {
+    const pRatio = Math.max(0, Math.min(1, s.playerHp / Math.max(1, s.playerMaxHp)));
+    const oRatio = Math.max(0, Math.min(1, s.opponentHp / Math.max(1, s.opponentMaxHp)));
+    this.playerHpFill.style.transform = `scaleX(${pRatio})`;
+    this.playerHpText.textContent = `${Math.ceil(s.playerHp)} / ${Math.round(s.playerMaxHp)}`;
+    this.oppHpFill.style.transform = `scaleX(${oRatio})`;
+    this.oppHpText.textContent = `${Math.ceil(s.opponentHp)} / ${Math.round(s.opponentMaxHp)}`;
 
-    const ePct = Math.max(0, Math.min(1, skills.energy / Math.max(1, skills.energyMax)));
-    this.energyFill.style.transform = `scaleX(${ePct})`;
-    this.energyLabel.textContent = `${Math.floor(skills.energy)} / ${Math.round(skills.energyMax)}`;
-    this.crosshair.classList.toggle('hit', skills.aimHit);
-    this.updateHand(this.leftSlot, skills.left.element, skills.left.cooldown);
-    this.updateHand(this.rightSlot, skills.right.element, skills.right.cooldown);
+    const sk = s.skills;
+    this.crosshair.classList.toggle('hit', sk.aimHit);
+    this.updateOrb(this.leftOrb, sk.left.element, sk.left.cooldown, sk.left.cooldownMax);
+    this.updateOrb(this.rightOrb, sk.right.element, sk.right.cooldown, sk.right.cooldownMax);
 
-    for (const [id, badge] of this.elemBadges) {
-      const equipped = id === skills.left.element || id === skills.right.element;
-      badge.classList.toggle('equipped', equipped);
+    for (const [id, card] of this.skillSlots) {
+      card.classList.toggle('equipped', id === sk.left.element || id === sk.right.element);
     }
+
+    const filled = (sk.energy / Math.max(1, sk.energyMax)) * ENERGY_SEGMENTS;
+    for (let i = 0; i < ENERGY_SEGMENTS; i++) {
+      const segAmt = Math.max(0, Math.min(1, filled - i));
+      const seg = this.energySegs[i]!;
+      seg.style.opacity = segAmt > 0.05 ? String(0.35 + segAmt * 0.65) : '0.12';
+      seg.classList.toggle('lit', segAmt >= 0.85);
+    }
+
+    const ult = Math.max(0, Math.min(100, s.ultCharge));
+    this.ultRing.style.setProperty('--ult-deg', `${(ult * 3.6).toFixed(1)}deg`);
+    this.ultRing.classList.toggle('ready', ult >= 100);
+    this.ultPctText.textContent = ult >= 100 ? 'MAX' : `${Math.floor(ult)}%`;
   }
 
-  private updateHand(dom: HandSlotDom, elemId: SkillsHudSnapshot['left']['element'], cd: number): void {
-    const m = ELEMENT_META[elemId];
-    dom.elem.textContent = m.name;
-    dom.skill.textContent = m.skillName;
-    dom.root.style.setProperty('--elem-col', m.color);
-    const cooling = cd > 0.03;
-    dom.root.classList.toggle('cooling', cooling);
-    dom.cd.textContent = cooling ? `${cd.toFixed(1)}s` : '';
+  private updateOrb(orb: OrbDom, elem: ElementId, cd: number, cdMax: number): void {
+    const m = ELEMENT_META[elem];
+    if (orb.root.dataset['elem'] !== elem) {
+      orb.root.dataset['elem'] = elem;
+      orb.root.style.setProperty('--elem-col', m.color);
+      orb.icon.innerHTML = ELEMENT_SVG[elem];
+    }
+    const ratio = cdMax > 0 ? Math.max(0, Math.min(1, cd / cdMax)) : 0;
+    const cooling = cd > 0.04;
+    orb.root.classList.toggle('cooling', cooling);
+    orb.sweep.style.setProperty('--cd-deg', `${(ratio * 360).toFixed(1)}deg`);
+    orb.cdText.textContent = cooling ? cd.toFixed(1) : '';
   }
 }

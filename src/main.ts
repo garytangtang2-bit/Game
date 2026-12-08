@@ -1,3 +1,4 @@
+import './ui/hud.css';
 import { Bench } from './core/Bench';
 import { createBus } from './core/Events';
 import { isSafari } from './core/Platform';

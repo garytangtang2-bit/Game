@@ -4,6 +4,7 @@ import {
 import { getGltfLoader } from '../../render/Loaders';
 import { CROSSFADE, type CastKind, TARGET_CHAR_HEIGHT } from '../character/AnimConfig';
 import { CharacterAnimController } from '../character/CharacterAnimController';
+import { HitFlashController } from '../character/HitFlash';
 import { FlowingCape, HandGlowRig, styleKayKitModel } from '../character/KayKitRig';
 
 export interface MageMotionState {
@@ -26,12 +27,16 @@ export class MageAvatar {
   private anim: CharacterAnimController | null = null;
   private cape: FlowingCape | null = null;
   private handGlow: HandGlowRig | null = null;
+  private readonly hitFlash = new HitFlashController();
 
   private phase = 0;
   private wasGrounded = true;
   private wasDashing = false;
   private jumpStartTimer = 0;
   private landTimer = 0;
+  private hitTimer = 0;
+  private dead = false;
+  private hitToggle = false;
   private handBoostL = 0;
   private handBoostR = 0;
 
@@ -70,6 +75,7 @@ export class MageAvatar {
     (model.getObjectByName('hand.r') ?? model).add(this.handGlow.right);
 
     this.modelHolder.add(model);
+    this.hitFlash.bind(model);
     this.anim = new CharacterAnimController(model, gltf.animations);
   }
 
@@ -100,16 +106,39 @@ export class MageAvatar {
     return out.copy(this.root.position).setY(this.root.position.y + 0.9);
   }
 
+  /** 受擊回饋：播放 Hit_A／Hit_B 與 0.1 秒閃白 */
+  triggerHit(slowSec = 0): void {
+    if (this.dead) return;
+    this.hitFlash.triggerFlash(0.1);
+    if (slowSec > 0) this.hitFlash.setSlowRemaining(slowSec);
+    this.hitTimer = 0.28;
+    this.hitToggle = !this.hitToggle;
+    this.anim?.cancelCast();
+    this.anim?.play(this.hitToggle ? 'Hit_A' : 'Hit_B', CROSSFADE.fast, true);
+  }
+
+  /** 死亡演出：鎖定播放 Death_A */
+  triggerDeath(): void {
+    if (this.dead) return;
+    this.dead = true;
+    this.hitFlash.triggerFlash(0.12);
+    this.anim?.cancelCast();
+    this.anim?.play('Death_A', CROSSFADE.fast, true);
+  }
+
   reset(): void {
     this.phase = 0;
     this.wasGrounded = true;
     this.wasDashing = false;
     this.jumpStartTimer = 0;
     this.landTimer = 0;
+    this.hitTimer = 0;
+    this.dead = false;
     this.handBoostL = 0;
     this.handBoostR = 0;
     this.modelHolder.position.set(0, 0, 0);
     this.hoverRingMat.opacity = 0;
+    this.hitFlash.reset();
     this.anim?.cancelCast();
     this.anim?.play('Idle', 0);
   }
@@ -130,11 +159,12 @@ export class MageAvatar {
     const glowTarget = this.anim?.isCasting ? 1.15 : state.hovering ? 0.72 : state.dashing ? 0.55 : 0.18;
     this.handBoostL = Math.max(0, this.handBoostL - dt * 3.2);
     this.handBoostR = Math.max(0, this.handBoostR - dt * 3.2);
-    this.handGlow?.update(dt, glowTarget, this.handBoostL, this.handBoostR);
+    this.handGlow?.update(dt, this.dead ? 0 : glowTarget, this.handBoostL, this.handBoostR);
     this.cape?.update(dt, speed, state.verticalSpeed, state.dashing);
+    this.hitFlash.update(dt);
 
     if (this.anim) {
-      this.updateLocomotionAnim(dt, state, speed);
+      if (!this.dead) this.updateLocomotionAnim(dt, state, speed);
       this.anim.update(dt);
     }
     this.wasGrounded = state.grounded;
@@ -145,7 +175,8 @@ export class MageAvatar {
     const anim = this.anim!;
     this.jumpStartTimer = Math.max(0, this.jumpStartTimer - dt);
     this.landTimer = Math.max(0, this.landTimer - dt);
-    if (anim.isCasting) return;
+    this.hitTimer = Math.max(0, this.hitTimer - dt);
+    if (anim.isCasting || this.hitTimer > 0) return;
 
     // 計算相對角色面向的本地前後／左右分量（前 = -Z，右 = +X）
     const fx = -Math.sin(state.yaw);

@@ -35,6 +35,10 @@ export class PlayerController {
   dashTimer = 0;
   dashCooldownTimer = 0;
   jumpsRemaining = 2;
+  /** 凍結減速計時（秒） */
+  slowTimer = 0;
+  /** 是否允許玩家操控移動（開局過場或死亡時鎖定） */
+  controlsEnabled = true;
 
   private coyoteTimer = 0;
   private staminaRegenDelay = 0;
@@ -86,7 +90,10 @@ export class PlayerController {
     let wantDash = false;
     let wantJump = false;
     let holdJump = false;
-    if (this.scriptedInput) {
+    this.slowTimer = Math.max(0, this.slowTimer - dt);
+    if (!this.controlsEnabled) {
+      // 鎖定操作時僅套用重力與減速（仍保留擊飛與物理碰撞）
+    } else if (this.scriptedInput) {
       ix = this.scriptedInput.move.x;
       iy = this.scriptedInput.move.y;
       wantDash = this.scriptedInput.sprint;
@@ -142,18 +149,19 @@ export class PlayerController {
       this.hovering = false;
     }
 
-    // 5) 水平與垂直速度計算
+    // 5) 水平與垂直速度計算（冰凍減速期間降低移動與衝刺速度）
+    const speedMul = this.slowTimer > 0 ? 0.45 : 1.0;
     if (this.dashing) {
       this.dashTimer -= dt;
-      this.velocity.copy(this.dashDir).multiplyScalar(m.dashSpeed);
+      this.velocity.copy(this.dashDir).multiplyScalar(m.dashSpeed * speedMul);
       this.verticalSpeed = 0;
       this.hovering = false;
       if (this.dashTimer <= 0) {
         this.dashing = false;
-        this.velocity.copy(this.dashDir).multiplyScalar(m.runSpeed);
+        this.velocity.copy(this.dashDir).multiplyScalar(m.runSpeed * speedMul);
       }
     } else {
-      this.target.copy(this.moveDir).multiplyScalar(moving ? m.runSpeed : 0);
+      this.target.copy(this.moveDir).multiplyScalar(moving ? m.runSpeed * speedMul : 0);
       const reversing = moving && this.velocity.dot(this.target) < 0;
       const rate = this.grounded
         ? (!moving ? m.decel : reversing ? m.reverseDecel : m.accel)
@@ -214,6 +222,23 @@ export class PlayerController {
     this.body.setNextKinematicRotation({ x: this.q.x, y: this.q.y, z: this.q.z, w: this.q.w });
   }
 
+  /** 受到技能擊退／擊飛 */
+  applyKnockback(impulse: Vector3): void {
+    this.dashing = false;
+    this.hovering = false;
+    this.velocity.x += impulse.x;
+    this.velocity.z += impulse.z;
+    if (impulse.y > 0) {
+      this.verticalSpeed = Math.max(this.verticalSpeed, impulse.y);
+      this.grounded = false;
+    }
+  }
+
+  /** 套用短暫凍結減速（秒） */
+  applySlow(sec: number): void {
+    this.slowTimer = Math.max(this.slowTimer, sec);
+  }
+
   /** 施法時立即朝向瞄準水平角 */
   faceYaw(yaw: number): void {
     this.yaw = yaw;
@@ -236,6 +261,7 @@ export class PlayerController {
     this.dashCooldownTimer = 0;
     this.jumpsRemaining = 2;
     this.stamina = this.tuning.staminaMax;
+    this.slowTimer = 0;
     this.physics.snap(this.body);
   }
 

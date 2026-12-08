@@ -1,0 +1,57 @@
+import type { ElementId } from '../skills/types';
+
+/** 紅／紫兜帽法師頭像 SVG（對照目標圖左上紅兜帽、右上紫兜帽） */
+export function hoodPortraitSvg(variant: 'player' | 'opponent'): string {
+  const c1 = variant === 'player' ? '#ff6a2b' : '#b76dff';
+  const c2 = variant === 'player' ? '#8c141c' : '#3a1a78';
+  const eye = variant === 'player' ? '#ffd97a' : '#8ef2ff';
+  return `<svg viewBox="0 0 64 64" class="hud-svg" aria-hidden="true">
+    <defs><linearGradient id="hd-${variant}" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/>
+    </linearGradient></defs>
+    <path d="M32 6 L52 28 L47 58 L17 58 L12 28 Z" fill="url(#hd-${variant})" stroke="#ffe6b5" stroke-width="1.6"/>
+    <path d="M32 16 L43 32 L38 48 L26 48 L21 32 Z" fill="#120d1a"/>
+    <ellipse cx="27.5" cy="33" rx="2.6" ry="1.6" fill="${eye}"/>
+    <ellipse cx="36.5" cy="33" rx="2.6" ry="1.6" fill="${eye}"/>
+    <path d="M18 52 Q32 45 46 52 L48 59 L16 59 Z" fill="${c2}" opacity="0.9"/>
+  </svg>`;
+}
+
+/** 5 大元素技能圖示 SVG（火龍捲、冰川突刺、雷、風、土） */
+export const ELEMENT_SVG: Readonly<Record<ElementId, string>> = {
+  fire: `<svg viewBox="0 0 64 64" class="hud-svg" aria-hidden="true">
+    <path d="M34 8 C44 20 50 28 46 42 C43 51 36 56 30 56 C20 56 15 47 18 37 C20 29 27 27 28 19 C30 24 34 23 34 8 Z" fill="#ff741a"/>
+    <path d="M33 22 C40 31 42 38 38 46 C35 51 29 53 26 49 C22 44 24 36 33 22 Z" fill="#ffe17d"/>
+  </svg>`,
+  ice: `<svg viewBox="0 0 64 64" class="hud-svg" aria-hidden="true">
+    <polygon points="32,7 41,38 32,56 23,38" fill="#78ecff" stroke="#e6fcff" stroke-width="1.6"/>
+    <polygon points="18,22 25,44 19,55 12,42" fill="#35b6ff"/>
+    <polygon points="46,22 52,42 45,55 39,44" fill="#35b6ff"/>
+  </svg>`,
+  lightning: `<svg viewBox="0 0 64 64" class="hud-svg" aria-hidden="true">
+    <polygon points="37,7 17,35 30,35 25,57 47,28 34,28" fill="#c084ff" stroke="#f2e3ff" stroke-width="1.5"/>
+  </svg>`,
+  wind: `<svg viewBox="0 0 64 64" class="hud-svg" aria-hidden="true">
+    <path d="M12 24 C22 15 42 15 50 24 C42 29 22 29 12 24 Z" fill="none" stroke="#85f7ff" stroke-width="4" stroke-linecap="round"/>
+    <path d="M18 36 C26 30 39 30 45 36 C39 40 26 40 18 36 Z" fill="none" stroke="#c4fcff" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M24 47 C29 44 36 44 40 47" fill="none" stroke="#85f7ff" stroke-width="3.5" stroke-linecap="round"/>
+  </svg>`,
+  earth: `<svg viewBox="0 0 64 64" class="hud-svg" aria-hidden="true">
+    <polygon points="10,50 22,22 33,34 44,18 55,50" fill="#e09a47" stroke="#ffe0a3" stroke-width="1.6"/>
+    <polygon points="24,50 33,30 43,50" fill="#ffcf70"/>
+  </svg>`,
+};
+
+/** 鎖頭圖示 SVG（未開放技能） */
+export const LOCK_SVG = `<svg viewBox="0 0 24 24" class="hud-lock-svg" aria-hidden="true">
+  <rect x="5" y="11" width="14" height="10" rx="2" fill="#232531" stroke="#b8becf" stroke-width="1.8"/>
+  <path d="M8 11 V8 A4 4 0 0 1 16 8 V11" fill="none" stroke="#b8becf" stroke-width="2"/>
+</svg>`;
+
+/** 大招圓環中央圖騰 SVG（烈焰漩渦，T5 實裝大招） */
+export const ULT_SVG = `<svg viewBox="0 0 64 64" class="hud-svg" aria-hidden="true">
+  <path d="M14 18 C24 12 40 12 50 18 C42 24 22 24 14 18 Z" fill="#ffd966"/>
+  <path d="M19 29 C27 24 37 24 45 29 C38 34 26 34 19 29 Z" fill="#ff9626"/>
+  <path d="M24 40 C29 37 35 37 40 40 C35 44 29 44 24 40 Z" fill="#ff5e1a"/>
+  <polygon points="27,46 37,46 32,57" fill="#ffe680"/>
+</svg>`;

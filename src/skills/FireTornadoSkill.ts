@@ -1,5 +1,6 @@
 import { Color, Group, Mesh, type ShaderMaterial, Vector3 } from 'three';
 import { sampleIslandHeight } from '../arena/islandGeo';
+import { COMBAT_CONST, type SkillHazard } from '../gameplay/combat/types';
 import {
   createFlameMaterial, createHeatShimmerMaterial, createWindRibbonMaterial,
 } from './FireTornadoShaders';
@@ -17,6 +18,7 @@ interface TornadoInstance {
   duration: number;
   speed: number;
   damageTimer: number;
+  hitTickTimer: number;
   scorchTimer: number;
   sparkTimer: number;
   ctx: SkillCastContext | null;
@@ -72,7 +74,7 @@ export class FireTornadoSkill implements SkillEffect {
       this.group.add(root);
       this.pool.push({
         active: false, root, mats, pos: new Vector3(), dir: new Vector3(0, 0, -1),
-        age: 0, duration: 2.5, speed: 10, damageTimer: 0, scorchTimer: 0, sparkTimer: 0, ctx: null,
+        age: 0, duration: 2.5, speed: 10, damageTimer: 0, hitTickTimer: 0, scorchTimer: 0, sparkTimer: 0, ctx: null,
       });
     }
   }
@@ -88,6 +90,7 @@ export class FireTornadoSkill implements SkillEffect {
     inst.duration = dur;
     inst.speed = range / dur;
     inst.damageTimer = 0;
+    inst.hitTickTimer = 0;
     inst.scorchTimer = 0;
     inst.sparkTimer = 0;
     inst.ctx = ctx;
@@ -157,6 +160,13 @@ export class FireTornadoSkill implements SkillEffect {
         }
       }
 
+      // 每 0.2 秒對接觸到的敵方角色造成 60 點持續傷害與擊飛（不會打中施放者）
+      inst.hitTickTimer -= dt;
+      if (inst.hitTickTimer <= 0) {
+        inst.hitTickTimer = COMBAT_CONST.fireTickInterval;
+        this.applyCharacterDamage(inst);
+      }
+
       // 沿推進路徑留低地面燒焦痕與小火苗（3 秒淡出）
       inst.scorchTimer -= dt;
       if (inst.scorchTimer <= 0) {
@@ -192,6 +202,54 @@ export class FireTornadoSkill implements SkillEffect {
         -0.5,
         0.85,
       );
+    }
+  }
+
+  /** 收集場上所有活躍火龍捲作為 AI 閃避威脅 */
+  collectHazards(out: SkillHazard[]): void {
+    for (const inst of this.pool) {
+      if (!inst.active || !inst.ctx) continue;
+      out.push({
+        casterId: inst.ctx.casterId,
+        kind: 'fire',
+        pos: inst.pos,
+        dir: inst.dir,
+        radius: COMBAT_CONST.fireHitRadius + 0.8,
+        remainingRange: Math.max(0, (inst.duration - inst.age) * inst.speed),
+      });
+    }
+  }
+
+  private applyCharacterDamage(inst: TornadoInstance): void {
+    const ctx = inst.ctx;
+    if (!ctx) return;
+    const hitR = COMBAT_CONST.fireHitRadius;
+    for (const t of ctx.targets) {
+      if (!t.alive || t.id === ctx.casterId) continue;
+      const dx = t.position.x - inst.pos.x;
+      const dz = t.position.z - inst.pos.z;
+      const distSq = dx * dx + dz * dz;
+      const rSum = hitR + t.radius;
+      if (distSq > rSum * rSum) continue;
+      if (t.position.y > inst.pos.y + 6.0 || t.position.y + t.height < inst.pos.y - 1.2) continue;
+
+      const dist = Math.max(0.01, Math.sqrt(distSq));
+      const kx = (dx / dist) * 0.55 + inst.dir.x * 0.45;
+      const kz = (dz / dist) * 0.55 + inst.dir.z * 0.45;
+      const kLen = Math.max(0.01, Math.hypot(kx, kz));
+      ctx.onDamage({
+        targetId: t.id,
+        attackerId: ctx.casterId,
+        amount: COMBAT_CONST.fireTickDamage,
+        kind: 'fire',
+        hitPos: t.position.clone().setY(t.position.y + 1.4),
+        knockback: new Vector3(
+          (kx / kLen) * COMBAT_CONST.fireKnockbackXZ,
+          COMBAT_CONST.fireKnockbackY,
+          (kz / kLen) * COMBAT_CONST.fireKnockbackXZ,
+        ),
+        slowSec: 0,
+      });
     }
   }
 

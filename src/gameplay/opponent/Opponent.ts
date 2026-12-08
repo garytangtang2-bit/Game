@@ -1,98 +1,197 @@
 import { Box3, Group, Vector3, type WebGLRenderer } from 'three';
+import type { AiTuning, MoveTuning, SkillTuning } from '../../arena/tuning';
+import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 import { getGltfLoader } from '../../render/Loaders';
+import { ELEMENT_META } from '../../skills/types';
 import { CROSSFADE, type CastKind, TARGET_CHAR_HEIGHT } from '../character/AnimConfig';
 import { CharacterAnimController } from '../character/CharacterAnimController';
+import { HitFlashController } from '../character/HitFlash';
 import { FlowingCape, HandGlowRig, styleKayKitModel } from '../character/KayKitRig';
+import { COMBAT_CONST, type SkillHazard } from '../combat/types';
+import { OpponentAI, type AiState } from './OpponentAI';
+import { OpponentMover, type OpponentMoveCmd } from './OpponentMover';
+
+export type OpponentCastCallback = (
+  element: 'fire' | 'ice',
+  casterPos: Vector3,
+  handPos: Vector3,
+  targetPos: Vector3,
+) => void;
 
 /**
- * 對手法師空殼類別（T4 負責擺位、外觀、血量與動畫介面；T6 接入 AI 行為）。
- * 使用 KayKit Rogue_Hooded 紫藍＋銀改色版本。
+ * 對手法師實體：整合物理移動（OpponentMover）、狀態機 AI（OpponentAI）、
+ * KayKit 紫藍兜帽模型、受擊閃白／擊退／減速與死亡演出。
  */
 export class Opponent {
   readonly root = new Group();
-  readonly position = new Vector3();
-  maxHp = 4200;
-  hp = 4200;
+  readonly mover: OpponentMover;
+  readonly ai: OpponentAI;
+  maxHp: number = COMBAT_CONST.maxHp;
+  hp: number = COMBAT_CONST.maxHp;
+  aiEnabled = false;
+
   private anim: CharacterAnimController | null = null;
   private cape: FlowingCape | null = null;
   private handGlow: HandGlowRig | null = null;
+  private readonly hitFlash = new HitFlashController();
+  private readonly tmpPos = new Vector3();
+  private readonly tmpHand = new Vector3();
+  private pendingCmd: OpponentMoveCmd | null = null;
+  private hitTimer = 0;
+  private hitToggle = false;
+  private castGen = 0;
 
-  constructor(startPos: Vector3, facePos: Vector3) {
+  constructor(
+    physics: PhysicsWorld,
+    startPos: Vector3,
+    facePos: Vector3,
+    moveTuning: MoveTuning,
+    skillTuning: SkillTuning,
+    aiTuning: AiTuning,
+  ) {
     this.root.name = 'opponentMage';
-    this.setPosition(startPos);
-    this.faceTarget(facePos);
+    this.mover = new OpponentMover(physics, startPos, moveTuning);
+    this.ai = new OpponentAI(physics, skillTuning, aiTuning);
+    physics.bind(this.mover.body, this.root);
+    this.mover.reset(startPos, this.yawToward(startPos, facePos));
   }
 
-  /** 非同步載入紫藍兜帽法師模型，對齊角色高度並貼地 */
   async load(renderer: WebGLRenderer): Promise<void> {
     const gltf = await getGltfLoader(renderer).loadAsync('./assets/models/mage_opponent.glb');
     const model = gltf.scene;
-    model.rotation.y = Math.PI; // KayKit 正面朝 +Z，轉向 -Z 對齊 lookAt / faceTarget
+    model.rotation.y = Math.PI;
     const box = new Box3().setFromObject(model);
-    const height = Math.max(0.1, box.max.y - box.min.y);
-    const scale = TARGET_CHAR_HEIGHT / height;
+    const scale = TARGET_CHAR_HEIGHT / Math.max(0.1, box.max.y - box.min.y);
     model.scale.setScalar(scale);
     model.position.y = -box.min.y * scale;
 
     styleKayKitModel(model, '#9cb8ff', 0.95);
     this.cape = new FlowingCape('#382b82', '#9cb8ff');
     (model.getObjectByName('chest') ?? model).add(this.cape.mesh);
-
-    this.handGlow = new HandGlowRig('#5ce1ff', '#9c66ff');
+    this.handGlow = new HandGlowRig('#ff8c3a', '#5ce1ff');
     (model.getObjectByName('hand.l') ?? model).add(this.handGlow.left);
     (model.getObjectByName('hand.r') ?? model).add(this.handGlow.right);
 
     this.root.add(model);
+    this.hitFlash.bind(model);
     this.anim = new CharacterAnimController(model, gltf.animations);
     this.anim.play('Idle', 0);
   }
 
-  setPosition(p: Vector3): void {
-    this.position.copy(p);
-    this.root.position.copy(p);
+  /** AI 決策（每幀呼叫一次，輸出移動指令與施法請求） */
+  think(dt: number, playerPos: Vector3, hazards: readonly SkillHazard[], onCast: OpponentCastCallback): void {
+    if (!this.alive || !this.aiEnabled) {
+      this.pendingCmd = null;
+      return;
+    }
+    const selfPos = this.position;
+    const dec = this.ai.decide(
+      dt, selfPos, playerPos, this.hp / Math.max(1, this.maxHp),
+      this.mover.dashCooldownTimer <= 0, this.mover.grounded, hazards,
+    );
+    this.pendingCmd = dec.cmd;
+
+    if (dec.castElement && this.anim && this.hitTimer <= 0) {
+      const elem = dec.castElement;
+      const meta = ELEMENT_META[elem];
+      const aimTarget = playerPos.clone();
+      const token = this.castGen;
+      void this.anim.cast(meta.castKind).then(() => {
+        if (token !== this.castGen || !this.alive) return;
+        this.getHandWorldPos(elem === 'fire' ? 'left' : 'right', this.tmpHand);
+        onCast(elem, this.position, this.tmpHand, aimTarget);
+      });
+    }
   }
 
-  /** 面向指定世界座標（僅水平旋轉） */
-  faceTarget(target: Vector3): void {
-    const dx = target.x - this.position.x;
-    const dz = target.z - this.position.z;
-    if (dx * dx + dz * dz < 1e-6) return;
-    // 模型本地正面為 -Z，因此用 (-dx, -dz) 計算 Y 軸偏航角
-    this.root.rotation.y = Math.atan2(-dx, -dz);
+  /** 物理固定步長更新 */
+  fixedUpdate(dt: number): void {
+    this.mover.fixedUpdate(dt, this.alive && this.aiEnabled ? this.pendingCmd : null);
   }
 
-  play(clipName: string, fade: number = CROSSFADE.normal, forceRestart = false): void {
-    this.anim?.play(clipName, fade, forceRestart);
+  /** 受擊處理：扣血、0.1s 閃白、擊退、凍結減速與 Hit_A／Hit_B／Death_A 動畫 */
+  takeDamage(amount: number, knockback: Vector3, slowSec = 0): void {
+    if (!this.alive || amount <= 0) return;
+    this.hp = Math.max(0, this.hp - amount);
+    this.mover.applyKnockback(knockback);
+    if (slowSec > 0) {
+      this.mover.applySlow(slowSec);
+      this.hitFlash.setSlowRemaining(slowSec);
+    }
+    this.hitFlash.triggerFlash(COMBAT_CONST.hitFlashSec);
+    this.anim?.cancelCast();
+    if (this.hp === 0) {
+      this.castGen++;
+      this.anim?.play('Death_A', CROSSFADE.fast, true);
+    } else {
+      this.hitTimer = 0.28;
+      this.hitToggle = !this.hitToggle;
+      this.anim?.play(this.hitToggle ? 'Hit_A' : 'Hit_B', CROSSFADE.fast, true);
+    }
   }
 
   cast(kind: CastKind): Promise<void> {
-    if (!this.anim) return Promise.resolve();
-    return this.anim.cast(kind);
-  }
-
-  takeDamage(amount: number): void {
-    if (this.hp <= 0 || amount <= 0) return;
-    this.hp = Math.max(0, this.hp - amount);
-    if (this.hp === 0) this.play('Death_A', CROSSFADE.fast, true);
-    else this.play('Hit_A', CROSSFADE.fast, true);
+    return this.anim ? this.anim.cast(kind) : Promise.resolve();
   }
 
   reset(startPos: Vector3, facePos: Vector3): void {
+    this.castGen++;
     this.hp = this.maxHp;
-    this.setPosition(startPos);
-    this.faceTarget(facePos);
+    this.hitTimer = 0;
+    this.pendingCmd = null;
+    this.mover.reset(startPos, this.yawToward(startPos, facePos));
+    this.ai.reset();
+    this.hitFlash.reset();
     this.anim?.cancelCast();
     this.anim?.play('Idle', 0);
   }
 
   update(dt: number): void {
     if (dt <= 0) return;
-    this.anim?.update(dt);
-    this.cape?.update(dt, 0, 0, false);
-    this.handGlow?.update(dt, this.anim?.isCasting ? 1.0 : 0);
+    this.hitTimer = Math.max(0, this.hitTimer - dt);
+    this.hitFlash.update(dt);
+    const speed = Math.hypot(this.mover.velocity.x, this.mover.velocity.z);
+    this.cape?.update(dt, speed, this.mover.verticalSpeed, this.mover.dashing);
+    this.handGlow?.update(dt, this.alive ? (this.anim?.isCasting ? 1.15 : 0.25) : 0);
+    if (this.anim) {
+      if (this.alive && !this.anim.isCasting && this.hitTimer <= 0) {
+        this.updateLocomotion(speed);
+      }
+      this.anim.update(dt);
+    }
+  }
+
+  private updateLocomotion(speed: number): void {
+    const m = this.mover;
+    if (m.dashing) this.anim!.play('Dodge_Forward', CROSSFADE.fast);
+    else if (!m.grounded) this.anim!.play('Jump_Idle', CROSSFADE.normal);
+    else if (speed < 0.35) this.anim!.play('Idle', CROSSFADE.smooth);
+    else this.anim!.play('Running_A', CROSSFADE.normal);
+  }
+
+  private getHandWorldPos(hand: 'left' | 'right', out: Vector3): Vector3 {
+    const node = hand === 'left' ? this.handGlow?.left : this.handGlow?.right;
+    if (node) {
+      this.root.updateMatrixWorld(true);
+      return node.getWorldPosition(out);
+    }
+    return out.copy(this.root.position).setY(this.root.position.y + 0.9);
+  }
+
+  private yawToward(from: Vector3, to: Vector3): number {
+    return Math.atan2(-(to.x - from.x), -(to.z - from.z));
+  }
+
+  get position(): Vector3 {
+    const t = this.mover.body.translation();
+    return this.tmpPos.set(t.x, t.y, t.z);
   }
 
   get alive(): boolean {
     return this.hp > 0;
+  }
+
+  get aiState(): AiState {
+    return this.ai.state;
   }
 }

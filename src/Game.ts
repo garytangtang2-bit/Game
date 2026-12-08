@@ -6,7 +6,9 @@ import type { GameBus } from './core/Events';
 import { Input } from './core/Input';
 import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
+import { IntroSequence } from './gameplay/camera/IntroCamera';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
+import { COMBAT_CONST, type CombatTarget, type DamageEvent } from './gameplay/combat/types';
 import { Opponent } from './gameplay/opponent/Opponent';
 import { MageAvatar } from './gameplay/player/MageAvatar';
 import { PlayerController } from './gameplay/player/PlayerController';
@@ -17,12 +19,14 @@ import { disposeLoaders } from './render/Loaders';
 import { QUALITY_LABELS } from './render/Quality';
 import { RenderPipeline } from './render/RenderPipeline';
 import { SkillManager } from './skills/SkillManager';
+import { DamageNumbers } from './ui/DamageNumbers';
 import { DebugPanel } from './ui/DebugPanel';
 import { Hud } from './ui/Hud';
+import { MatchOverlay } from './ui/MatchOverlay';
 import { PauseMenu } from './ui/PauseMenu';
 import { TitleScreen } from './ui/TitleScreen';
 
-export type GameState = 'loading' | 'title' | 'playing' | 'paused' | 'bench';
+export type GameState = 'loading' | 'title' | 'intro' | 'playing' | 'paused' | 'ended' | 'bench';
 export type FrameHook = (realDt: number) => void;
 
 /**
@@ -43,11 +47,20 @@ export class Game {
   readonly opponent: Opponent;
   readonly skills: SkillManager;
   readonly hud: Hud;
+  readonly damageNumbers: DamageNumbers;
+  readonly matchOverlay: MatchOverlay;
   readonly debug: DebugPanel | null;
   readonly pause: PauseMenu;
   readonly title: TitleScreen;
   frameHook: FrameHook | null = null;
 
+  private playerHp: number = COMBAT_CONST.maxHp;
+  private readonly playerMaxHp: number = COMBAT_CONST.maxHp;
+  private ultCharge = 0;
+  private readonly intro = new IntroSequence();
+  private goBannerTimer = 0;
+  private endDelayTimer = -1;
+  private pendingVictory = false;
   private readonly look = { x: 0, y: 0 };
   private debugGui: DebugGuiHandle | null = null;
   private titleAngle = 0;
@@ -82,7 +95,10 @@ export class Game {
     this.level = new ArenaLevel(this.scene, physics, this.tuning, this.atmosphere.sunDirection);
     this.avatar = new MageAvatar();
     this.scene.add(this.avatar.root);
-    this.opponent = new Opponent(this.level.opponentStart, this.level.playerStart);
+    this.opponent = new Opponent(
+      physics, this.level.opponentStart, this.level.playerStart,
+      this.tuning.move, this.tuning.skills, this.tuning.ai,
+    );
     this.scene.add(this.opponent.root);
     this.player = new PlayerController(physics, this.level.playerStart, this.level.playerStartYaw, this.tuning.move);
     physics.bind(this.player.body, this.avatar.root);
@@ -93,8 +109,11 @@ export class Game {
     this.scene.add(this.skills.group);
 
     this.hud = new Hud(ui);
+    this.damageNumbers = new DamageNumbers(ui);
+    this.matchOverlay = new MatchOverlay(ui);
     this.debug = debugMode ? new DebugPanel(ui) : null;
     this.pause = new PauseMenu(ui, bus, settings);
+    this.wireCombat();
     this.wireEvents();
   }
 
@@ -135,35 +154,66 @@ export class Game {
     this.pipeline.renderer.setAnimationLoop(this.frame);
   }
 
-  /** 由「開始遊戲」點擊觸發（使用者手勢內） */
+  /** 由「開始遊戲」點擊觸發（使用者手勢內）：播放 2 秒競技場掃鏡＋3-2-1-開戰倒數 */
   async startFromTitle(): Promise<void> {
     if (this.state !== 'title') return;
     this.title.hide();
     this.pipeline.setPixelRatioOverride(null);
-    this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
-    this.avatar.reset();
+    this.startMatchIntro();
+    await this.input.requestPointerLock();
+  }
+
+  /** 重置雙方狀態並進入開局掃鏡與倒數階段 */
+  private startMatchIntro(): void {
+    this.level.reset();
     this.skills.reset();
+    this.damageNumbers.clear();
+    this.matchOverlay.hideAll();
+    this.playerHp = this.playerMaxHp;
+    this.ultCharge = 0;
+    this.endDelayTimer = -1;
+    this.goBannerTimer = 0;
+    this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
+    this.player.controlsEnabled = false;
+    this.avatar.reset();
+    this.opponent.reset(this.level.opponentStart, this.level.playerStart);
+    this.opponent.aiEnabled = false;
     this.camera.reset(this.level.playerStartYaw);
-    this.enterPlaying();
-    const ok = await this.input.requestPointerLock();
-    if (!ok) this.enterPause('pointerlock', '請點擊「繼續」以鎖定滑鼠');
+    this.intro.reset(
+      this.level.playerStart,
+      this.tuning.camera.pivotHeight,
+      this.tuning.camera.shoulderOffset,
+      this.tuning.camera.distance,
+    );
+    this.pause.close();
+    this.hud.setVisible(true);
+    this.syncHud();
+    this.input.setEnabled(false);
+    this.time.resetClock();
+    this.state = 'intro';
   }
 
   private enterPlaying(): void {
     this.state = 'playing';
     this.pause.close();
     this.hud.setVisible(true);
-    // 進入遊玩畫面瞬間即同步左右手元素（火龍捲／冰川突刺）與魔力條
-    this.hud.update(
-      this.player.stamina,
-      this.tuning.move.staminaMax,
-      this.player.dashCooldownTimer,
-      this.player.hovering,
-      this.skills.getHudSnapshot(),
-    );
+    this.player.controlsEnabled = this.playerHp > 0;
+    this.opponent.aiEnabled = this.opponent.alive && this.playerHp > 0;
+    this.syncHud();
     this.input.setEnabled(true);
     this.time.resetClock();
     this.pipeline.dynamicRes.reset();
+  }
+
+  private syncHud(): void {
+    this.hud.update({
+      playerHp: this.playerHp,
+      playerMaxHp: this.playerMaxHp,
+      opponentHp: this.opponent.hp,
+      opponentMaxHp: this.opponent.maxHp,
+      ultCharge: this.ultCharge,
+      skills: this.skills.getHudSnapshot(),
+    });
   }
 
   private enterPause(reason: 'user' | 'pointerlock' | 'blur', hint = ''): void {
@@ -188,23 +238,75 @@ export class Game {
   }
 
   private restart(): void {
-    this.level.reset();
-    this.skills.reset();
-    this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
-    this.avatar.reset();
-    this.opponent.reset(this.level.opponentStart, this.level.playerStart);
-    this.camera.reset(this.level.playerStartYaw);
-    if (this.state === 'paused') void this.resume();
+    this.startMatchIntro();
+    void this.input.requestPointerLock();
   }
 
   private toTitle(): void {
     this.state = 'title';
     this.hud.setVisible(false);
+    this.matchOverlay.hideAll();
+    this.damageNumbers.clear();
     this.input.setEnabled(false);
     this.input.exitPointerLock();
     this.pause.close();
     this.pipeline.setPixelRatioOverride(1.0);
     this.title.show();
+  }
+
+  /** 綁定雙方可受擊目標與傷害結算回呼 */
+  private wireCombat(): void {
+    const self = this;
+    const playerTarget: CombatTarget = {
+      id: 'player',
+      get position() { return self.player.position; },
+      get alive() { return self.playerHp > 0; },
+      radius: 0.42,
+      height: 1.25,
+    };
+    const oppTarget: CombatTarget = {
+      id: 'opponent',
+      get position() { return self.opponent.position; },
+      get alive() { return self.opponent.alive; },
+      radius: 0.42,
+      height: 1.25,
+    };
+    this.skills.setCombatCallbacks([playerTarget, oppTarget], (ev) => this.handleDamage(ev));
+    this.matchOverlay.onRematch = () => this.restart();
+    this.matchOverlay.onToTitle = () => this.toTitle();
+  }
+
+  private handleDamage(ev: DamageEvent): void {
+    if (this.state !== 'playing' || this.endDelayTimer >= 0) return;
+    if (ev.targetId === 'opponent') {
+      if (!this.opponent.alive) return;
+      this.opponent.takeDamage(ev.amount, ev.knockback, ev.slowSec);
+      this.ultCharge = Math.min(100, this.ultCharge + ev.amount * COMBAT_CONST.ultChargeDamageScale);
+      this.damageNumbers.spawn(ev.hitPos, ev.amount, ev.kind, false);
+      this.camera.addTrauma(ev.kind === 'ice' ? 0.22 : 0.1);
+      if (!this.opponent.alive) this.beginMatchEnd(true);
+    } else {
+      if (this.playerHp <= 0) return;
+      this.playerHp = Math.max(0, this.playerHp - ev.amount);
+      this.player.applyKnockback(ev.knockback);
+      if (ev.slowSec > 0) this.player.applySlow(ev.slowSec);
+      this.damageNumbers.spawn(ev.hitPos, ev.amount, ev.kind, true);
+      this.camera.addTrauma(ev.kind === 'ice' ? 0.34 : 0.16);
+      if (this.playerHp === 0) {
+        this.avatar.triggerDeath();
+        this.beginMatchEnd(false);
+      } else {
+        this.avatar.triggerHit(ev.slowSec);
+      }
+    }
+  }
+
+  private beginMatchEnd(victory: boolean): void {
+    this.pendingVictory = victory;
+    this.endDelayTimer = 1.25;
+    this.player.controlsEnabled = false;
+    this.opponent.aiEnabled = false;
+    this.input.setEnabled(false);
   }
 
   private wireEvents(): void {
@@ -263,18 +365,27 @@ export class Game {
     const simulating = this.state === 'playing' || this.state === 'bench';
 
     if (simulating) {
+      if (this.state === 'playing' && this.endDelayTimer < 0) {
+        const hazards = this.skills.getIncomingHazards('opponent');
+        this.opponent.think(gameDt, this.player.position, hazards, (elem, cPos, hPos, tPos) => {
+          this.skills.castForOpponent(elem, cPos, hPos, tPos);
+        });
+      }
       for (let i = 0; i < steps; i++) {
         this.player.fixedUpdate(FIXED_DT, this.input, this.camera.forwardYaw);
+        this.opponent.fixedUpdate(FIXED_DT);
         this.physics.step();
-        // 跌出浮空島外自動重生回島中央
+        // 跌出浮空島外自動重生回島內出生點
         if (this.player.position.y < this.level.fallRespawnY) {
           this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
-          this.avatar.reset();
+        }
+        if (this.opponent.position.y < this.level.fallRespawnY) {
+          this.opponent.mover.reset(this.level.opponentStart, 0);
         }
       }
     }
     this.physics.interpolate(this.time.alpha);
-    this.avatar.update(simulating ? gameDt : 0, {
+    this.avatar.update(simulating || this.state === 'ended' ? gameDt : realDt, {
       velocity: this.player.velocity,
       verticalSpeed: this.player.verticalSpeed,
       yaw: this.player.yaw,
@@ -284,18 +395,36 @@ export class Game {
     });
     this.opponent.update(simulating ? gameDt : realDt);
 
-    if (simulating) {
+    if (this.state === 'intro') {
+      const res = this.intro.update(realDt, this.camera.camera);
+      this.matchOverlay.setCountdownText(res.banner);
+      if (res.done) {
+        this.goBannerTimer = 0.75;
+        this.enterPlaying();
+        if (!this.input.isPointerLocked) {
+          this.enterPause('pointerlock', '請點擊「繼續」以鎖定滑鼠');
+        }
+      }
+    } else if (simulating) {
+      if (this.goBannerTimer > 0) {
+        this.goBannerTimer = Math.max(0, this.goBannerTimer - realDt);
+        if (this.goBannerTimer === 0) this.matchOverlay.setCountdownText(null);
+      }
+      if (this.endDelayTimer >= 0) {
+        this.endDelayTimer -= realDt;
+        if (this.endDelayTimer <= 0) {
+          this.endDelayTimer = -1;
+          this.state = 'ended';
+          this.input.exitPointerLock();
+          this.matchOverlay.showResult(this.pendingVictory);
+        }
+      }
       this.input.consumeLook(this.look);
       this.frameHook?.(realDt);
       this.camera.update(realDt, this.look, this.avatar.root.position);
-      this.skills.update(gameDt, realDt, this.time.elapsed, this.input, true);
-      this.hud.update(
-        this.player.stamina,
-        this.tuning.move.staminaMax,
-        this.player.dashCooldownTimer,
-        this.player.hovering,
-        this.skills.getHudSnapshot(),
-      );
+      this.skills.update(gameDt, realDt, this.time.elapsed, this.input, this.endDelayTimer < 0);
+      this.damageNumbers.update(realDt, this.camera.camera);
+      this.syncHud();
     } else if (this.state === 'title' || this.state === 'loading') {
       this.updateTitleCamera(realDt);
     }

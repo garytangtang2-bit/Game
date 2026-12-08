@@ -1,6 +1,6 @@
 import type GUI from 'lil-gui';
 import type { Settings } from '../core/Settings';
-import { downloadTuningJson, type ArenaTuning } from './tuning';
+import { AI_PRESETS, downloadTuningJson, type AiDifficulty, type ArenaTuning } from './tuning';
 
 export interface DebugGuiCallbacks {
   onQualityChange: (q: Settings['quality']) => void;
@@ -129,6 +129,22 @@ export function setupArenaDebugGui(
   cam.add(tuning.camera, 'pivotHeight', 0.8, 2.5, 0.05).name('樞軸高度 (m)').onChange(cb.onCameraChange);
   cam.add(tuning.camera, 'distance', 2.5, 10.0, 0.1).name('跟隨距離 (m)').onChange(cb.onCameraChange);
   cam.close();
+
+  // ── 對手 AI 難度參數 ──
+  const ai = gui.addFolder('對手 AI');
+  const a = tuning.ai;
+  const reactCtrl = ai.add(a, 'reactionTime', 0.08, 0.9, 0.02).name('反應時間 (s)');
+  const dodgeCtrl = ai.add(a, 'dodgeChance', 0, 1, 0.05).name('閃避機率');
+  const castCtrl = ai.add(a, 'castFrequency', 0.4, 2.0, 0.05).name('施法頻率');
+  ai.add(a, 'difficulty', { 簡單: 'easy', 中等: 'medium', 困難: 'hard' })
+    .name('難度預設')
+    .onChange((val: AiDifficulty) => {
+      Object.assign(a, AI_PRESETS[val]);
+      reactCtrl.updateDisplay();
+      dodgeCtrl.updateDisplay();
+      castCtrl.updateDisplay();
+    });
+  ai.close();
 
   return {
     setDynamicBodyCount: (n: number) => {

@@ -4,6 +4,7 @@ import type { SkillTuning } from '../arena/tuning';
 import type { Input } from '../core/Input';
 import type { Time } from '../core/Time';
 import type { ThirdPersonCamera } from '../gameplay/camera/ThirdPersonCamera';
+import type { CombatTarget, DamageEvent, FighterId, SkillHazard } from '../gameplay/combat/types';
 import type { MageAvatar } from '../gameplay/player/MageAvatar';
 import type { PlayerController } from '../gameplay/player/PlayerController';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
@@ -45,6 +46,9 @@ export class SkillManager {
   energy: number;
   private aimHit = false;
   private castGen = 0;
+  private targets: readonly CombatTarget[] = [];
+  private damageHandler: (ev: DamageEvent) => void = () => {};
+  private readonly hazards: SkillHazard[] = [];
 
   constructor(
     physics: PhysicsWorld,
@@ -93,6 +97,41 @@ export class SkillManager {
     for (const s of this.skills.values()) s.update(gameDt, elapsed);
   }
 
+  /** 登記可受擊角色清單與傷害回呼（由 Game 初始化時注入） */
+  setCombatCallbacks(targets: readonly CombatTarget[], onDamage: (ev: DamageEvent) => void): void {
+    this.targets = targets;
+    this.damageHandler = onDamage;
+  }
+
+  /** 供 AI 查詢所有由敵方施放、正在逼近的活躍技能威脅 */
+  getIncomingHazards(forFighter: FighterId): readonly SkillHazard[] {
+    this.hazards.length = 0;
+    for (const s of this.skills.values()) s.collectHazards?.(this.hazards);
+    return this.hazards.filter((h) => h.casterId !== forFighter);
+  }
+
+  /** 對手 AI 施放技能（共用同一套火龍捲／冰川突刺效果與建築破壞） */
+  castForOpponent(element: 'fire' | 'ice', casterPos: Vector3, handPos: Vector3, targetPos: Vector3): void {
+    const effect = this.skills.get(element);
+    if (!effect) return;
+    const flat = new Vector3(targetPos.x - casterPos.x, 0, targetPos.z - casterPos.z);
+    const dist = Math.max(0.01, flat.length());
+    flat.divideScalar(dist);
+    const dir = targetPos.clone().sub(handPos).normalize();
+    effect.cast({
+      casterId: 'opponent',
+      hand: element === 'fire' ? 'left' : 'right',
+      casterPos: casterPos.clone(),
+      handPos: handPos.clone(),
+      aim: { point: targetPos.clone(), direction: dir, flatDirection: flat, hit: true, distance: dist },
+      destruction: this.destruction,
+      tuning: this.tuning,
+      targets: this.targets,
+      onImpact: (b, t, bl) => this.juice.triggerImpact(b, t * 0.45, bl * 0.45),
+      onDamage: this.damageHandler,
+    });
+  }
+
   /** 切換指定手部裝備至下一個已開放元素 */
   cycleHand(hand: HandSide): void {
     const slot = hand === 'left' ? this.leftHand : this.rightHand;
@@ -138,13 +177,16 @@ export class SkillManager {
       this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
       this.juice.triggerCast(slot.element === 'fire' ? 0.28 : 0.24, 0.9);
       effect.cast({
+        casterId: 'player',
         hand,
         casterPos: this.player.position,
         handPos: this.tmpHandPos.clone(),
         aim: aimRelease,
         destruction: this.destruction,
         tuning: this.tuning,
+        targets: this.targets,
         onImpact: (bricks, trauma, bloom) => this.juice.triggerImpact(bricks, trauma, bloom),
+        onDamage: this.damageHandler,
       });
     });
     return true;
@@ -163,9 +205,12 @@ export class SkillManager {
         const aim = this.aim.sample(camera);
         this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
         effect.cast({
+          casterId: 'player',
           hand, casterPos: this.player.position, handPos: this.tmpHandPos.clone(),
           aim, destruction: this.destruction, tuning: this.tuning,
+          targets: this.targets,
           onImpact: (b, t, bl) => this.juice.triggerImpact(b, t, bl),
+          onDamage: this.damageHandler,
         });
       }, i * 180);
     }

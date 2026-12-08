@@ -2,6 +2,7 @@ import {
   Color, Euler, Group, InstancedMesh, Matrix4, PlaneGeometry, Quaternion, Vector3,
 } from 'three';
 import { sampleIslandHeight } from '../arena/islandGeo';
+import { COMBAT_CONST, type SkillHazard } from '../gameplay/combat/types';
 import {
   buildCrystalGeometry, createFrostDecalMaterial, createIceCrystalMaterial, IceShardPool,
 } from './GlacierShaders';
@@ -223,6 +224,32 @@ export class GlacierSpikeSkill implements SkillEffect {
       wave.ctx.onImpact(broken, Math.min(0.45, 0.16 + broken * 0.015), 0.28);
     }
 
+    // 冰柱爆出命中敵方角色：每支冰柱 350 傷害＋擊退＋1 秒凍結減速（不打中施放者）
+    const hitR = COMBAT_CONST.iceHitRadius;
+    for (const t of wave.ctx.targets) {
+      if (!t.alive || t.id === wave.ctx.casterId) continue;
+      const dx = t.position.x - baseX;
+      const dz = t.position.z - baseZ;
+      const rSum = hitR + t.radius;
+      if (dx * dx + dz * dz > rSum * rSum) continue;
+      if (t.position.y > baseY + mainHeight + 0.6 || t.position.y + t.height < baseY - 1.2) continue;
+
+      const dist = Math.max(0.01, Math.hypot(dx, dz));
+      wave.ctx.onDamage({
+        targetId: t.id,
+        attackerId: wave.ctx.casterId,
+        amount: COMBAT_CONST.iceSpikeDamage,
+        kind: 'ice',
+        hitPos: t.position.clone().setY(t.position.y + 1.45),
+        knockback: new Vector3(
+          ((dx / dist) * 0.5 + wave.dir.x * 0.5) * COMBAT_CONST.iceKnockbackXZ,
+          COMBAT_CONST.iceKnockbackY,
+          ((dz / dist) * 0.5 + wave.dir.z * 0.5) * COMBAT_CONST.iceKnockbackXZ,
+        ),
+        slowSec: COMBAT_CONST.iceSlowSec,
+      });
+    }
+
     // 破土位置爆出藍白冰晶碎粒子
     for (let k = 0; k < 8; k++) {
       const a = Math.random() * Math.PI * 2;
@@ -267,6 +294,23 @@ export class GlacierSpikeSkill implements SkillEffect {
       this.frostMesh.setMatrixAt(idx, this.zeroMat);
     }
     wave.ctx.onImpact(0, 0.28, 0.32);
+  }
+
+  /** 收集正在推進中的冰川突刺波次作為 AI 閃避威脅 */
+  collectHazards(out: SkillHazard[]): void {
+    for (const w of this.waves) {
+      if (!w.active || w.spawned >= w.count) continue;
+      const frontDist = w.spawned * w.stepDist;
+      const frontPos = w.origin.clone().addScaledVector(w.dir, frontDist);
+      out.push({
+        casterId: w.ctx.casterId,
+        kind: 'ice',
+        pos: frontPos,
+        dir: w.dir,
+        radius: COMBAT_CONST.iceHitRadius + 0.8,
+        remainingRange: Math.max(0, (w.count - w.spawned) * w.stepDist),
+      });
+    }
   }
 
   reset(): void {

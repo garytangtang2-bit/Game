@@ -115,6 +115,25 @@ export interface CameraTuning {
   distance: number;
 }
 
+export type AiDifficulty = 'easy' | 'medium' | 'hard';
+
+export interface AiTuning {
+  /** 難度預設檔 */
+  difficulty: AiDifficulty;
+  /** 偵測威脅與出手前反應時間（秒） */
+  reactionTime: number;
+  /** 面對來襲技能時的衝刺閃避機率（0..1） */
+  dodgeChance: number;
+  /** 施法頻率倍率（越高越頻繁） */
+  castFrequency: number;
+}
+
+export const AI_PRESETS: Readonly<Record<AiDifficulty, Omit<AiTuning, 'difficulty'>>> = {
+  easy: { reactionTime: 0.55, dodgeChance: 0.22, castFrequency: 0.7 },
+  medium: { reactionTime: 0.35, dodgeChance: 0.45, castFrequency: 1.0 },
+  hard: { reactionTime: 0.18, dodgeChance: 0.72, castFrequency: 1.38 },
+};
+
 export interface ArenaTuning {
   move: MoveTuning;
   light: LightTuning;
@@ -124,6 +143,7 @@ export interface ArenaTuning {
   destruction: DestructionTuning;
   skills: SkillTuning;
   camera: CameraTuning;
+  ai: AiTuning;
 }
 
 /** T1 預設調參值 */
@@ -203,6 +223,10 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
     pivotHeight: 1.5,
     distance: 5.2,
   },
+  ai: {
+    difficulty: 'medium',
+    ...AI_PRESETS.medium,
+  },
 };
 
 /** 複製一份可修改的調參物件 */
@@ -216,6 +240,7 @@ export function createTuning(): ArenaTuning {
     destruction: { ...DEFAULT_TUNING.destruction },
     skills: { ...DEFAULT_TUNING.skills },
     camera: { ...DEFAULT_TUNING.camera },
+    ai: { ...DEFAULT_TUNING.ai },
   };
 }
 
