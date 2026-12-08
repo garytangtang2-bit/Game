@@ -1,52 +1,44 @@
-import { Scene, TextureLoader } from 'three';
+import { Scene } from 'three';
+import { ArenaLevel } from './arena/ArenaLevel';
+import { setupArenaDebugGui } from './arena/debugGui';
+import { createTuning, type ArenaTuning } from './arena/tuning';
 import type { GameBus } from './core/Events';
 import { Input } from './core/Input';
 import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
-import { LAYER_DETAIL, LAYER_PROP } from './render/Layers';
-import { disposeLoaders } from './render/Loaders';
-import { HeroAvatar } from './gameplay/player/HeroAvatar';
+import { MageAvatar } from './gameplay/player/MageAvatar';
 import { PlayerController } from './gameplay/player/PlayerController';
 import type { PhysicsWorld } from './physics/PhysicsWorld';
 import { Atmosphere } from './render/Atmosphere';
+import { LAYER_DETAIL, LAYER_PROP } from './render/Layers';
 import { QUALITY_LABELS } from './render/Quality';
 import { RenderPipeline } from './render/RenderPipeline';
-import sky from './data/sky.json';
 import { DebugPanel } from './ui/DebugPanel';
+import { Hud } from './ui/Hud';
 import { PauseMenu } from './ui/PauseMenu';
 import { TitleScreen } from './ui/TitleScreen';
-import { JiangnanLevel } from './world/JiangnanLevel';
-import { windUniforms } from './world/Wind';
 
 export type GameState = 'loading' | 'title' | 'playing' | 'paused' | 'bench';
-
-/** 一幀的固定步長回呼（基準測試等外部系統掛勾用） */
 export type FrameHook = (realDt: number) => void;
 
 /**
  * 遊戲總管：持有各系統、主迴圈與狀態切換。
- *
- * 每幀順序：
- *  1. Time.begin → 算出本幀要跑幾個固定步（0–3）
- *  2. 固定步：玩家控制 → 物理 step（1/60）
- *  3. 物理插值（alpha）→ 顯示物件位置
- *  4. 鏡頭（用真實時間，打擊停頓時鏡頭仍可震動）
- *  5. CSM 更新 → 後處理渲染
- *  6. 動態解析度、除錯統計、輸入緩衝清理
  */
 export class Game {
   state: GameState = 'loading';
   readonly scene = new Scene();
   readonly time = new Time();
+  readonly tuning: ArenaTuning = createTuning();
   readonly input: Input;
   readonly pipeline: RenderPipeline;
   readonly camera: ThirdPersonCamera;
   readonly atmosphere: Atmosphere;
-  readonly level: JiangnanLevel;
+  readonly level: ArenaLevel;
   readonly player: PlayerController;
-  readonly avatar: HeroAvatar;
-  readonly debug: DebugPanel;
+  readonly avatar: MageAvatar;
+  readonly hud: Hud;
+  readonly debug: DebugPanel | null;
   readonly pause: PauseMenu;
   readonly title: TitleScreen;
   frameHook: FrameHook | null = null;
@@ -54,7 +46,6 @@ export class Game {
   private readonly look = { x: 0, y: 0 };
   private titleAngle = 0;
   private physicsDebug = false;
-  /** 除錯統計用的幀時間樣本 */
   private frameMsAcc = 0;
   private frameMsMax = 0;
   private frameCount = 0;
@@ -69,70 +60,61 @@ export class Game {
     private readonly settings: Settings,
     readonly physics: PhysicsWorld,
     title: TitleScreen,
+    private readonly debugMode: boolean,
   ) {
     this.title = title;
     this.input = new Input(canvas, bus);
     this.input.setClock(() => this.time.realElapsed);
     this.camera = new ThirdPersonCamera(physics);
-    // 主相機：共用圖層 + 精細建築 + 道具（低模版與陰影投影體只給反射、陰影相機）
     this.camera.camera.layers.enable(LAYER_DETAIL);
     this.camera.camera.layers.enable(LAYER_PROP);
+
     this.pipeline = new RenderPipeline(canvas, this.scene, this.camera.camera);
     this.atmosphere = new Atmosphere(this.scene, this.camera.camera, this.pipeline.renderer);
-    this.pipeline.onResize = () => {
-      this.atmosphere.updateFrustums();
-      this.level.water?.setSize(this.pipeline.stats.width, this.pipeline.stats.height);
-    };
+    this.pipeline.onResize = () => this.atmosphere.updateFrustums();
 
-    this.level = new JiangnanLevel(this.scene, physics);
-    this.avatar = new HeroAvatar();
+    this.level = new ArenaLevel(this.scene, physics, this.tuning, this.atmosphere.sunDirection);
+    this.avatar = new MageAvatar();
     this.scene.add(this.avatar.root);
-    this.player = new PlayerController(physics, this.level.playerStart, this.level.playerStartYaw);
+    this.player = new PlayerController(physics, this.level.playerStart, this.level.playerStartYaw, this.tuning.move);
     physics.bind(this.player.body, this.avatar.root);
 
-    this.debug = new DebugPanel(ui);
+    this.hud = new Hud(ui);
+    this.debug = debugMode ? new DebugPanel(ui) : null;
     this.pause = new PauseMenu(ui, bus, settings);
     this.wireEvents();
   }
 
-  /** 載入貼圖、建置場景並預先編譯 shader（避免首次出現物件時卡頓） */
+  /** 建立程序化天空、套用畫質、預編譯著色器 */
   async init(progress: (p: number, label: string) => void): Promise<void> {
-    progress(0.3, '載入貼圖');
-    const renderer = this.pipeline.renderer;
-    const [skyTex] = await Promise.all([
-      new TextureLoader().loadAsync(`./assets/sky/${sky.background}`),
-      this.level.load(renderer, this.pipeline.preset.anisotropy, this.atmosphere.sunDirection, this.atmosphere.sunColor, (p) => progress(0.3 + p * 0.3, '載入貼圖')),
-      this.avatar.load(renderer),
-    ]);
-    // 所有 GLB / KTX2 已載入：關掉 Basis 轉碼 worker，釋放記憶體
-    disposeLoaders();
-    progress(0.62, '暮色天光');
+    progress(0.45, '構築浮空島與夕陽雲海');
     await nextFrame();
-    this.atmosphere.setSkyTexture(skyTex);
-    progress(0.66, '構築水鄉');
-    await nextFrame();
-    this.level.build(this.atmosphere.horizonColor());
+    this.atmosphere.initProceduralSky(this.tuning.light, this.tuning.fog);
+    this.level.applyTuning(this.tuning, this.atmosphere.sunDirection);
     this.atmosphere.registerScene(this.scene);
     this.applyQuality();
     this.applySettings();
-    progress(0.8, '編譯著色器');
+
+    progress(0.75, '編譯著色器');
     await nextFrame();
-    this.physics.step(); // 讓碰撞資料結構就緒（鏡頭查詢需要）
+    this.physics.step();
     this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
     this.avatar.reset();
     this.camera.reset(this.level.playerStartYaw);
-    // 支援平行編譯時用 compileAsync（不阻塞主執行緒），否則同步編譯
+
     const r = this.pipeline.renderer;
     if (r.extensions.has('KHR_parallel_shader_compile')) await r.compileAsync(this.scene, this.camera.camera);
     else r.compile(this.scene, this.camera.camera);
-    this.setupDebugGui();
+
+    if (this.debugMode && this.debug) {
+      this.setupDebugGui(this.debug);
+      this.debug.setVisible(true);
+    }
     progress(1, '就緒');
     this.state = 'title';
     this.pipeline.setPixelRatioOverride(1.0);
     this.pipeline.renderer.setAnimationLoop(this.frame);
   }
-
-  // ───────────────────────── 狀態切換 ─────────────────────────
 
   /** 由「開始遊戲」點擊觸發（使用者手勢內） */
   async startFromTitle(): Promise<void> {
@@ -150,6 +132,7 @@ export class Game {
   private enterPlaying(): void {
     this.state = 'playing';
     this.pause.close();
+    this.hud.setVisible(true);
     this.input.setEnabled(true);
     this.time.resetClock();
     this.pipeline.dynamicRes.reset();
@@ -158,6 +141,7 @@ export class Game {
   private enterPause(reason: 'user' | 'pointerlock' | 'blur', hint = ''): void {
     if (this.state !== 'playing') return;
     this.state = 'paused';
+    this.hud.setVisible(false);
     this.input.setEnabled(false);
     this.input.exitPointerLock();
     this.pause.open(hint);
@@ -168,7 +152,6 @@ export class Game {
     if (this.state !== 'paused') return;
     const ok = await this.input.requestPointerLock();
     if (!ok) {
-      // Chrome 在 Esc 解鎖後約 1 秒內拒絕重新鎖定
       this.pause.setHint('瀏覽器暫時拒絕鎖定滑鼠，請稍候一秒再按「繼續」');
       return;
     }
@@ -186,6 +169,7 @@ export class Game {
 
   private toTitle(): void {
     this.state = 'title';
+    this.hud.setVisible(false);
     this.input.setEnabled(false);
     this.input.exitPointerLock();
     this.pause.close();
@@ -195,6 +179,7 @@ export class Game {
 
   private wireEvents(): void {
     this.input.onDebugToggle = () => {
+      if (!this.debug) return;
       const v = this.debug.toggle();
       this.bus.emit('debug:toggle', { visible: v });
     };
@@ -204,7 +189,6 @@ export class Game {
     };
     this.pause.onResume = () => void this.resume();
     this.bus.on('pointerlock:changed', ({ locked }) => {
-      // 瀏覽器的 Esc 解除鎖定 → 自動打開暫停選單
       if (!locked && this.state === 'playing') this.enterPause('pointerlock');
     });
     this.bus.on('game:restart', () => this.restart());
@@ -218,9 +202,9 @@ export class Game {
 
   private applyQuality(): void {
     this.pipeline.applyQuality(this.settings.quality);
+    this.pipeline.applyBloomTuning(this.tuning.bloom);
     this.atmosphere.applyQuality(this.pipeline.preset);
-    this.atmosphere.updateFrustums();
-    this.level.applyQuality(this.pipeline.preset.waterReflection, this.pipeline.stats.width, this.pipeline.stats.height);
+    this.atmosphere.applyLightAndFog(this.tuning.light, this.tuning.fog);
     this.bus.emit('quality:applied', { level: this.settings.quality });
   }
 
@@ -233,8 +217,6 @@ export class Game {
     if (!dr.enabled && dr.scale !== 1) dr.reset();
   }
 
-  // ───────────────────────── 主迴圈 ─────────────────────────
-
   private readonly frame = (now: number): void => {
     const steps = this.time.begin(now);
     const realDt = this.time.realDelta;
@@ -244,21 +226,37 @@ export class Game {
       for (let i = 0; i < steps; i++) {
         this.player.fixedUpdate(FIXED_DT, this.input, this.camera.forwardYaw);
         this.physics.step();
+        // 跌出浮空島外自動重生回島中央
+        if (this.player.position.y < this.level.fallRespawnY) {
+          this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
+          this.avatar.reset();
+        }
       }
     }
     this.physics.interpolate(this.time.alpha);
-    // 暫停時動畫與衣擺一併凍結
-    this.avatar.update(simulating ? realDt : 0, this.player.velocity, this.player.grounded);
+    this.avatar.update(simulating ? realDt : 0, {
+      velocity: this.player.velocity,
+      verticalSpeed: this.player.verticalSpeed,
+      grounded: this.player.grounded,
+      dashing: this.player.dashing,
+      hovering: this.player.hovering,
+    });
 
     if (simulating) {
       this.input.consumeLook(this.look);
       this.frameHook?.(realDt);
       this.camera.update(realDt, this.look, this.avatar.root.position);
+      this.hud.update(
+        this.player.stamina,
+        this.tuning.move.staminaMax,
+        this.player.dashCooldownTimer,
+        this.player.hovering,
+      );
     } else if (this.state === 'title' || this.state === 'loading') {
       this.updateTitleCamera(realDt);
     }
 
-    windUniforms.uTime.value = this.time.realElapsed;
+    this.level.update(realDt, this.time.realElapsed);
     this.atmosphere.update();
     if (this.physicsDebug) this.physics.updateDebug();
     this.pipeline.render(realDt);
@@ -267,13 +265,13 @@ export class Game {
     this.input.endFrame();
   };
 
-  /** 標題畫面：鏡頭懸在運河上方緩緩飄移，望向石拱橋與暮色（只在水面上方移動，不會穿進房屋） */
+  /** 標題畫面：高空緩緩環繞浮空島，望向島中央與夕陽雲海 */
   private updateTitleCamera(dt: number): void {
-    this.titleAngle += dt;
-    const t = this.titleAngle;
+    this.titleAngle += dt * 0.08;
+    const r = 68;
     const cam = this.camera.camera;
-    cam.position.set(-20 + Math.sin(t * 0.05) * 2.2, 3.2 + Math.sin(t * 0.07) * 0.6, 12 + Math.sin(t * 0.035) * 5);
-    cam.lookAt(-20 + Math.sin(t * 0.03) * 3, 2.6, -40);
+    cam.position.set(Math.sin(this.titleAngle) * r, 24 + Math.sin(this.titleAngle * 1.5) * 3, Math.cos(this.titleAngle) * r);
+    cam.lookAt(0, 2, 0);
   }
 
   private updateDebugStats(realDt: number): void {
@@ -290,7 +288,7 @@ export class Game {
       this.frameCount = 0;
       this.frameWindow = 0;
     }
-    if (!this.debug.isVisible) return;
+    if (!this.debug || !this.debug.isVisible) return;
     const s = this.pipeline.stats;
     this.debug.update(realDt, {
       fps: 1000 / this.frameMsAvg,
@@ -310,38 +308,33 @@ export class Game {
     });
   }
 
-  private setupDebugGui(): void {
-    const gui = this.debug.gui;
-    const params = {
-      quality: this.settings.quality,
-      dynamicResolution: this.settings.dynamicResolution,
-      physicsWireframe: false,
-      wind: 1,
-      shake: () => this.camera.addTrauma(0.6),
-      timeScale: 1,
-    };
-    gui.add(params, 'quality', { 低: 'low', 中: 'medium', 高: 'high' }).name('畫質').onChange((v: Settings['quality']) => {
-      this.settings.quality = v;
-      this.bus.emit('settings:changed', { settings: this.settings, key: 'quality' });
+  private setupDebugGui(panel: DebugPanel): void {
+    setupArenaDebugGui(panel.gui, this.tuning, this.settings, {
+      onQualityChange: (v) => {
+        this.settings.quality = v;
+        this.bus.emit('settings:changed', { settings: this.settings, key: 'quality' });
+      },
+      onDynamicResChange: (v) => {
+        this.settings.dynamicResolution = v;
+        this.bus.emit('settings:changed', { settings: this.settings, key: 'dynamicResolution' });
+      },
+      onPhysicsWireframeChange: (v) => {
+        this.physicsDebug = v;
+        this.physics.setDebugVisible(this.scene, v);
+      },
+      onTimeScaleChange: (v) => {
+        this.time.timeScale = v;
+      },
+      onLightOrFogChange: () => {
+        this.atmosphere.applyLightAndFog(this.tuning.light, this.tuning.fog);
+        this.level.applyTuning(this.tuning, this.atmosphere.sunDirection);
+      },
+      onBloomChange: () => this.pipeline.applyBloomTuning(this.tuning.bloom),
+      onCloudsChange: () => this.level.applyTuning(this.tuning, this.atmosphere.sunDirection),
+      onTestShake: () => this.camera.addTrauma(0.6),
     });
-    gui.add(params, 'dynamicResolution').name('動態解析度').onChange((v: boolean) => {
-      this.settings.dynamicResolution = v;
-      this.bus.emit('settings:changed', { settings: this.settings, key: 'dynamicResolution' });
-    });
-    gui.add(params, 'physicsWireframe').name('物理碰撞線框').onChange((v: boolean) => {
-      this.physicsDebug = v;
-      this.physics.setDebugVisible(this.scene, v);
-    });
-    gui.add(params, 'wind', 0, 3, 0.05).name('風力').onChange((v: number) => {
-      windUniforms.uWindStrength.value = v;
-    });
-    gui.add(params, 'timeScale', 0.1, 1, 0.05).name('時間倍率').onChange((v: number) => {
-      this.time.timeScale = v;
-    });
-    gui.add(params, 'shake').name('測試鏡頭震動');
   }
 
-  /** 基準測試模式：跳過標題，由腳本驅動 */
   enterBench(): void {
     this.title.hide();
     this.pipeline.setPixelRatioOverride(null);
@@ -350,7 +343,6 @@ export class Game {
     this.time.resetClock();
   }
 
-  /** 基準測試時暫時覆蓋動態解析度（不寫入玩家設定） */
   settingsOverrideDynamicRes(enabled: boolean): void {
     this.pipeline.dynamicRes.enabled = enabled;
     if (!enabled) this.pipeline.dynamicRes.reset();

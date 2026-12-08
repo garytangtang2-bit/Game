@@ -8,6 +8,7 @@ import { Color } from 'three';
 import { createDuskLUT } from './ColorGrade';
 import { DynamicResolution } from './DynamicResolution';
 import { getPreset, type QualityLevel, type QualityPreset } from './Quality';
+import type { BloomTuning } from '../arena/tuning';
 
 export interface RenderStats {
   drawCalls: number;
@@ -43,6 +44,9 @@ export class RenderPipeline {
   private composer: EffectComposer;
   /** 環境光遮蔽（除錯面板調參用） */
   aoPass: N8AOPostPass | null = null;
+  /** Bloom 效果（供調參面板即時調整） */
+  bloomEffect: BloomEffect | null = null;
+  private pendingBloom: BloomTuning | null = null;
   private lut: LookupTexture | null = null;
   private readonly effects: Effect[] = [];
   /** 每幀額外的渲染（例如簡介頁低畫質模式）可覆寫像素比上限 */
@@ -121,15 +125,19 @@ export class RenderPipeline {
     }
 
     const grade: Effect[] = [];
+    this.bloomEffect = null;
     if (q.bloom) {
-      grade.push(new BloomEffect({
+      const b = this.pendingBloom;
+      const bloom = new BloomEffect({
         mipmapBlur: true,
-        intensity: 0.85,
-        luminanceThreshold: 0.9,
+        intensity: b?.intensity ?? 0.78,
+        luminanceThreshold: b?.threshold ?? 0.88,
         luminanceSmoothing: 0.3,
-        radius: 0.72,
+        radius: b?.radius ?? 0.68,
         levels: q.bloomLevels,
-      }));
+      });
+      this.bloomEffect = bloom;
+      grade.push(bloom);
     }
     grade.push(new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }));
     if (q.lut) {
@@ -160,6 +168,15 @@ export class RenderPipeline {
     this.stats.height = Math.round(h * pr);
     this.onResize?.();
   };
+
+  /** 套用 Bloom 調參（切換畫質重建 composer 時亦會保留） */
+  applyBloomTuning(b: BloomTuning): void {
+    this.pendingBloom = { ...b };
+    if (!this.bloomEffect) return;
+    this.bloomEffect.intensity = b.intensity;
+    this.bloomEffect.luminanceMaterial.threshold = b.threshold;
+    this.bloomEffect.mipmapBlurPass.radius = b.radius;
+  }
 
   /** resize 後的回呼（例如更新 CSM 視錐） */
   onResize: (() => void) | null = null;

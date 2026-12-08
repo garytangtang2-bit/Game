@@ -32,12 +32,10 @@ export class Bench {
   private readonly samples: Sample[] = [];
   private t = 0;
   private wp = 0;
-  /** 路線 (x, z)：繞廣場一圈、走上石拱橋到對岸再折返（涵蓋水面反射、柳樹、三面店鋪的視角） */
+  /** 路線 (x, z)：沿浮空島中環繞行一圈，涵蓋所有建築佔位、遠景浮空島與雲海視角 */
   private readonly route: Vector2[] = [
-    new Vector2(10, 10), new Vector2(12, -10), new Vector2(8, -28), new Vector2(-4, -29),
-    new Vector2(-8, -24), new Vector2(-20, -24), new Vector2(-31, -24), new Vector2(-20, -24),
-    new Vector2(-9, -24), new Vector2(-11, -10), new Vector2(-10, 12), new Vector2(6, 14),
-    new Vector2(3, 9),
+    new Vector2(0, 22), new Vector2(20, 18), new Vector2(24, -4), new Vector2(18, -22),
+    new Vector2(0, -22), new Vector2(-18, -22), new Vector2(-24, -4), new Vector2(-20, 18),
   ];
   private readonly progress: HTMLDivElement;
   private done = false;

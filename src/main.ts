@@ -40,9 +40,10 @@ async function boot(): Promise<void> {
   const physics = await PhysicsWorld.create();
   title.setProgress(0.25, '建立渲染器');
 
-  const game = new Game(canvas, ui, bus, settings, physics, title);
+  const debugMode = params.has('debug');
+  const game = new Game(canvas, ui, bus, settings, physics, title, debugMode);
   // 自動化測試／除錯用：?debug 時把遊戲實例掛到 window
-  if (params.has('debug')) window.__game = game;
+  if (debugMode) window.__game = game;
   await game.init((p, label) => title.setProgress(p, label));
 
   if (bench) {

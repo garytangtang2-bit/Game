@@ -1,0 +1,90 @@
+import type GUI from 'lil-gui';
+import type { Settings } from '../core/Settings';
+import { downloadTuningJson, type ArenaTuning } from './tuning';
+
+export interface DebugGuiCallbacks {
+  onQualityChange: (q: Settings['quality']) => void;
+  onDynamicResChange: (v: boolean) => void;
+  onPhysicsWireframeChange: (v: boolean) => void;
+  onTimeScaleChange: (v: number) => void;
+  onLightOrFogChange: () => void;
+  onBloomChange: () => void;
+  onCloudsChange: () => void;
+  onTestShake: () => void;
+}
+
+/**
+ * 建立 ?debug 專用的 lil-gui 調參面板：
+ * 包含移動參數、光線、霧、bloom、雲海顏色，以及「匯出 JSON」按鈕。
+ */
+export function setupArenaDebugGui(
+  gui: GUI,
+  tuning: ArenaTuning,
+  settings: Settings,
+  cb: DebugGuiCallbacks,
+): void {
+  // ── 系統與效能 ──
+  const sys = gui.addFolder('系統');
+  const sysParams = {
+    quality: settings.quality,
+    dynamicResolution: settings.dynamicResolution,
+    physicsWireframe: false,
+    timeScale: 1,
+    shake: cb.onTestShake,
+    exportJson: () => downloadTuningJson(tuning),
+  };
+  sys.add(sysParams, 'quality', { 低: 'low', 中: 'medium', 高: 'high' }).name('畫質').onChange(cb.onQualityChange);
+  sys.add(sysParams, 'dynamicResolution').name('動態解析度').onChange(cb.onDynamicResChange);
+  sys.add(sysParams, 'physicsWireframe').name('物理碰撞線框').onChange(cb.onPhysicsWireframeChange);
+  sys.add(sysParams, 'timeScale', 0.1, 1, 0.05).name('時間倍率').onChange(cb.onTimeScaleChange);
+  sys.add(sysParams, 'shake').name('測試鏡頭震動');
+  sys.add(sysParams, 'exportJson').name('匯出 JSON');
+
+  // ── 移動參數 ──
+  const mv = gui.addFolder('移動參數');
+  const m = tuning.move;
+  mv.add(m, 'runSpeed', 3, 15, 0.2).name('跑速 (m/s)');
+  mv.add(m, 'jumpSpeed', 5, 18, 0.2).name('一段跳初速');
+  mv.add(m, 'doubleJumpSpeed', 5, 18, 0.2).name('二段跳初速');
+  mv.add(m, 'dashSpeed', 10, 40, 0.5).name('衝刺速度');
+  mv.add(m, 'dashDuration', 0.1, 0.6, 0.01).name('衝刺時長 (s)');
+  mv.add(m, 'dashCooldown', 0.2, 2.5, 0.05).name('衝刺冷卻 (s)');
+  mv.add(m, 'hoverFallSpeed', 0.2, 6, 0.1).name('懸浮下落速');
+  mv.add(m, 'hoverStaminaDrain', 5, 80, 1).name('懸浮體力消耗');
+  mv.add(m, 'staminaRegen', 10, 100, 1).name('體力回復速');
+  mv.add(m, 'gravity', 10, 45, 0.5).name('重力');
+  mv.close();
+
+  // ── 光線 ──
+  const lt = gui.addFolder('光線');
+  const l = tuning.light;
+  lt.add(l, 'sunElevationDeg', 2, 75, 0.5).name('太陽仰角').onChange(cb.onLightOrFogChange);
+  lt.add(l, 'sunAzimuthDeg', 0, 360, 1).name('太陽方位').onChange(cb.onLightOrFogChange);
+  lt.add(l, 'sunIntensity', 0, 40, 0.5).name('陽光強度').onChange(cb.onLightOrFogChange);
+  lt.addColor(l, 'sunColor').name('陽光顏色').onChange(cb.onLightOrFogChange);
+  lt.add(l, 'envIntensity', 0, 2.5, 0.05).name('環境光強度').onChange(cb.onLightOrFogChange);
+  lt.add(l, 'exposure', 0.3, 2.0, 0.02).name('曝光').onChange(cb.onLightOrFogChange);
+  lt.close();
+
+  // ── 霧 ──
+  const fg = gui.addFolder('霧');
+  fg.add(tuning.fog, 'density', 0, 0.012, 0.0002).name('霧密度').onChange(cb.onLightOrFogChange);
+  fg.addColor(tuning.fog, 'color').name('霧顏色').onChange(cb.onLightOrFogChange);
+  fg.close();
+
+  // ── Bloom ──
+  const bl = gui.addFolder('Bloom');
+  bl.add(tuning.bloom, 'intensity', 0, 3, 0.05).name('強度').onChange(cb.onBloomChange);
+  bl.add(tuning.bloom, 'threshold', 0, 2, 0.02).name('閾值').onChange(cb.onBloomChange);
+  bl.add(tuning.bloom, 'radius', 0.1, 1.0, 0.02).name('半徑').onChange(cb.onBloomChange);
+  bl.close();
+
+  // ── 雲海 ──
+  const cl = gui.addFolder('雲海');
+  cl.addColor(tuning.clouds, 'colorHigh').name('雲頂暖色').onChange(cb.onCloudsChange);
+  cl.addColor(tuning.clouds, 'colorLow').name('雲底暗色').onChange(cb.onCloudsChange);
+  cl.add(tuning.clouds, 'opacity', 0, 1, 0.02).name('不透明度').onChange(cb.onCloudsChange);
+  cl.add(tuning.clouds, 'speed', 0, 3, 0.05).name('飄移速度').onChange(cb.onCloudsChange);
+  cl.add(tuning.clouds, 'height', -40, -2, 0.5).name('雲海高度').onChange(cb.onCloudsChange);
+  cl.close();
+}

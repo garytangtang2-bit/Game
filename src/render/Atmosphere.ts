@@ -10,6 +10,8 @@ import { installHeightFog } from './HeightFog';
 import { chainPatches } from './ShaderPatches';
 import { createSkyMaterial, createSkyMesh } from './SkyDome';
 import type { QualityPreset } from './Quality';
+import { createSunsetSkyMaterial, createSunsetSkyMesh } from '../arena/SunsetSky';
+import type { FogTuning, LightTuning } from '../arena/tuning';
 
 type RGB = readonly [number, number, number];
 const rgb = (c: readonly number[]): Color => new Color(c[0] ?? 0, c[1] ?? 0, c[2] ?? 0);
@@ -57,6 +59,7 @@ export class Atmosphere {
   csm: CSM | null = null;
   sky: Mesh | null = null;
   private envMap: Texture | null = null;
+  private proceduralSkyMat: ReturnType<typeof createSunsetSkyMaterial> | null = null;
   /** 需要 CSM shader 修補的材質（品質切換重建 CSM 時要重新套用） */
   private readonly csmMaterials = new Set<Material>();
 
@@ -103,6 +106,62 @@ export class Atmosphere {
     envSky.geometry.dispose();
     envMat.dispose();
     pmrem.dispose();
+  }
+
+  /** 建立程序化夕陽漸層天空並烘焙 PMREM 環境光（無需外部貼圖） */
+  initProceduralSky(light: LightTuning, fog: FogTuning): void {
+    this.updateSunVector(light.sunElevationDeg, light.sunAzimuthDeg);
+    this.sunColor.set(light.sunColor);
+    this.proceduralSkyMat = createSunsetSkyMaterial(this.sunDirection, this.sunColor);
+    this.sky = createSunsetSkyMesh(this.proceduralSkyMat);
+    this.scene.add(this.sky);
+    this.bakeProceduralEnv();
+    this.applyLightAndFog(light, fog);
+  }
+
+  private bakeProceduralEnv(): void {
+    if (!this.proceduralSkyMat) return;
+    const pmrem = new PMREMGenerator(this.renderer);
+    const envScene = new Scene();
+    const envSky = createSunsetSkyMesh(this.proceduralSkyMat);
+    envScene.add(envSky);
+    const rt = pmrem.fromScene(envScene, 0.02, 0.1, 100);
+    this.envMap?.dispose();
+    this.envMap = rt.texture;
+    this.scene.environment = this.envMap;
+    envSky.geometry.dispose();
+    pmrem.dispose();
+  }
+
+  private updateSunVector(elevationDeg: number, azimuthDeg: number): void {
+    const el = MathUtils.degToRad(elevationDeg);
+    const az = MathUtils.degToRad(azimuthDeg);
+    this.sunDirection.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).normalize();
+  }
+
+  /** 即時套用光線與霧的調參數值 */
+  applyLightAndFog(light: LightTuning, fog: FogTuning): void {
+    this.updateSunVector(light.sunElevationDeg, light.sunAzimuthDeg);
+    this.sunColor.set(light.sunColor);
+    this.scene.environmentIntensity = light.envIntensity;
+    this.renderer.toneMappingExposure = light.exposure;
+    if (this.scene.fog instanceof FogExp2) {
+      this.scene.fog.density = fog.density;
+      this.scene.fog.color.set(fog.color);
+    }
+    if (this.proceduralSkyMat) {
+      const u = this.proceduralSkyMat.uniforms;
+      (u['uSunDir']?.value as Vector3 | undefined)?.copy(this.sunDirection);
+      (u['uSunColor']?.value as Color | undefined)?.copy(this.sunColor);
+    }
+    if (this.csm) {
+      this.csm.lightDirection.copy(this.sunDirection).negate();
+      for (const l of this.csm.lights) {
+        l.intensity = light.sunIntensity;
+        l.color.copy(this.sunColor);
+      }
+      this.csm.updateFrustums();
+    }
   }
 
   /** 依畫質建立（或重建）CSM */

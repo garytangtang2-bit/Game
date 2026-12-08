@@ -16,9 +16,9 @@ export class TitleScreen {
     this.status = h('div', { class: 'status' });
     this.el = h('div', { class: 'title-screen' },
       h('div', { class: 'inner' },
-        h('div', { class: 'seal', 'aria-hidden': 'true' }, '劍'),
-        h('h1', {}, '暮鐘劍影'),
-        h('p', { class: 'sub' }, '暮色水鄉　一劍問妖'),
+        h('div', { class: 'seal', 'aria-hidden': 'true' }, '魔'),
+        h('h1', {}, '魔法格鬥'),
+        h('p', { class: 'sub' }, '元素・破壞・自由'),
         this.btn,
         this.status,
       ),

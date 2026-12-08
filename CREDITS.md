@@ -107,6 +107,17 @@
 
 注意：MPFB2 的**程式碼**是 GPL-3.0，本專案沒有 import 或複製其任何程式碼；只以自己寫的讀取器（`tools/blender/mhdata.py`）讀取上列 CC0 資料檔。
 
+## 角色模型與動畫（KayKit Adventurers，CC0 1.0）
+
+2026-12-08 經 Gary 批准下載原檔到 `assets-src/kaykit/`（不提交），處理後放 `public/assets/models/`。
+
+| 遊戲內名稱 | 素材 | 作者 | 用途 | 來源 |
+| --- | --- | --- | --- | --- |
+| 主角法師 | KayKit Character Pack: Adventurers 1.0 — Mage.glb、mage_texture.png（含 76 段動畫） | Kay Lousberg | 玩家角色 | https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0 |
+| 對手 | 同上 — Rogue_Hooded.glb、rogue_texture.png | Kay Lousberg | AI 對手 | 同上 |
+
+授權：[CC0 1.0](http://creativecommons.org/publicdomain/zero/1.0/)（可商用，毋須標註；此處仍列出作者以示尊重，www.kaylousberg.com）。
+
 ## 概念圖
 
 `docs/concept/` 內的角色概念圖由使用者以 ChatGPT（OpenAI）生成；依 OpenAI 使用條款，輸出內容歸使用者所有。僅作設計參考，不直接放入遊戲。
@@ -118,3 +129,4 @@
 - 雕花木構件模型（`public/assets/models/corbel.glb` 牛腿、`queti.glb` 雀替）：`tools/blender/ornaments.py` 以程序生成輪廓與卷草紋浮雕（`tools/blender/carving.py`），在 Blender 中建高模（約 30–55 萬面），烘焙到 200–260 三角形的低模；木紋、積塵、磨損由程序材質產生，不使用外部素材。
 - 青石板路面（`public/assets/tex/paving_*.ktx2`）：`tools/assets/build-paving.mjs` 以程序生成錯縫石板、接縫苔蘚與積水，石材顆粒取自上列 Poly Haven `granite_tile`（CC0）單塊石板內部。
 - 招牌與布料圖集（`public/assets/tex/signs_*.ktx2`、`cloth_albedo.ktx2`）：`tools/assets/build-signs.mjs` 依 `src/data/signage.json` 以程序生成木紋、漆面龜裂、金箔剝落、石材、布紋、藍印花布等質感，文字以上列 OFL 字型書寫。店號、對聯均為虛構或傳統吉祥語，不指涉任何真實商號。
+- T1 魔法格鬥原型（浮空島競技場、遠景浮空島、建築位置佔位、程序化夕陽天空、雙層 FBM 雲海、Q 版兜帽法師佔位模型）：全由 `src/arena/*` 與 `src/gameplay/player/MageAvatar.ts` 以程序幾何與 GLSL Shader 即時生成，不使用外部素材。

@@ -220,3 +220,56 @@ html, body {
 .bench-progress { position: absolute; right: 12px; bottom: 12px; font: 13px ui-monospace, Menlo, monospace; background: rgba(0, 0, 0, 0.6); padding: 6px 10px; border-radius: 4px; }
 
 .lil-gui.root { z-index: 30; }
+
+/* ───────── 遊戲 HUD（體力條與操作提示） ───────── */
+.hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  padding-bottom: 18px;
+  gap: 8px;
+  transition: opacity 0.25s var(--ease-out);
+}
+.hud.hidden { opacity: 0; }
+.hud-meters {
+  width: min(320px, 76vw);
+  display: grid;
+  gap: 4px;
+  background: rgba(16, 16, 24, 0.52);
+  padding: 8px 12px;
+  border: 1px solid rgba(201, 164, 92, 0.32);
+  border-radius: 4px;
+}
+.hud-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--paper-dim);
+}
+.hud-dash-status { color: #8cf4ff; }
+.hud-dash-status.cooling { color: #ffb36b; }
+.hud-bar {
+  height: 7px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.hud-bar-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #57c7ff, #8cf4ff);
+  transition: background-color 0.2s;
+}
+.hud-bar-fill.active { background: linear-gradient(90deg, #ffbe44, #ffe58a); }
+.hud-controls {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: rgba(242, 232, 213, 0.68);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}

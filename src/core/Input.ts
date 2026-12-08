@@ -3,7 +3,7 @@ import type { GameBus } from './Events';
 /** 遊戲動作（與實體按鍵解耦，方便日後改鍵） */
 export type Action =
   | 'moveForward' | 'moveBack' | 'moveLeft' | 'moveRight'
-  | 'sprint' | 'dodge' | 'light' | 'heavy'
+  | 'dash' | 'jump' | 'light' | 'heavy'
   | 'skill1' | 'skill2' | 'skill3' | 'skill4'
   | 'weapon1' | 'weapon2' | 'weapon3' | 'weaponNext' | 'weaponPrev'
   | 'lockOn' | 'pause';
@@ -14,8 +14,8 @@ const KEY_MAP: Readonly<Record<string, Action>> = {
   KeyS: 'moveBack', ArrowDown: 'moveBack',
   KeyA: 'moveLeft', ArrowLeft: 'moveLeft',
   KeyD: 'moveRight', ArrowRight: 'moveRight',
-  ShiftLeft: 'sprint', ShiftRight: 'sprint',
-  Space: 'dodge',
+  ShiftLeft: 'dash', ShiftRight: 'dash',
+  Space: 'jump',
   KeyJ: 'light', KeyK: 'heavy',
   KeyQ: 'skill1', KeyE: 'skill2', KeyR: 'skill3', KeyF: 'skill4',
   Digit1: 'weapon1', Digit2: 'weapon2', Digit3: 'weapon3',

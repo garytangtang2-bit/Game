@@ -22,8 +22,8 @@ interface MemoryInfo {
   usedJSHeapSize: number;
 }
 
-/** 效能預算（超過即標紅） */
-const BUDGET = { drawCalls: 200, triangles: 800_000, activeBodies: 200 } as const;
+/** 效能預算（超過即標紅：M1 中畫質 draw call < 150、三角形 < 30 萬） */
+const BUDGET = { drawCalls: 150, triangles: 300_000, activeBodies: 200 } as const;
 
 /**
  * 除錯面板：按 ` 開關，正式版預設隱藏。
@@ -73,7 +73,7 @@ export class DebugPanel {
       ['FPS', s.fps.toFixed(1), fpsCls],
       ['幀時間', `${s.frameMsAvg.toFixed(2)} ms（最大 ${s.frameMsMax.toFixed(1)}）`, ''],
       ['Draw calls', `${s.drawCalls} / ${BUDGET.drawCalls}`, cls(s.drawCalls, BUDGET.drawCalls)],
-      ['三角形', `${(s.triangles / 1000).toFixed(1)}k / 800k`, cls(s.triangles, BUDGET.triangles)],
+      ['三角形', `${(s.triangles / 1000).toFixed(1)}k / 300k`, cls(s.triangles, BUDGET.triangles)],
       ['活躍剛體', `${s.activeBodies} / ${BUDGET.activeBodies}（總 ${s.totalBodies}）`, cls(s.activeBodies, BUDGET.activeBodies)],
       ['幾何 / 貼圖', `${s.geometries} / ${s.textures}`, ''],
       ['渲染尺寸', `${s.width}×${s.height}`, ''],
