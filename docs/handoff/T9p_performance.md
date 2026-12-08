@@ -20,7 +20,7 @@ Budget: medium ≤ 900k triangles and ≤ 250 draw calls in combat; frame ≤ 20
 3. Keep all public APIs. Low preset must be clearly cheaper than medium.
 
 ## Ownership
-You may edit any file under src/ for performance changes EXCEPT src/vfx/lib/** and src/objects/lib/** (vendor code — wrap/configure, never edit) and except src/arena/sky/**, src/arena/CloudSea.ts, src/arena/SunsetSky.ts while another agent is still working there (check `git status`; if assets-src/dev/agy/T9b1r2_report_final.md exists and ends with T9B1R2-DONE you may edit them). Never revert other people's changes. `npm.cmd run typecheck` and `npm.cmd run build` must pass. Never git commit or push. Do not download anything.
+You may edit any file under src/ for performance changes EXCEPT src/vfx/lib/** and src/objects/lib/** (vendor code — wrap/configure, never edit) and except src/arena/sky/**, src/arena/CloudSea.ts, src/arena/SunsetSky.ts while another agent is still working there (check `git status`; if assets-src/dev/agy/T9b1r2_report_final.md exists and ends with T9B1R2-DONE you may edit them). Another agent (task T9g) is working in parallel on src/gameplay/opponent/**, src/skills/BasicAttackSystem.ts, src/skills/AimRaycaster.ts, src/skills/SkillManager.ts and src/ui/** — do not edit those files. Never revert other people's changes. `npm.cmd run typecheck` and `npm.cmd run build` must pass. Never git commit or push. Do not download anything.
 
 ## Done when
 Report in Traditional Chinese to assets-src/dev/agy/T9p_report.md with the before/after tables. Last line: T9P-DONE
