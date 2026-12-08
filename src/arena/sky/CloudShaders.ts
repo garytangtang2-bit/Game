@@ -278,19 +278,20 @@ void main() {
     float microCrevice = clamp(lowRidge * 0.72 + fineWisp * 0.28 + (litStep - lowRidge) * 1.05 * detailLod, 0.0, 1.0);
   #endif
 
-  // 1) 邊緣柔化：輪廓處以噪聲侵蝕＋微抖色散開，打破硬球與膠質感；島嶼交界做軟交界淡出
+  // 1) T11a 順滑邊緣柔化：改以純 3D 空間噪聲自然侵蝕（參考 meteor-strike.js toonCloudFrag），
+  //    徹底移除近景螢幕抖色（screenDither）discard，外緣柔散改由真半透明 CLOUD_HALO 外殼承接
   float ndotv = abs(dot(N, V));
   float dither = screenDither(gl_FragCoord.xy);
   float clearMask = islandSoftMask(vWorldPos, 9.5);
-  float edgeThin = pow(max(1.0 - ndotv, 0.0), 1.65);
-  float rimSoftFade = smoothstep(0.06, 0.36, ndotv + (formField - 0.45) * 0.48);
-  float dissolve = baseErosion * (0.22 + 0.85 * edgeThin) + edgeThin * 0.34 + (1.0 - clearMask) * 0.92;
-  if (dissolve > 0.04 && formField + (dither - 0.5) * 0.14 < dissolve) discard;
-
+  float edgeThin = pow(max(1.0 - ndotv, 0.0), 1.85);
   float farMask = 1.0 - smoothstep(maxFadeDist * 0.80, maxFadeDist, camDist);
-  float nearMask = smoothstep(6.5, 14.5, camDist);
-  float softAlphaMask = clamp(farMask * nearMask * mix(0.62, 1.0, rimSoftFade) * smoothstep(0.05, 0.65, clearMask + (formField - 0.5) * 0.35), 0.0, 1.0);
-  if (softAlphaMask < 0.992 && dither > softAlphaMask) discard;
+  float nearMask = smoothstep(6.0, 13.5, camDist);
+  float dissolve = baseErosion * (0.20 + 0.78 * edgeThin)
+    + edgeThin * 0.24
+    + (1.0 - clearMask) * 0.90
+    + (1.0 - nearMask) * 0.88
+    + (1.0 - farMask) * 0.92;
+  if (dissolve > 0.04 && formField < dissolve) discard;
 
   // 真實太陽方向（sunDiscDirection）受光＋柔和天光包裹，令暗面維持通透淡紫而非死黑
   vec3 Ltop = normalize(L + vec3(0.0, 0.34, 0.0));
@@ -341,10 +342,10 @@ void main() {
   vec3 rimGlow = pinkGoldRim * rimMask * (0.85 + 0.52 * warmth) * (0.75 + 0.35 * formField);
   col += (vec3(1.0) - col) * (vec3(1.0) - exp(-rimGlow));
 
-  // 雲緣輕度空氣提亮（取代硬黑紫墨邊，令邊緣散開融入霧氣）
-  float airHalo = smoothstep(0.32, 0.92, pow(max(1.0 - ndotv, 0.0001), 1.85)) * (0.45 + 0.55 * formField);
+  // 雲緣輕度空氣提亮（配合真半透明 CLOUD_HALO 外殼，令輪廓順滑融入霧氣無網點）
+  float airHalo = smoothstep(0.26, 0.90, pow(max(1.0 - ndotv, 0.0001), 1.75)) * (0.48 + 0.52 * formField);
   vec3 skyTarget = sunsetAerialColor(-V, L, uFogColor);
-  col = mix(col, mix(skyTarget, pinkGoldRim, sunSide * 0.48), airHalo * 0.34);
+  col = mix(col, mix(skyTarget, pinkGoldRim, sunSide * 0.48), airHalo * 0.42);
   if (!gl_FrontFacing) col *= 0.86;
 
   // 3) 近、中、遠三層大氣層次（近層清晰蓬鬆 → 中層暖粉薄霧 → 遠層柔和融入天色）
@@ -431,11 +432,11 @@ void main() {
   vec3 L = normalize(uSunDir);
   vec3 N = normalize(vNormalW);
 
-  // 極遠邊緣（430..550 m）不透明螢幕空間抖色融入地平線，近中景完全實心
+  // 極遠邊緣（450..555 m）以大氣天色平滑融合並於最外緣裁切，無螢幕抖色網點
   float radial = length(vWorldPos.xz);
-  float farMask = 1.0 - smoothstep(430.0, 550.0, radial);
+  float farMask = 1.0 - smoothstep(450.0, 555.0, radial);
   float dither = screenDither(gl_FragCoord.xy);
-  if (farMask < 0.995 && dither > farMask) discard;
+  if (farMask < 0.015) discard;
 
   // 片元雙層滾動雲浪場＋高頻捲邊＋沿太陽方向斜率差分，雕出蓬鬆雲枕細節
   float detailLod = 1.0 - smoothstep(115.0, 350.0, camDist);

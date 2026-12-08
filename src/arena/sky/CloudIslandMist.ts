@@ -3,14 +3,15 @@ import {
 } from 'three';
 import type { QualityLevel } from '../../render/Quality';
 import type { CloudTuning } from '../tuning';
+import { computeSetpieceSectorClearance } from './CloudClusterData';
 import { CLOUD_MIST_FRAG, CLOUD_MIST_VERT } from './CloudSoftShaders';
 
-/** 建立合併多層近島薄霧環幾何（單一 draw call，貼合主島懸崖外緣與拱橋下方） */
+/** 建立合併多層近島薄霧環幾何（單一 draw call，貼合主島懸崖外緣並於瀑布／石橋扇區下壓） */
 function createIslandMistGeometry(): BufferGeometry {
-  const rings: readonly { rIn: number; rOut: number; y: number; segs: number }[] = [
-    { rIn: 31, rOut: 64, y: -4.6, segs: 48 },
-    { rIn: 28, rOut: 78, y: -8.8, segs: 48 },
-    { rIn: 36, rOut: 96, y: -12.8, segs: 48 },
+  const rings: readonly { rIn: number; rOut: number; y: number; dip: number; segs: number }[] = [
+    { rIn: 31, rOut: 64, y: -4.6, dip: 4.0, segs: 48 },
+    { rIn: 28, rOut: 78, y: -8.8, dip: 1.6, segs: 48 },
+    { rIn: 36, rOut: 96, y: -12.8, dip: 0.0, segs: 48 },
   ];
 
   const positions: number[] = [];
@@ -29,9 +30,12 @@ function createIslandMistGeometry(): BufferGeometry {
       const cliffPerturb = Math.cos(a * 4) * 2.1 + Math.sin(a * 3 + 0.5) * 1.4;
       const ri = ring.rIn + cliffPerturb;
       const ro = ring.rOut + cliffPerturb * 0.6;
-      positions.push(ca * ri, ring.y, sa * ri);
+      // 瀑布與石橋扇區內將薄霧壓低至崖唇以下 ≥ 8 m，其他方位保留原本霧層高度
+      const clear = computeSetpieceSectorClearance(a > Math.PI ? a - Math.PI * 2 : a);
+      const yEff = ring.y - ring.dip * clear;
+      positions.push(ca * ri, yEff, sa * ri);
       uvs.push(u, 0);
-      positions.push(ca * ro, ring.y - 1.2, sa * ro);
+      positions.push(ca * ro, yEff - 1.2, sa * ro);
       uvs.push(u, 1);
     }
     for (let i = 0; i < n; i++) {

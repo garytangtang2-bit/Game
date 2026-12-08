@@ -60,10 +60,10 @@ const CLIFF_FRAG_COLOR = /* glsl */ `
   // 垂直水漬與風化暗斑
   float stain = rkNoise(vec3(wp.x * 0.42, wp.y * 0.08, wp.z * 0.42));
 
-  // T10a：將偏深藍岩壁底色校準至暖灰淡紫石色（亮面 ~#a8949a、暗面 ~#4a3d55）
+  // T11a：將岩壁底色校準至低飽和暖灰微帶淡紫（抵消紫調環境光疊加，與塔身屬同一石系）
   float rockPatch = rkNoise(wp * 0.32 + vec3(4.2, 1.7, 9.1));
-  vec3 targetStone = mix(vec3(0.58, 0.50, 0.56), vec3(0.70, 0.62, 0.64), rockPatch);
-  vec3 rockRgb = mix(diffuseColor.rgb, targetStone, 0.52);
+  vec3 targetStone = mix(vec3(0.46, 0.44, 0.43), vec3(0.58, 0.55, 0.52), rockPatch);
+  vec3 rockRgb = mix(diffuseColor.rgb, targetStone, 0.58);
   rockRgb *= 0.92 + 0.15 * grain + 0.06 * (fine - 0.5);
   rockRgb *= 0.93 + 0.08 * strataBand;
   rockRgb *= mix(1.0, 0.82, smoothstep(0.58, 0.85, stain));
@@ -102,10 +102,10 @@ const CLIFF_FRAG_RIM = /* glsl */ `
   float topMask = smoothstep(-32.0, -2.0, vRockWorldPos.y);
   // 夕陽暖金輪廓光（於線性光照階段加入，受色調映射與遠距霧自然衰減）
   totalEmissiveRadiance += uRimColor * fresnel * sunWrap * topMask * 0.28;
-  // T10a 暗面暖紫灰反彈補光（消除岩石背光面深藍膠感，亮面自然衰減為 0）
+  // T11a 暗面低飽和暖灰反彈補光（抵消冷紫天光令岩石過紫，暗面落於 #4a3d55 暖灰淡紫帶）
   float shadowSide = 1.0 - smoothstep(-0.18, 0.48, dot(wn, sDir));
-  vec3 rockBounce = mix(vec3(0.24, 0.18, 0.23), vec3(0.22, 0.19, 0.28), wn.y * 0.5 + 0.5);
-  totalEmissiveRadiance += diffuseColor.rgb * rockBounce * shadowSide * 0.32;
+  vec3 rockBounce = mix(vec3(0.22, 0.21, 0.19), vec3(0.20, 0.19, 0.21), wn.y * 0.5 + 0.5);
+  totalEmissiveRadiance += diffuseColor.rgb * rockBounce * shadowSide * 0.28;
 }
 `;
 
@@ -252,18 +252,21 @@ const UST_FRAG_COLOR = /* glsl */ `
   float camDist = length(cameraPosition - wp);
   float detailLod = 1.0 - smoothstep(16.0, 62.0, camDist);
 
-  // 1) 暖灰淡紫石色校準＋逐件 hash 色差（保留原有苔綠飾面不洗白）
+  // 1) T11a 低飽和暖灰石色校準＋逐件 hash 色差（先將偏紫底色去飽和，再混入暖灰石色以抵消紫調天光）
   vec3 cell = floor(vUstInstId * 0.9 + vec3(0.5));
   float ih1 = ustHash(cell + vec3(3.1, 7.9, 5.3));
   float ih2 = ustHash(cell + vec3(13.7, 2.9, 11.1));
   float grain = ustNoise(wp * 2.1) * 0.65 + ustNoise(wp * 6.0) * 0.35;
   float fine = mix(0.5, ustNoise(wp * 13.0), detailLod);
   float patchN = ustNoise(wp * 0.45 + vec3(4.2, 1.7, 9.1));
-  vec3 warmStone = mix(vec3(0.59, 0.51, 0.55), vec3(0.72, 0.64, 0.63), patchN * 0.65 + ih1 * 0.35);
+  // 線性空間暖灰石基色（略提高 G、壓低 B 以中和場景紫調環境光，令暗面呈低飽和暖灰淡紫約 #4a3d55）
+  vec3 warmStone = mix(vec3(0.40, 0.39, 0.36), vec3(0.52, 0.50, 0.45), patchN * 0.65 + ih1 * 0.35);
   float isGreenAccent = smoothstep(0.04, 0.14, diffuseColor.g - diffuseColor.r);
-  float mixAmt = uUstParamsA.x * (1.0 - isGreenAccent * 0.65);
-  vec3 rgb = mix(diffuseColor.rgb, warmStone, mixAmt);
-  rgb *= (0.91 + ih2 * 0.16) * (0.93 + 0.14 * grain + 0.06 * (fine - 0.5));
+  float baseLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+  vec3 desatBase = mix(diffuseColor.rgb, vec3(baseLuma * 1.02, baseLuma * 1.00, baseLuma * 0.94), 0.72 * (1.0 - isGreenAccent));
+  float mixAmt = clamp(uUstParamsA.x + 0.18, 0.0, 0.78) * (1.0 - isGreenAccent * 0.70);
+  vec3 rgb = mix(desatBase, warmStone, mixAmt);
+  rgb *= (0.90 + ih2 * 0.16) * (0.93 + 0.14 * grain + 0.06 * (fine - 0.5));
 
   // 2) 深啡色岩縫與風化暗斑（取代冷深藍陰影縫）
   float strata = wp.y * 1.15 + sin(wp.x * 0.25 + wp.z * 0.21) * 0.9 + ustNoise(wp * 0.55) * 1.3;
@@ -305,11 +308,11 @@ const UST_FRAG_EMISSIVE = /* glsl */ `
   vec3 wnB = normalize(vUstWorldNorm);
   vec3 vdB = normalize(cameraPosition - vUstWorldPos);
   float ndl = dot(wnB, uUstKeyDir);
-  // 5) 暗面暖紫灰反彈補光（消除冷藍紫暗面，與塔身暗面 #3a3048–#4a3d55 統一）
+  // 5) 暗面暖灰反彈補光（去除偏紫增益，與塔身暗面屬同一暖灰微紫石材家族）
   float shadowSide = 1.0 - smoothstep(-0.18, 0.48, ndl);
   float hemiUp = wnB.y * 0.5 + 0.5;
-  vec3 bounceCol = mix(vec3(0.29, 0.21, 0.24), vec3(0.25, 0.20, 0.28), hemiUp);
-  totalEmissiveRadiance += diffuseColor.rgb * bounceCol * shadowSide * uUstParamsB.x;
+  vec3 bounceCol = mix(vec3(0.24, 0.22, 0.19), vec3(0.21, 0.20, 0.21), hemiUp);
+  totalEmissiveRadiance += diffuseColor.rgb * bounceCol * shadowSide * (uUstParamsB.x * 0.72);
   // 夕陽暖金邊緣光
   float fresnel = pow(1.0 - clamp(dot(wnB, vdB), 0.0, 1.0), 2.8);
   float sunWrap = smoothstep(-0.22, 0.62, ndl);

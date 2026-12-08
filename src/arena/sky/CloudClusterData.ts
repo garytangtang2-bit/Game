@@ -44,6 +44,36 @@ export interface TieredLobeSet {
   readonly counts: Readonly<Record<QualityLevel, number>>;
 }
 
+/** 瀑布（±12°）與石拱橋（±15°）方位避讓扇區（與 WaterfallData / BridgeConfig 對齊） */
+const SETPIECE_CLEAR_SECTORS: readonly { readonly angle: number; readonly halfSpan: number }[] = [
+  // 主島 5 條瀑布（每條 ±12° ≈ 0.210 rad）
+  { angle: -2.35, halfSpan: 0.210 }, // wf-main-nw
+  { angle: -0.78, halfSpan: 0.210 }, // wf-main-ne
+  { angle: -1.58, halfSpan: 0.210 }, // wf-main-n
+  { angle: 2.68, halfSpan: 0.210 },  // wf-main-sw
+  { angle: 0.40, halfSpan: 0.210 },  // wf-main-se
+  // 兩座多拱石橋／水道（每座 ±15° ≈ 0.262 rad，取橋軸中線角度）
+  { angle: -2.49, halfSpan: 0.262 }, // bridge-west-aqueduct
+  { angle: -0.63, halfSpan: 0.262 }, // bridge-east-viaduct
+];
+const CLEAR_FEATHER_RAD = 0.08;
+
+/** 計算指定方位角是否位於瀑布或石橋避讓扇區內（回傳 0..1，1 表示完全在扇區內） */
+export function computeSetpieceSectorClearance(angleRad: number): number {
+  let maxClear = 0;
+  for (const s of SETPIECE_CLEAR_SECTORS) {
+    let diff = Math.abs(angleRad - s.angle);
+    if (diff > Math.PI) diff = Math.PI * 2 - diff;
+    if (diff <= s.halfSpan) return 1;
+    if (diff < s.halfSpan + CLEAR_FEATHER_RAD) {
+      const t = 1 - (diff - s.halfSpan) / CLEAR_FEATHER_RAD;
+      const smooth = t * t * (3 - 2 * t);
+      if (smooth > maxClear) maxClear = smooth;
+    }
+  }
+  return maxClear;
+}
+
 /** 參考 meteor-strike.js 的 createMulberry32 確定性隨機種子產生器 */
 function createMulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -158,9 +188,25 @@ function pushCumulusCluster(
 
     const wx = cx + (lx * cosY - lz * sinY) * baseScale * 0.86;
     const wz = cz + (lx * sinY + lz * cosY) * baseScale * 0.86;
-    const wy = cy + ly * baseScale * (isTower ? 0.74 : 0.58);
+    let wy = cy + ly * baseScale * (isTower ? 0.74 : 0.58);
     const rH = baseScale * sizeK * (0.90 + rand() * 0.18);
-    const rV = baseScale * sizeK * aspectY;
+    let rV = baseScale * sizeK * aspectY;
+    const dispAmpVal = (isBase ? 0.42 : 0.48) + rand() * 0.14;
+
+    // 瀑布與石橋方位扇區內：將近島雲團頂部壓低至主島崖唇以下至少 6 m（頂 ≤ -7.2 m），
+    // 保留島底雲海包圍感但完全露出橋拱與瀑布水簾
+    const radialDist = Math.hypot(wx, wz);
+    if (radialDist < 130) {
+      const clear = computeSetpieceSectorClearance(Math.atan2(wz, wx));
+      if (clear > 0.001) {
+        rV *= 1 - 0.24 * clear * (radialDist < 95 ? 1 : 0.5);
+        const maxTopY = radialDist < 95 ? -7.2 : -7.2 + ((radialDist - 95) / 35) * 5.2;
+        const estTop = wy + rV * (1 + dispAmpVal * 0.55);
+        if (estTop > maxTopY) {
+          wy -= (estTop - maxTopY) * clear;
+        }
+      }
+    }
 
     // 假閉塞露出度：核心底部壓暗（0.28..0.48），外肩中度（0.62..0.80），頂冠最敞亮（0.86..1.0）
     const clusterOcc = isCrown
@@ -194,7 +240,7 @@ function pushCumulusCluster(
       seed: rand() * 96 + 1.5,
       driftAmp,
       phase: clusterPhase + (rand() - 0.5) * 0.18,
-      dispAmp: (isBase ? 0.42 : 0.48) + rand() * 0.14,
+      dispAmp: dispAmpVal,
       tier,
       maxFadeDist,
       clusterOcc: Math.max(0.15, Math.min(1, clusterOcc)),
@@ -359,22 +405,41 @@ export function buildCloudSeaBillows(sunDir?: { readonly x: number; readonly z: 
           minQuality = 'high';
         }
 
+        const lx = cx + Math.cos(subAng) * offR;
+        const lz = cz + Math.sin(subAng) * offR;
+        let ly = cy + yOff;
+        let finalSy = sy;
+        const billowDisp = (isBase ? 0.40 : 0.48) + rand() * 0.14;
+        // 瀑布與石橋扇區內：壓低近島翻湧波枕頂部至主島崖唇以下 ≥ 6 m（頂 ≤ -7.4 m）
+        const billowR = Math.hypot(lx, lz);
+        if (billowR < 115) {
+          const clear = computeSetpieceSectorClearance(Math.atan2(lz, lx));
+          if (clear > 0.001) {
+            finalSy *= 1 - 0.18 * clear * (billowR < 90 ? 1 : 0.5);
+            const maxTopY = billowR < 90 ? -7.4 : -7.4 + ((billowR - 90) / 25) * 3.4;
+            const estTop = ly + finalSy * (1 + billowDisp * 0.55);
+            if (estTop > maxTopY) {
+              ly -= (estTop - maxTopY) * clear;
+            }
+          }
+        }
+
         out.push({
-          x: cx + Math.cos(subAng) * offR,
-          y: cy + yOff,
-          z: cz + Math.sin(subAng) * offR,
+          x: lx,
+          y: ly,
+          z: lz,
           rx: (rand() - 0.5) * 0.20,
           ry: rand() * Math.PI * 2,
           rz: (rand() - 0.5) * 0.20,
           sx,
-          sy,
+          sy: finalSy,
           sz,
           warmth: Math.min(1, (isBase ? 0.32 : 0.48) + sunAlign * 0.48 + (rand() - 0.5) * 0.12),
           erosion: 0.0,
           seed: rand() * 140 + 2.0,
           driftAmp: belt.driftAmp,
           phase: cPhase + (rand() - 0.5) * 0.20,
-          dispAmp: (isBase ? 0.40 : 0.48) + rand() * 0.14,
+          dispAmp: billowDisp,
           tier: 0.0,
           maxFadeDist: 530,
           clusterOcc: isBase ? 0.38 + rand() * 0.16 : 0.78 + rand() * 0.20,

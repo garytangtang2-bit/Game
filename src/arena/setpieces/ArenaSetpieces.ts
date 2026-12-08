@@ -99,15 +99,16 @@ export class ArenaSetpieces {
     }
   }
 
-  /** 取得所有除錯巡覽點（主島中心玩家視角 → 全部瀑布 25–40 m 遠觀 → 全部石拱橋 30–36 m 遠觀） */
+  /** 取得所有除錯巡覽點（左前方戰鬥區玩家視角 → 全部瀑布 25–40 m 遠觀 → 全部石拱橋 30–36 m 遠觀） */
   getDebugStops(): SetpieceCameraStop[] {
-    const centerGround = sampleBaseIslandHeight(0, 0);
+    // 位於玩家出生點左前方開闊戰鬥區，避開 Boss 與北／西城牆，同時清晰望見西北多拱石橋與主島／衛星島大瀑布
+    const viewGround = sampleBaseIslandHeight(-14.5, -2.5);
     const playerStop: SetpieceCameraStop = {
       id: 'player-center-view',
       kind: 'player-view',
-      label: '玩家視角（主島中心望北／西北）',
-      camPos: new Vector3(0, Math.max(2.6, centerGround + 1.5), 0),
-      target: new Vector3(-18, -1.2, -32),
+      label: '玩家視角（左前方戰鬥區望西北石橋與大瀑布）',
+      camPos: new Vector3(-14.5, Math.max(3.6, viewGround + 2.8), -2.5),
+      target: new Vector3(-31.0, -2.6, -24.5),
     };
     return [playerStop, ...this.waterfalls.getDebugTargets(), ...this.bridges.getDebugTargets()];
   }

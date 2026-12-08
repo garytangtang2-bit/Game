@@ -103,12 +103,12 @@ void main() {
   float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
   float fresnelShell = smoothstep(0.02, 0.28, ndotv) * pow(1.0 - ndotv, 1.45);
 
-  // 島嶼與地形軟交界淡出（soft-particle intersection fade）與遠近距離柔化
+  // 島嶼與地形軟交界淡出（soft-particle intersection fade）與遠近距離柔化（真半透明柔邊，無抖色網點）
   float islandFade = islandSoftMask(vWorldPos, 11.5);
-  float nearFade = smoothstep(9.0, 20.0, camDist);
+  float nearFade = smoothstep(8.0, 18.0, camDist);
   float farFade = 1.0 - smoothstep(maxFadeDist * 0.55, maxFadeDist * 0.92, camDist);
-  float alpha = fresnelShell * fluff * islandFade * nearFade * farFade * 0.42 * uGlobalOpacity;
-  if (alpha < 0.012) discard;
+  float alpha = fresnelShell * fluff * islandFade * nearFade * farFade * 0.50 * uGlobalOpacity;
+  if (alpha < 0.01) discard;
 
   float ndl = dot(N, L);
   float sunSide = smoothstep(-0.30, 0.65, ndl + 0.16);
@@ -124,7 +124,7 @@ void main() {
   float aerial = smoothstep(100.0, 320.0, camDist);
   col = mix(col, skyTarget, aerial * 0.58);
   col = (vec3(1.0) - exp(-col * 1.20)) * 0.78;
-  gl_FragColor = vec4(max(col, vec3(0.0)), clamp(alpha, 0.0, 0.55));
+  gl_FragColor = vec4(max(col, vec3(0.0)), clamp(alpha, 0.0, 0.62));
 }
 `;
 
