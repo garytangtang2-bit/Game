@@ -496,7 +496,7 @@
   "neck": {
    "from": "neck_01",
    "to": "Head",
-   "radius": 0.0618
+   "radius": 0.0628
   },
   "upper_back": {
    "from": "spine_03",
@@ -511,7 +511,7 @@
     0.0703,
     0.008
    ],
-   "radius": 0.0989
+   "radius": 0.0986
   },
   "lower_back": {
    "from": "pelvis",
@@ -526,17 +526,17 @@
     0.0003,
     0.012
    ],
-   "radius": 0.1297
+   "radius": 0.1171
   },
   "shoulder_l": {
    "from": "clavicle_l",
    "to": "upperarm_l",
-   "radius": 0.0801
+   "radius": 0.0812
   },
   "shoulder_r": {
    "from": "clavicle_r",
    "to": "upperarm_r",
-   "radius": 0.0799
+   "radius": 0.0812
   }
  },
  "locomotion": {

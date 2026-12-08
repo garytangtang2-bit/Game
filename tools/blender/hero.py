@@ -27,10 +27,10 @@ import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 from mathutils import Matrix, Quaternion, Vector  # noqa: E402
 
+import accents  # noqa: E402
 import attire  # noqa: E402
 import eyes as eyemod  # noqa: E402
 import fabric  # noqa: E402
-import garment  # noqa: E402
 import gauze  # noqa: E402
 import hair  # noqa: E402
 import kit  # noqa: E402
@@ -38,7 +38,6 @@ import mhdata  # noqa: E402
 import rigging  # noqa: E402
 import skin  # noqa: E402
 import skirt  # noqa: E402
-import trims  # noqa: E402
 
 UAL = kit.ROOT / 'assets-src' / 'ual' / 'UAL1_Standard.glb'
 OUT = kit.OUT / 'hero'
@@ -634,7 +633,7 @@ def render_poses(arm: bpy.types.Object, meshes: list[bpy.types.Object],
 # 材質底色（線性）；大部分網格會再套用正式程序化貼圖
 COLORS = {
     'Skin': (0.80, 0.60, 0.50), 'Eye': (0.9, 0.9, 0.9), 'InnerSkirt': (0.86, 0.81, 0.77),
-    'Gauze': (0.92, 0.90, 0.87), 'Collar': (0.05, 0.09, 0.2), 'Sash': (0.42, 0.05, 0.04),
+    'Gauze': (0.92, 0.90, 0.87),
     'Boots': (0.84, 0.80, 0.73), 'Hairpin': (0.84, 0.88, 0.83), 'HairRibbon': hair.RIBBON_LINEAR,
 }
 
@@ -721,24 +720,6 @@ def boots_textures() -> dict[str, Path]:
     if all(p.exists() for p in paths.values()):
         return paths
     return fabric.texture_boots(d)
-
-
-def trim_textures(sash: bpy.types.Object) -> dict[str, dict[str, Path]]:
-    """交領、腰封貼圖；腰封以實際周長換算，菱格才不會被拉長"""
-    P = np.array([v.co for v in sash.data.vertices])
-    mid = P[np.abs(P[:, 2] - np.median(P[:, 2])) < 0.004]
-    cy = float(mid[:, 1].mean())
-    ang = np.arctan2(mid[:, 0], -(mid[:, 1] - cy))
-    ring = mid[np.argsort(ang)]
-    circ = float(np.linalg.norm(np.diff(np.vstack([ring, ring[:1]]), axis=0), axis=1).sum())
-    key = hashlib.sha1((inspect.getsource(trims) + f'{circ:.3f}').encode()).hexdigest()[:12]
-    d = OUT / 'tex' / f'trims_{key}'
-    names = {'Collar': 'collar', 'Sash': 'sash'}
-    paths = {n: {k: d / f'{f}_{k}.png' for k in ('albedo', 'normal', 'arm')} for n, f in names.items()}
-    if all(p.exists() for t in paths.values() for p in t.values()):
-        return paths
-    print(f'  交領、腰封貼圖（腰圍 {circ:.3f} m）')
-    return trims.build(d, circ)
 
 
 def _gltf_output_group() -> bpy.types.NodeTree:
@@ -873,48 +854,53 @@ def _join_objects(primary: bpy.types.Object, others: list[bpy.types.Object], nam
     return primary
 
 
-def _build_sash_for_gauze(gz: bpy.types.Object, gauze_res: gauze.GauzeResult,
-                          shape: skirt.SkirtShape) -> bpy.types.Object:
+def _gauze_torso_proxy(gz: bpy.types.Object, gauze_res: gauze.GauzeResult) -> bpy.types.Object:
     """
-    腰封包住外紗腰部（含 3 層紗擺最外層與上身腰緣，排除垂落廣袖）：
-    建立只含「最外層紗擺（layer 3）＋外紗上身腰段（|px|<0.25）」的量度代理，
-    讓 attire.sash 由腰中心向外射線直接命中真正最外層，再推出任何靠近外紗的頂點。
+    外紗量度代理：外紗上身軀幹（排除 |px| ≥ 0.25 嘅垂落廣袖）＋ 3 層紗擺。
+    accents.py 嘅 _Ctx 只可以靠頂點群排除手臂，但呢個時候外紗未有權重；
+    如果直接用成件外紗，A 字姿勢下腋底嘅廣袖會將腰封上緣同交領頂出去。
     """
-    z0 = shape.z_top - 0.045
-    z1 = shape.z_top + 0.045
-    cy = float(shape.center(shape.z_top))
-
-    Pg = np.array([v.co for v in gz.data.vertices], dtype=np.float64)
     fl = gauze_res.face_layer
     pat = gauze_res.pattern
-    verts: list[tuple[float, float, float]] = []
-    faces: list[list[int]] = []
-
-    def add_filtered(obj: bpy.types.Object, keep_poly) -> None:
-        off = len(verts)
-        verts.extend(tuple(v.co) for v in obj.data.vertices)
-        for fi, poly in enumerate(obj.data.polygons):
-            if keep_poly(fi, poly):
-                faces.append([vi + off for vi in poly.vertices])
-
-    # 1) 外紗最外短層（layer 3）與上身軀幹（排除 |px| >= 0.25 的廣袖）
-    # 不加入更靠內的內裙，免前中開襟極窄縫處把腰封吸凹進去而露出外紗前緣
-    add_filtered(gz, lambda fi, p: (
-        int(fl[fi]) == 3
-        or (int(fl[fi]) == 0 and max(abs(float(pat[v, 0])) for v in p.vertices) < 0.25
-            and min(float(Pg[v, 2]) for v in p.vertices) >= shape.z_top - 0.015)
-    ))
-
-    me = bpy.data.meshes.new('_SashProxy')
-    me.from_pydata(verts, [], faces)
+    keep = [list(p.vertices) for fi, p in enumerate(gz.data.polygons)
+            if int(fl[fi]) != 0 or max(abs(float(pat[v, 0])) for v in p.vertices) < 0.25]
+    me = bpy.data.meshes.new('_GauzeTorsoProxy')
+    me.from_pydata([tuple(v.co) for v in gz.data.vertices], [], keep)
     me.update()
-    proxy = kit.link(bpy.data.objects.new('_SashProxy', me))
-    sash = attire.sash(proxy, z0=z0, z1=z1, cy=cy)
+    return kit.link(bpy.data.objects.new('_GauzeTorsoProxy', me))
+
+
+def build_trim(body: bpy.types.Object, bodice: bpy.types.Object, inner_sk: bpy.types.Object,
+               gz: bpy.types.Object, gauze_res: gauze.GauzeResult) -> dict[str, bpy.types.Object]:
+    """
+    R4b：交領、腰封、結＋兩條長帶、玉佩流蘇（accents.py，按設定圖實測位置）。
+    under = 身體、中衣、內裙、外紗（去廣袖代理），外紗已係真實表面，所以 gauze_gap = 0（只留 3 mm 最小間距）。
+    回傳四件零件（未合併）：權重要逐件計好先合併成 HeroTrim。
+    """
+    proxy = _gauze_torso_proxy(gz, gauze_res)
+    under = [body, bodice, inner_sk, proxy]
+    sash, sash_meta = accents.build_sash(under, gauze_gap=0.0)
+    collar, _ = accents.build_collar(under, sash_meta, gauze_gap=0.0)
+    bow, bow_meta = accents.build_bow(under, sash_meta, gauze_gap=0.0)
+    jade, _ = accents.build_jade(under, bow_meta)
+    me = proxy.data
     bpy.data.objects.remove(proxy)
     bpy.data.meshes.remove(me)
-    # 額外確保腰封每個頂點（含上下收邊）都比外紗腰部與 3 層紗擺靠外至少 5 mm，徹底杜絕前中露白縫
-    gauze._push_out_near(sash, gz, 0.005, reach=0.05)
-    return sash
+    # 交領貼喺外紗上身之上：再確保離真實外紗 ≥ 3 mm（防被半透明紗遮灰）
+    gauze._push_out_near(collar, gz, 0.003, reach=0.04)
+    return {'collar': collar, 'sash': sash, 'bow': bow, 'jade': jade}
+
+
+def hanging_weights(P: np.ndarray, body: bpy.types.Object, bw: rigging.Weights, sk_P: np.ndarray,
+                    W_sk: rigging.Weights, z_top: float) -> rigging.Weights:
+    """
+    長帶、玉佩流蘇嘅權重：結附近跟軀幹，向下逐漸改跟最近嘅內裙點（用內裙同一組裙鏈）。
+    咁長帶會同裙一齊擺，永遠留喺裙面外面，唔會因為各自嘅彈簧而互相穿插。
+    """
+    base = rigging.transfer(P, body, bw)
+    skw = rigging.nearest_weights(sk_P, W_sk, P)
+    return [rigging.mix(base[i], skw[i], float(kit.smoothstep(z_top + 0.02, z_top - 0.10, float(p[2]))))
+            for i, p in enumerate(P)]
 
 
 def _clothing_torso_tree(objs: list[bpy.types.Object], x_lim: float = 0.22):
@@ -1103,16 +1089,12 @@ def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
     for p in gz.data.polygons:
         p.use_smooth = True
 
-    # 交領跟外紗上身表面（利用外紗未規整前的 2D 紙樣 UV，並推到外紗之上防被紗遮灰）
     spr = gauze.resolve(gauze.GauzeSpec(), shape.smoothed())
-    surf = garment.Surface(gz)
-    collar = attire.collar(surf, spr)
-    gauze._push_out_near(collar, gz, 0.003, reach=0.04)
-    # 腰封包住外紗腰部（最外層紗擺 + 上身腰緣）
-    sash = _build_sash_for_gauze(gz, gauze_res, shape)
+    # R4b：交領、腰封、結＋長帶、玉佩流蘇（accents.py），權重計好之後先合併成 HeroTrim
+    trim_parts = build_trim(body, bodice, inner_sk, gz, gauze_res)
     boots = attire.boots(body)
     fabric.layout_boots_uv(boots)
-    print('  衣飾：內裙、中衣、白長褲、外紗、交領、腰封、象牙白靴')
+    print('  衣飾：內裙、中衣、白長褲、外紗、交領、腰封、結＋長帶、玉佩流蘇、象牙白靴')
 
     # 貼圖 UV 規整與程序化貼圖（有快取）
     fabric.layout_inner_uvs(inner_sk, bodice, shorts, shape)
@@ -1125,44 +1107,57 @@ def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
     bw = rigging.body_weights(body)
     outfit_chains = rigging.add_outfit_chains(arm, shape, gauze_res)
     pts = lambda o: np.array([v.co for v in o.data.vertices], dtype=np.float64)  # noqa: E731
-    rigging.apply(inner_sk, rigging.inner_skirt_weights(inner_sk, shape, body, bw, outfit_chains))
+    W_sk = rigging.inner_skirt_weights(inner_sk, shape, body, bw, outfit_chains)
+    rigging.apply(inner_sk, W_sk)
+    sk_P = pts(inner_sk)
     rigging.apply(bodice, rigging.transfer(pts(bodice), body, bw))
     rigging.apply(shorts, rigging.transfer(pts(shorts), body, bw))
     inner_skirt = _join_objects(inner_sk, [bodice, shorts], 'InnerSkirt')
 
     W_gauze = rigging.gauze_weights(gauze_res, shape, body, bw, arm, outfit_chains)
     rigging.apply(gz, W_gauze)
-    rigging.apply(collar, rigging.nearest_weights(pts(gz), W_gauze, pts(collar)))
-    rigging.apply(sash, rigging.transfer(pts(sash), body, bw))
+    # HeroTrim：交領跟外紗、腰封跟軀幹、長帶同玉佩由軀幹漸變到跟內裙；按 merge_trim 合併次序串接權重
+    tp = trim_parts
+    W_trim = (rigging.nearest_weights(pts(gz), W_gauze, pts(tp['collar']))
+              + rigging.transfer(pts(tp['sash']), body, bw)
+              + hanging_weights(pts(tp['bow']), body, bw, sk_P, W_sk, float(shape.z_top))
+              + hanging_weights(pts(tp['jade']), body, bw, sk_P, W_sk, float(shape.z_top)))
+    trim = accents.merge_trim([tp['collar'], tp['sash'], tp['bow'], tp['jade']], name='HeroTrim')
+    assert len(trim.data.vertices) == len(W_trim), 'HeroTrim 頂點數同權重數唔一致'
+    rigging.apply(trim, W_trim)
     rigging.apply(boots, rigging.transfer(pts(boots), body, bw))
 
-    garments = [inner_skirt, gz, collar, sash, boots]
+    garments = [inner_skirt, gz, trim, boots]
     for o in garments:
         rigging.bind(o, arm)
 
     # 1b：先將後髮、鬢髮、紅髮帶尾推到外紗／交領／腰封外面，再建頭髮彈簧鏈與權重
-    push_hair_outside_clothing(hair_objs, [gz, collar, sash, inner_skirt], gz, shape)
+    push_hair_outside_clothing(hair_objs, [gz, trim, inner_skirt], gz, shape)
     hair_chains = rigging.add_hair_chains(arm, hair_objs)
     rigging.apply_hair_weights(hair_objs, hair_chains)
     all_chains = {**outfit_chains, **hair_chains}
 
     # cull_body：只用不透明衣物作遮擋物（外紗半透明不可遮擋；頭、頸、手臂、手一律保留）
-    n = cull_body(body, [inner_skirt, collar, sash, boots])
+    n = cull_body(body, [inner_skirt, trim, boots])
     n_new = sum(len(c['bones']) for c in outfit_chains.values())
     n_hair = sum(len(c['bones']) for c in hair_chains.values())
     print(f'  權重完成；鏈骨 {n_new + n_hair} 根（新衣物 {n_new} 根：裙/紗尖/袖；頭髮 {n_hair} 根）；刪去被遮住的身體面 {n} 個')
 
     # ── 材質 ──
-    for o, m in ((body, 'Skin'), (inner_skirt, 'InnerSkirt'), (gz, 'Gauze'), (collar, 'Collar'), (sash, 'Sash'),
+    for o, m in ((body, 'Skin'), (inner_skirt, 'InnerSkirt'), (gz, 'Gauze'),
                  (boots, 'Boots'), *((e, 'Eye') for e in eyes)):
         o.name = m if m != 'Eye' else o.name
         material(o, m)
     textured_material(inner_skirt, 'InnerSkirt', inner_tex, sheen=0.25, double_sided=True, alpha=False)
     textured_material(gz, 'Gauze', gauze_tex, sheen=0.15, double_sided=True, alpha=True)
     textured_material(boots, 'Boots', boots_tex, sheen=0.12, double_sided=False, alpha=False)
-    for o, (name, t) in zip((collar, sash), trim_textures(sash).items()):
-        textured_material(o, name, t, sheen=0.3 if name == 'Collar' else 0.15)
-    sk, ey, lash = face_textures(body, arm, info, eyes, [collar, inner_skirt, sash], str(gauze_res.meta.get('key', '')))
+    atlas = accents.build_atlas()
+    textured_material(trim, 'HeroTrim', {k: atlas['paths'][k] for k in ('albedo', 'normal', 'arm')},
+                      sheen=0.2, double_sided=True)
+    # 臉／頸皮膚貼圖嘅 AO 受衣領遮擋影響：快取鍵加入 accents.py 原始碼，換領就會重焗
+    trim_key = hashlib.sha1(inspect.getsource(accents).encode()).hexdigest()[:8]
+    sk, ey, lash = face_textures(body, arm, info, eyes, [trim, inner_skirt],
+                                 f"{gauze_res.meta.get('key', '')}|trim:{trim_key}")
     textured_material(body, 'Skin', sk, double_sided=False)
     textured_material(eyes, 'Eye', ey, double_sided=False)
     textured_material(lashes, 'Lash', {'albedo': lash}, alpha=True)
