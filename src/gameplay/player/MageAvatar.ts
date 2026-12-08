@@ -100,10 +100,10 @@ export class MageAvatar {
     this.anim = new CharacterAnimController(model, gltf.animations);
   }
 
-  /** 預留施法 API：於出招幀（CAST_RELEASE_RATIO）resolve */
-  cast(kind: CastKind): Promise<void> {
+  /** 預留施法 API：於出招幀（或 maxReleaseSec 上限）resolve */
+  cast(kind: CastKind, maxReleaseSec?: number): Promise<void> {
     if (!this.anim) return Promise.resolve();
-    return this.anim.cast(kind);
+    return this.anim.cast(kind, maxReleaseSec);
   }
 
   /** 更新左右手裝備元素對應的魔光顏色 */

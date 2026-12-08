@@ -1,87 +1,124 @@
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, InstancedBufferAttribute, InstancedMesh,
-  LineBasicMaterial, LineSegments, Matrix4, Mesh, PlaneGeometry, Quaternion, Vector3,
+  BufferAttribute, BufferGeometry, InstancedBufferAttribute, InstancedMesh,
+  Matrix4, Mesh, PlaneGeometry, Quaternion, Vector3,
 } from 'three';
 import { sampleIslandHeight } from '../arena/islandGeo';
-import { createChainBoltMaterial, createElectricDecalMaterial } from './LightningShaders';
+import {
+  createBranchRibbonMaterial, createChainBoltMaterial, createElectricDecalMaterial,
+} from './LightningImpactShaders';
 
-const MAX_BRANCH_SEGS = 220;
+const MAX_BRANCH_SEGS = 240; // 最多同時 3 條龍 × 8–10 條分支 × 6–8 段
+const B_VERTS = 4; // 每段一個面向鏡頭的 Billboard 四邊形（4 頂點、2 三角形）
+const B_INDICES = 6;
 
 /**
- * 雷龍身周細分支閃電池（單一 LineSegments = 1 draw call，零每幀 GC）：
- * 每幀由活躍龍身隨機重生折線閃電分支。
+ * 雷龍身周游動閃電分支 Billboard 帶池（單一 Mesh = 1 draw call，零每幀 GC）：
+ * 取代 1 px LineSegments，每段以面向鏡頭且具真實寬度的發光帶繪製。
  */
-export class DragonBranchLines {
-  readonly lines: LineSegments;
-  private readonly positions = new Float32Array(MAX_BRANCH_SEGS * 2 * 3);
-  private readonly mat: LineBasicMaterial;
+export class DragonBranchRibbons {
+  readonly mesh: Mesh;
+  private readonly positions = new Float32Array(MAX_BRANCH_SEGS * B_VERTS * 3);
+  private readonly alphas = new Float32Array(MAX_BRANCH_SEGS * B_VERTS);
+  private readonly mat = createBranchRibbonMaterial();
   private segCursor = 0;
+  private readonly segDir = new Vector3();
+  private readonly viewDir = new Vector3();
+  private readonly right = new Vector3();
 
   constructor() {
+    const uvs = new Float32Array(MAX_BRANCH_SEGS * B_VERTS * 2);
+    const indices = new Uint16Array(MAX_BRANCH_SEGS * B_INDICES);
+    for (let s = 0; s < MAX_BRANCH_SEGS; s++) {
+      const vb = s * B_VERTS;
+      const uo = vb * 2;
+      uvs[uo] = 0; uvs[uo + 1] = 0; uvs[uo + 2] = 0; uvs[uo + 3] = 1;
+      uvs[uo + 4] = 1; uvs[uo + 5] = 0; uvs[uo + 6] = 1; uvs[uo + 7] = 1;
+      const io = s * B_INDICES;
+      indices[io] = vb; indices[io + 1] = vb + 2; indices[io + 2] = vb + 1;
+      indices[io + 3] = vb + 1; indices[io + 4] = vb + 2; indices[io + 5] = vb + 3;
+    }
     const geo = new BufferGeometry();
     geo.setAttribute('position', new BufferAttribute(this.positions, 3));
-    this.mat = new LineBasicMaterial({
-      color: 0xdcb8ff,
-      transparent: true,
-      opacity: 0.92,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    this.lines = new LineSegments(geo, this.mat);
-    this.lines.frustumCulled = false;
-    this.lines.renderOrder = 7;
+    geo.setAttribute('uv', new BufferAttribute(uvs, 2));
+    geo.setAttribute('aAlpha', new BufferAttribute(this.alphas, 1));
+    geo.setIndex(new BufferAttribute(indices, 1));
+    this.mesh = new Mesh(geo, this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+    this.mesh.renderOrder = 8;
   }
 
   beginFrame(): void {
     this.segCursor = 0;
   }
 
-  /** 由龍身節點向外隨機射出 2–3 段便宜折線分支閃電 */
-  emitBranch(origin: Vector3, spread = 2.4, segs = 3): void {
-    let px = origin.x;
-    let py = origin.y;
-    let pz = origin.z;
-    const dx = (Math.random() - 0.5) * 2;
-    const dy = (Math.random() - 0.5) * 2;
-    const dz = (Math.random() - 0.5) * 2;
-    const inv = 1 / Math.max(0.01, Math.hypot(dx, dy, dz));
-    const step = (spread * (0.55 + Math.random() * 0.7)) / segs;
-
-    for (let k = 0; k < segs && this.segCursor < MAX_BRANCH_SEGS; k++) {
-      const nx = px + dx * inv * step + (Math.random() - 0.5) * step * 0.85;
-      const ny = py + dy * inv * step + (Math.random() - 0.5) * step * 0.85;
-      const nz = pz + dz * inv * step + (Math.random() - 0.5) * step * 0.85;
-      const o = this.segCursor * 6;
-      this.positions[o] = px;
-      this.positions[o + 1] = py;
-      this.positions[o + 2] = pz;
-      this.positions[o + 3] = nx;
-      this.positions[o + 4] = ny;
-      this.positions[o + 5] = nz;
-      this.segCursor++;
-      px = nx;
-      py = ny;
-      pz = nz;
+  /**
+   * 沿龍身生成一條跟隨游動的閃電分支（具真實寬度之 Billboard 帶）：
+   * 使用決定性相位雜訊在時間槽內保持連貫，讓電弧呈現「跟住龍身游動」而非無序亂閃。
+   */
+  emitSwimmingBranch(
+    origin: Vector3, dir: Vector3, length: number, baseWidth: number,
+    segs: number, cameraPos: Vector3, seed: number, alpha: number,
+  ): void {
+    let px = origin.x; let py = origin.y; let pz = origin.z;
+    const step = length / segs;
+    for (let k = 1; k <= segs && this.segCursor < MAX_BRANCH_SEGS; k++) {
+      const t0 = (k - 1) / segs;
+      const t1 = k / segs;
+      const ph = seed + k * 2.37;
+      const jAmp = step * (0.42 + t1 * 0.45);
+      const nx = px + dir.x * step + Math.sin(ph * 3.1) * jAmp;
+      const ny = py + dir.y * step + Math.cos(ph * 2.7 + 1.1) * jAmp;
+      const nz = pz + dir.z * step + Math.sin(ph * 4.3 + 2.4) * jAmp;
+      const w0 = baseWidth * (1 - t0 * 0.72);
+      const w1 = baseWidth * (1 - t1 * 0.78);
+      this.pushBillboardSeg(px, py, pz, nx, ny, nz, w0, w1, alpha * (1 - t0 * 0.35), alpha * (1 - t1 * 0.55), cameraPos);
+      px = nx; py = ny; pz = nz;
     }
   }
 
+  private pushBillboardSeg(
+    x0: number, y0: number, z0: number, x1: number, y1: number, z1: number,
+    w0: number, w1: number, a0: number, a1: number, cam: Vector3,
+  ): void {
+    this.segDir.set(x1 - x0, y1 - y0, z1 - z0);
+    if (this.segDir.lengthSq() < 1e-6) return;
+    this.segDir.normalize();
+    this.viewDir.set(cam.x - (x0 + x1) * 0.5, cam.y - (y0 + y1) * 0.5, cam.z - (z0 + z1) * 0.5).normalize();
+    this.right.crossVectors(this.segDir, this.viewDir);
+    if (this.right.lengthSq() < 1e-5) this.right.set(1, 0, 0);
+    else this.right.normalize();
+
+    const vb = this.segCursor * B_VERTS;
+    const p = vb * 3;
+    const rx = this.right.x; const ry = this.right.y; const rz = this.right.z;
+    this.positions[p] = x0 - rx * w0; this.positions[p + 1] = y0 - ry * w0; this.positions[p + 2] = z0 - rz * w0;
+    this.positions[p + 3] = x0 + rx * w0; this.positions[p + 4] = y0 + ry * w0; this.positions[p + 5] = z0 + rz * w0;
+    this.positions[p + 6] = x1 - rx * w1; this.positions[p + 7] = y1 - ry * w1; this.positions[p + 8] = z1 - rz * w1;
+    this.positions[p + 9] = x1 + rx * w1; this.positions[p + 10] = y1 + ry * w1; this.positions[p + 11] = z1 + rz * w1;
+    this.alphas[vb] = a0; this.alphas[vb + 1] = a0;
+    this.alphas[vb + 2] = a1; this.alphas[vb + 3] = a1;
+    this.segCursor++;
+  }
+
   endFrame(): void {
-    const geo = this.lines.geometry;
-    geo.setDrawRange(0, this.segCursor * 2);
-    this.lines.visible = this.segCursor > 0;
+    const geo = this.mesh.geometry;
+    geo.setDrawRange(0, this.segCursor * B_INDICES);
+    this.mesh.visible = this.segCursor > 0;
     if (this.segCursor > 0) {
       geo.attributes['position']!.needsUpdate = true;
+      geo.attributes['aAlpha']!.needsUpdate = true;
     }
   }
 
   reset(): void {
     this.segCursor = 0;
-    this.lines.geometry.setDrawRange(0, 0);
-    this.lines.visible = false;
+    this.mesh.geometry.setDrawRange(0, 0);
+    this.mesh.visible = false;
   }
 
   dispose(): void {
-    this.lines.geometry.dispose();
+    this.mesh.geometry.dispose();
     this.mat.dispose();
   }
 }
@@ -126,15 +163,15 @@ export class ElectricDecalPool {
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 
-  spawn(x: number, z: number, diameter = 8.4): void {
+  spawn(x: number, z: number, diameter = 15.0): void {
     const s = this.slots[this.cursor]!;
     this.cursor = (this.cursor + 1) % MAX_DECALS;
     s.active = true;
-    s.pos.set(x, sampleIslandHeight(x, z) + 0.08, z);
+    s.pos.set(x, sampleIslandHeight(x, z) + 0.09, z);
     s.yaw = Math.random() * Math.PI * 2;
     s.radius = diameter;
     s.age = 0;
-    s.duration = 2.8;
+    s.duration = 3.4;
   }
 
   update(dt: number, elapsed: number): void {
@@ -273,7 +310,7 @@ export class ChainLightningPool {
         const nx = s.start.x + (s.end.x - s.start.x) * t + (Math.random() - 0.5) * jag;
         const ny = s.start.y + (s.end.y - s.start.y) * t + (Math.random() - 0.5) * jag + Math.sin(t * Math.PI) * 0.45;
         const nz = s.start.z + (s.end.z - s.start.z) * t + (Math.random() - 0.5) * jag;
-        this.pushSeg(px, py, pz, nx, ny, nz, 0.24 * (1 - p * 0.4), alpha);
+        this.pushSeg(px, py, pz, nx, ny, nz, 0.32 * (1 - p * 0.35), alpha);
         px = nx;
         py = ny;
         pz = nz;

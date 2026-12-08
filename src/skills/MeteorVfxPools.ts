@@ -20,7 +20,7 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
   float dist = max(1.8, -mv.z);
-  gl_PointSize = clamp(aSize * (340.0 / dist), 3.0, 96.0);
+  gl_PointSize = clamp(aSize * (420.0 / dist), 4.0, 140.0);
 }
 `;
 
@@ -50,7 +50,7 @@ export class MeteorSmokePool {
   private readonly life: Float32Array;
   private cursor = 0;
 
-  constructor(maxParticles = 220) {
+  constructor(maxParticles = 360) {
     this.max = maxParticles;
     this.pos = new Float32Array(maxParticles * 3);
     this.vel = new Float32Array(maxParticles * 3);
@@ -113,8 +113,8 @@ export class MeteorSmokePool {
       this.pos[i3 + 1] = this.pos[i3 + 1]! + this.vel[i3 + 1]! * dt;
       this.pos[i3 + 2] = this.pos[i3 + 2]! + this.vel[i3 + 2]! * dt;
       const p = a / lf;
-      this.size[i] = this.size[i]! + dt * 1.35;
-      this.alpha[i] = Math.min(1, p * 5) * (1 - p) * 0.56;
+      this.size[i] = this.size[i]! + dt * 1.95;
+      this.alpha[i] = Math.min(1, p * 5) * (1 - p) * 0.72;
     }
     if (dirty) {
       const g = this.points.geometry;
@@ -149,9 +149,9 @@ interface RockChunk {
   life: number;
 }
 
-const MAX_ROCKS = 96;
+const MAX_ROCKS = 128;
 
-/** 隕石撞地大量飛起碎石池（單一 InstancedMesh = 1 draw call，免 Rapier 負擔） */
+/** 隕石撞地大量發光飛起碎石池（單一 InstancedMesh = 1 draw call，免 Rapier 負擔） */
 export class MeteorRockDebrisPool {
   readonly mesh: InstancedMesh;
   private readonly mat: MeshStandardMaterial;
@@ -163,12 +163,12 @@ export class MeteorRockDebrisPool {
   private readonly sc = new Vector3();
 
   constructor() {
-    const geo = new DodecahedronGeometry(0.45, 0);
+    const geo = new DodecahedronGeometry(0.54, 0);
     this.mat = new MeshStandardMaterial({
-      color: '#52444a',
-      emissive: '#3a1406',
-      emissiveIntensity: 0.45,
-      roughness: 0.92,
+      color: '#5a3830',
+      emissive: '#ff520a',
+      emissiveIntensity: 1.55,
+      roughness: 0.85,
       metalness: 0.04,
       flatShading: true,
     });
@@ -183,30 +183,32 @@ export class MeteorRockDebrisPool {
         rotAxis: new Vector3(1, 0, 0), rotAngle: 0, rotSpeed: 4, size: 1, age: 0, life: 2.2,
       });
       this.mesh.setMatrixAt(i, this.zero);
-      col.setHSL(0.06 + (i % 5) * 0.01, 0.18, 0.24 + (i % 4) * 0.06);
+      // 交替混搭熾熱熔岩碎石與暗黑焦岩
+      if (i % 3 === 0) col.setHSL(0.07 + (i % 4) * 0.015, 0.92, 0.52);
+      else col.setHSL(0.05 + (i % 5) * 0.01, 0.25, 0.22 + (i % 4) * 0.05);
       this.mesh.setColorAt(i, col);
     }
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
-  /** 在撞擊點爆出 count 塊飛濺碎石 */
-  spawnBurst(center: Vector3, count = 42): void {
+  /** 在撞擊點爆出 count 塊發光飛濺碎石 */
+  spawnBurst(center: Vector3, count = 64): void {
     for (let k = 0; k < count; k++) {
       const r = this.rocks[this.cursor]!;
       this.cursor = (this.cursor + 1) % MAX_ROCKS;
       const ang = Math.random() * Math.PI * 2;
-      const rad = 0.6 + Math.random() * 4.2;
-      const hSpd = 5.5 + Math.random() * 12.5;
+      const rad = 0.6 + Math.random() * 5.2;
+      const hSpd = 6.2 + Math.random() * 14.5;
       r.active = true;
-      r.pos.set(center.x + Math.cos(ang) * rad, center.y + 0.35 + Math.random() * 0.8, center.z + Math.sin(ang) * rad);
-      r.vel.set(Math.cos(ang) * hSpd, 7.5 + Math.random() * 11.5, Math.sin(ang) * hSpd);
+      r.pos.set(center.x + Math.cos(ang) * rad, center.y + 0.45 + Math.random() * 1.1, center.z + Math.sin(ang) * rad);
+      r.vel.set(Math.cos(ang) * hSpd, 8.8 + Math.random() * 13.5, Math.sin(ang) * hSpd);
       r.rotAxis.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
       r.rotAngle = Math.random() * Math.PI * 2;
-      r.rotSpeed = 3.5 + Math.random() * 8.5;
-      r.size = 0.55 + Math.random() * 1.35;
+      r.rotSpeed = 3.5 + Math.random() * 9.0;
+      r.size = 0.65 + Math.random() * 1.45;
       r.age = 0;
-      r.life = 1.9 + Math.random() * 1.4;
+      r.life = 2.0 + Math.random() * 1.4;
     }
   }
 

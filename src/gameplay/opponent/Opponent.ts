@@ -110,7 +110,8 @@ export class Opponent {
       const aimTarget = playerPos.clone();
       const hand = elem === 'fire' || elem === 'lightning' ? 'left' : 'right';
       const token = this.castGen;
-      void this.anim.cast(meta.castKind).then(() => {
+      const maxRel = elem === 'lightning' ? 0.30 : undefined;
+      void this.anim.cast(meta.castKind, maxRel).then(() => {
         if (token !== this.castGen || !this.alive) return;
         this.getHandWorldPos(hand, this.tmpHand);
         onCast(elem, this.position, this.tmpHand, aimTarget);

@@ -65,16 +65,25 @@ export class CharacterAnimController {
 
   /**
    * 播放施法動畫，並回傳 Promise 於「出招幀」時 resolve。
+   * 可傳入 maxReleaseSec 上限（例如雷龍 0.30 秒快速蓄力出龍，避免長動畫空檔）。
    */
-  cast(kind: CastKind): Promise<void> {
+  cast(kind: CastKind, maxReleaseSec?: number): Promise<void> {
     this.cancelCast();
     const clipName = CAST_CLIP_NAME[kind];
     const action = this.play(clipName, CROSSFADE.fast, true);
     if (!action) return Promise.resolve();
 
     const duration = Math.max(0.25, action.getClip().duration);
-    const releaseTime = duration * CAST_RELEASE_RATIO[kind];
-    this.castDuration = kind === 'channel' ? Math.min(duration, 0.9) : duration;
+    const defaultRelease = duration * CAST_RELEASE_RATIO[kind];
+    const releaseTime = maxReleaseSec !== undefined ? Math.min(defaultRelease, maxReleaseSec) : defaultRelease;
+    if (maxReleaseSec !== undefined && defaultRelease > maxReleaseSec) {
+      // 加快動畫播放速率令手勢與 0.3 秒出招瞬間精準對齊
+      const speed = Math.min(2.6, defaultRelease / Math.max(0.12, maxReleaseSec));
+      action.setEffectiveTimeScale(speed);
+      this.castDuration = duration / speed;
+    } else {
+      this.castDuration = kind === 'channel' ? Math.min(duration, 0.9) : duration;
+    }
     this.castTimer = this.castDuration;
 
     return new Promise<void>((resolve) => {

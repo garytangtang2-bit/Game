@@ -74,7 +74,7 @@ export interface SkillEffect {
   readonly element: ElementId;
   readonly group: Group;
   cast(ctx: SkillCastContext): void;
-  update(dt: number, elapsed: number): void;
+  update(dt: number, elapsed: number, cameraPos?: Vector3): void;
   collectHazards?(out: SkillHazard[]): void;
   reset(): void;
   dispose(): void;

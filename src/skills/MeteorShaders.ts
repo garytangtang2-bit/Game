@@ -34,19 +34,18 @@ float noise3(vec3 p) {
 }
 
 void main() {
-  // 低多邊形玄武岩表面熔岩裂紋：雙頻條帶噪聲拉出銳利熾熱裂縫
-  float nA = noise3(vLocal * 4.2 + vec3(0.0, uTime * 0.25, 0.0));
-  float nB = noise3(vLocal * 9.5 - vec3(uTime * 0.4, 0.0, 0.0));
+  // 低多邊形 5.6 m 玄武岩表面炙熱熔岩裂紋：強對比焦黑岩殼＋高 HDR 熔岩火脈觸發 Bloom
+  float nA = noise3(vLocal * 3.8 + vec3(0.0, uTime * 0.25, 0.0));
+  float nB = noise3(vLocal * 8.6 - vec3(uTime * 0.45, 0.0, 0.0));
   float ridge = 1.0 - abs(nA * 2.0 - 1.0);
-  float crack = smoothstep(0.76, 0.95, ridge + (nB - 0.5) * 0.24);
-  float deepCrack = smoothstep(0.88, 0.99, ridge + (nB - 0.5) * 0.16);
+  float crack = smoothstep(0.68, 0.92, ridge + (nB - 0.5) * 0.28);
+  float deepCrack = smoothstep(0.84, 0.98, ridge + (nB - 0.5) * 0.18);
 
-  // 配合 T7e 暖金受光與冷紫背光陰影
   vec3 keyDir = normalize(vec3(-0.62, 0.56, 0.55));
   float ndl = max(dot(normalize(vNormal), keyDir), 0.0);
-  vec3 rockCol = mix(vec3(0.11, 0.08, 0.14), vec3(0.32, 0.21, 0.16), ndl);
-  float pulse = 0.88 + 0.16 * sin(uTime * 9.0 + nA * 6.0);
-  vec3 lavaCol = mix(vec3(1.85, 0.42, 0.05), vec3(2.85, 1.95, 0.55), deepCrack) * pulse;
+  vec3 rockCol = mix(vec3(0.09, 0.06, 0.10), vec3(0.28, 0.16, 0.12), ndl);
+  float pulse = 0.88 + 0.22 * sin(uTime * 11.0 + nA * 7.0);
+  vec3 lavaCol = mix(vec3(2.25, 0.48, 0.04), vec3(3.65, 2.55, 0.78), deepCrack) * pulse;
 
   vec3 col = mix(rockCol, lavaCol, crack);
   gl_FragColor = vec4(col, 1.0);
@@ -82,39 +81,51 @@ float noise(vec2 p) {
 }
 
 void main() {
-  // vUv.y = 0 接隕石火球，vUv.y = 1 尾端拉長消散
-  float n1 = noise(vec2(vUv.x * 7.0, vUv.y * 5.0 - uTime * 9.5));
-  float n2 = noise(vec2(vUv.x * 14.0 + 3.1, vUv.y * 10.0 - uTime * 15.0));
-  float flame = n1 * 0.65 + n2 * 0.35;
-  float lenFade = pow(1.0 - vUv.y, 1.45);
-  float mask = smoothstep(0.18, 0.78, flame * 0.8 + lenFade * 0.65) * lenFade;
-  vec3 col = mix(vec3(1.55, 0.30, 0.04), vec3(2.55, 1.65, 0.45), clamp(lenFade * 1.15, 0.0, 1.0));
-  float alpha = mask * uOpacity * 0.92;
+  // vUv.y = 0 接 5.6 m 隕石火球，vUv.y = 1 拉長至 21 m 尾端（橙紅 → 炙橙 → 黃白漸變）
+  float n1 = noise(vec2(vUv.x * 7.5 + vUv.y * 2.2, vUv.y * 5.5 - uTime * 11.0));
+  float n2 = noise(vec2(vUv.x * 15.0 + 3.1, vUv.y * 11.0 - uTime * 17.5));
+  float flame = n1 * 0.62 + n2 * 0.38;
+  float lenFade = pow(1.0 - vUv.y, 1.25);
+  float mask = smoothstep(0.16, 0.72, flame * 0.78 + lenFade * 0.74) * lenFade;
+  float heat = clamp(lenFade * 1.18 + (flame - 0.4) * 0.38, 0.0, 1.0);
+  vec3 cCrimson = vec3(1.35, 0.18, 0.02);
+  vec3 cOrange = vec3(2.25, 0.72, 0.08);
+  vec3 cYellowWhite = vec3(3.35, 2.75, 1.45);
+  vec3 col = mix(cCrimson, cOrange, smoothstep(0.05, 0.48, heat));
+  col = mix(col, cYellowWhite, smoothstep(0.50, 0.95, heat));
+  float alpha = clamp(mask * uOpacity * 0.94, 0.0, 0.96);
   if (alpha < 0.015) discard;
   gl_FragColor = vec4(col, alpha);
 }
 `;
 
-/** 建置直徑約 3 m 的低多邊形崎嶇隕石幾何（平坦切面利於呈現岩石稜角） */
+/** 建置直徑約 5.6 m（5–6 m 級）的低多邊形崎嶇隕石巨岩幾何 */
 export function buildMeteorRockGeometry(): IcosahedronGeometry {
-  const geo = new IcosahedronGeometry(1.5, 1);
+  const geo = new IcosahedronGeometry(2.8, 1);
   const pos = geo.attributes['position']!;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
     // 以座標決定確定性凹凸，確保共頂點接縫不裂開
-    const s = 0.86 + 0.24 * Math.sin(x * 3.1 + y * 2.7) * Math.cos(z * 2.9 - x * 1.7);
+    const s = 0.88 + 0.22 * Math.sin(x * 1.8 + y * 1.6) * Math.cos(z * 1.7 - x * 1.1);
     pos.setXYZ(i, x * s, y * s, z * s);
   }
   geo.computeVertexNormals();
   return geo;
 }
 
-/** 建立隕石尾焰錐幾何（開口錐體，+Y 方向拖尾） */
+/** 建立闊大 21 m 外層火焰尾錐幾何（+Y 方向拖尾，包覆 5.6 m 隕石巨岩） */
 export function buildMeteorTailGeometry(): CylinderGeometry {
-  const geo = new CylinderGeometry(0.18, 1.55, 9.5, 14, 6, true);
-  geo.translate(0, 4.75, 0);
+  const geo = new CylinderGeometry(0.55, 3.45, 21.0, 16, 8, true);
+  geo.translate(0, 10.5, 0);
+  return geo;
+}
+
+/** 建立內層白黃高熱尾焰芯（長 16.5 m，與外層組成橙到黃白漸變火尾） */
+export function buildMeteorTailCoreGeometry(): CylinderGeometry {
+  const geo = new CylinderGeometry(0.22, 2.25, 16.5, 14, 6, true);
+  geo.translate(0, 8.25, 0);
   return geo;
 }
 
@@ -126,13 +137,13 @@ export function createMeteorRockMaterial(): ShaderMaterial {
   });
 }
 
-export function createMeteorTailMaterial(): ShaderMaterial {
+export function createMeteorTailMaterial(additive = false): ShaderMaterial {
   return new ShaderMaterial({
     vertexShader: TAIL_VERT,
     fragmentShader: TAIL_FRAG,
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    blending: additive ? AdditiveBlending : NormalBlending,
     side: DoubleSide,
     uniforms: { uTime: { value: 0 }, uOpacity: { value: 1 } },
   });
@@ -188,12 +199,13 @@ void main() {
   vec2 p = vUv * 2.0 - 1.0;
   float r = length(p);
   if (r > 1.0) discard;
-  float band = smoothstep(0.18, 0.0, abs(r - 0.86));
-  float innerRim = smoothstep(0.08, 0.0, abs(r - 0.72)) * 0.55;
-  float mask = band + innerRim;
-  float alpha = mask * vAlpha;
+  float band = smoothstep(0.16, 0.0, abs(r - 0.88));
+  float dustBand = smoothstep(0.24, 0.0, abs(r - 0.72)) * 0.72;
+  float innerRim = smoothstep(0.10, 0.0, abs(r - 0.56)) * 0.45;
+  float mask = band * 1.25 + dustBand + innerRim;
+  float alpha = clamp(mask * vAlpha, 0.0, 1.0);
   if (alpha < 0.015) discard;
-  vec3 col = mix(vec3(1.85, 0.58, 0.10), vec3(2.8, 2.25, 1.05), band);
+  vec3 col = mix(vec3(2.15, 0.78, 0.14), vec3(3.35, 2.75, 1.35), clamp(band * 1.1, 0.0, 1.0));
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -232,13 +244,13 @@ void main() {
   float rings = pow(max(0.0, sin(r * 16.0 + noise(p * 6.0) * 3.0)), 12.0) * smoothstep(0.9, 0.2, r);
   float lavaMask = clamp((spokes * 1.15 + rings * 0.75) * smoothstep(0.95, 0.12, r) + exp(-r * 3.8) * 0.9, 0.0, 1.4);
 
-  float pulse = 0.85 + 0.15 * sin(uTime * 5.5 + r * 6.0);
-  vec3 charCol = vec3(0.07, 0.05, 0.06);
-  vec3 lavaCol = mix(vec3(1.65, 0.34, 0.04), vec3(2.55, 1.65, 0.42), clamp(lavaMask - 0.35, 0.0, 1.0)) * pulse;
-  // vAlpha 同時承載 5 秒餘燼衰減（尾段焦坑淡出、前期熔岩熾熱）
-  float glowAmt = clamp(lavaMask * vAlpha * 1.25, 0.0, 1.0);
+  float pulse = 0.86 + 0.18 * sin(uTime * 6.0 + r * 6.0);
+  vec3 charCol = vec3(0.05, 0.035, 0.045);
+  vec3 lavaCol = mix(vec3(2.10, 0.42, 0.04), vec3(3.25, 2.15, 0.58), clamp(lavaMask - 0.25, 0.0, 1.0)) * pulse;
+  // vAlpha 同時承載 5 秒餘燼衰減（前期熔岩熾熱發光、尾段焦黑大坑緩淡）
+  float glowAmt = clamp(lavaMask * vAlpha * 1.35, 0.0, 1.0);
   vec3 col = mix(charCol, lavaCol, glowAmt);
-  float alpha = edge * min(1.0, vAlpha * 1.45) * 0.86;
+  float alpha = edge * min(1.0, vAlpha * 1.55) * 0.92;
   if (alpha < 0.015) discard;
   gl_FragColor = vec4(col, alpha);
 }
@@ -264,5 +276,38 @@ export function createCraterMaterial(): ShaderMaterial {
     vertexShader: INST_ALPHA_VERT, fragmentShader: CRATER_FRAG,
     transparent: true, depthWrite: false, blending: NormalBlending, side: DoubleSide,
     uniforms: { uTime: { value: 0 } },
+  });
+}
+
+// 隕石下落周圍空氣熱扭曲光暈（面向鏡頭 Billboard，以動態高溫折射波環代替昂貴螢幕折射）
+const HEAT_HALO_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uOpacity;
+varying vec2 vUv;
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+  float ang = atan(p.y, p.x);
+  float wave1 = sin(r * 24.0 - uTime * 22.0 + sin(ang * 5.0 + uTime * 7.0) * 1.6);
+  float wave2 = cos(r * 16.0 - uTime * 16.0 - cos(ang * 7.0 - uTime * 5.0) * 1.2);
+  float shimmer = 0.55 + 0.45 * (wave1 * 0.6 + wave2 * 0.4);
+  // 外圍氣壓激波環＋中心高熱橙金光暈
+  float ring = smoothstep(0.18, 0.0, abs(r - 0.72 + wave1 * 0.045));
+  float corona = exp(-r * 2.35) * 0.95;
+  float edge = smoothstep(1.0, 0.55, r);
+  float mask = (corona + ring * 0.72) * shimmer * edge;
+  float alpha = clamp(mask * uOpacity * 0.78, 0.0, 0.88);
+  if (alpha < 0.015) discard;
+  vec3 col = mix(vec3(1.95, 0.58, 0.08), vec3(3.15, 2.35, 1.05), clamp(corona + ring * 0.5, 0.0, 1.0));
+  gl_FragColor = vec4(col, alpha);
+}
+`;
+
+export function createMeteorHeatHaloMaterial(): ShaderMaterial {
+  return new ShaderMaterial({
+    vertexShader: TAIL_VERT, fragmentShader: HEAT_HALO_FRAG,
+    transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide,
+    uniforms: { uTime: { value: 0 }, uOpacity: { value: 1 } },
   });
 }

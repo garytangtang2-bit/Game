@@ -84,9 +84,12 @@ void main() {
   vec3 color = sky * 0.58 + (glow + rayCol) * 0.44
     + vec3(1.0, 0.88, 0.64) * disc * 1.10
     + vec3(1.0, 0.98, 0.90) * discCore * 1.38;
-  // 雷龍出手瞬間壓暗天空並染上深紫雷雲色調
-  vec3 stormTint = vec3(0.09, 0.05, 0.18);
-  color = mix(color, color * 0.26 + stormTint * 0.35, clamp(uDarken, 0.0, 1.0));
+  // 雷龍出手瞬間明顯壓暗天空並染上濃烈深紫雷暴色調（配合全畫面亮度降 30–40%）
+  vec3 stormZenith = vec3(0.06, 0.018, 0.17);
+  vec3 stormHorizon = vec3(0.16, 0.055, 0.30);
+  vec3 stormTint = mix(stormHorizon, stormZenith, smoothstep(0.0, 0.55, up));
+  float dk = clamp(uDarken, 0.0, 1.0);
+  color = mix(color, color * 0.16 + stormTint * 0.62, dk);
 
   gl_FragColor = vec4(color, 1.0);
 }`,

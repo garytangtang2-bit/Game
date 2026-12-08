@@ -28,9 +28,9 @@ export class ArenaLevel {
     tuning: ArenaTuning,
     sunDir: Vector3,
   ) {
-    // 主角站於高架窄身石板走道南側，面向對手法師；背景同時收進主鐘樓、跨雲拱橋與左前夕陽
+    // 主角站於高架窄身石板走道南側，對手開局相距約 15 m（配合 AI 12–20 m 戰鬥區間與大招構圖比例）
     this.playerStart = new Vector3(-0.6, sampleIslandHeight(-0.6, 9.5) + 0.05, 9.5);
-    this.opponentStart = new Vector3(1.6, sampleIslandHeight(1.6, -10.5), -10.5);
+    this.opponentStart = new Vector3(1.2, sampleIslandHeight(1.2, -5.4), -5.4);
     this.playerStartYaw = Math.atan2(
       -(this.opponentStart.x - this.playerStart.x),
       -(this.opponentStart.z - this.playerStart.z),

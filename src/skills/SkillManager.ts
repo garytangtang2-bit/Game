@@ -40,7 +40,7 @@ interface HandSlot {
 export class SkillManager {
   readonly group = new Group();
   readonly juice: CastJuice;
-  readonly sparks = new SparkParticlePool(1280);
+  readonly sparks = new SparkParticlePool(1800);
   private readonly aim: AimRaycaster;
   private readonly magicCircle = new MagicCircle();
   private readonly skills = new Map<ElementId, SkillEffect>();
@@ -106,7 +106,8 @@ export class SkillManager {
 
     this.magicCircle.update(gameDt);
     this.sparks.update(gameDt);
-    for (const s of this.skills.values()) s.update(gameDt, elapsed);
+    const camPos = this.camera.camera.position;
+    for (const s of this.skills.values()) s.update(gameDt, elapsed, camPos);
   }
 
   /** 登記可受擊角色清單與傷害回呼（由 Game 初始化時注入） */
@@ -182,24 +183,38 @@ export class SkillManager {
       slot.cooldownMax = cd;
     }
 
-    // 施法前立即面向準星方向、點亮雙手魔光並展開腳底法陣（跟隨主角）
+    // 施法前立即面向準星方向、點亮雙手魔光並展開腳底法陣（雷龍 0.3 秒蓄力期間手部電光、法陣與天色同步急速升亮／壓暗）
     const aimPre = this.aim.sample(this.camera.camera);
     const faceYaw = Math.atan2(-aimPre.flatDirection.x, -aimPre.flatDirection.z);
     this.player.faceYaw(faceYaw);
-    this.avatar.pulseHandGlow(hand, 1.85);
-    this.magicCircle.trigger(this.avatar.root.position, meta.color, 1.0, 3.6, this.avatar.root.position);
+    const isLightning = slot.element === 'lightning';
+    this.avatar.pulseHandGlow(hand, isLightning ? 2.6 : 1.85);
+    this.magicCircle.trigger(
+      this.avatar.root.position,
+      isLightning ? '#9b5cff' : meta.color,
+      isLightning ? 1.15 : 1.0,
+      isLightning ? 4.8 : 3.6,
+      this.avatar.root.position,
+    );
+    if (isLightning) {
+      // 雷龍起手即時壓暗天空變紫並展開第二重外擴紫電法陣，0.3 秒後由手掌衝出
+      this.juice.triggerSkyDarken(0.55);
+      this.magicCircle.trigger(this.avatar.root.position, '#e5ccff', 0.55, 6.0, this.avatar.root.position);
+    }
 
     const token = this.castGen;
-    void this.avatar.cast(meta.castKind).then(() => {
+    const maxReleaseSec = isLightning ? 0.30 : undefined;
+    void this.avatar.cast(meta.castKind, maxReleaseSec).then(() => {
       if (token !== this.castGen) return;
       const aimRelease = this.aim.sample(this.camera.camera);
       this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
+      if (isLightning) this.avatar.pulseHandGlow(hand, 3.0);
       // 出招位置地面同步展開發光元素法陣
       const spawnSpot = this.tmpHandPos.clone().addScaledVector(aimRelease.flatDirection, 2.3);
       spawnSpot.y = sampleIslandHeight(spawnSpot.x, spawnSpot.z);
-      this.magicCircle.trigger(spawnSpot, meta.glowColor, 1.05, 3.4);
-      const castTrauma = slot.element === 'earth' ? 0.34 : slot.element === 'lightning' ? 0.32 : 0.26;
-      this.juice.triggerCast(castTrauma, 0.9);
+      this.magicCircle.trigger(spawnSpot, isLightning ? '#9b5cff' : meta.glowColor, 1.05, isLightning ? 4.6 : 3.4);
+      const castTrauma = slot.element === 'earth' ? 0.36 : isLightning ? 0.42 : 0.26;
+      this.juice.triggerCast(castTrauma, isLightning ? 1.35 : 0.9);
       effect.cast({
         casterId: 'player',
         hand,

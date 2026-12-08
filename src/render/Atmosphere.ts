@@ -77,6 +77,15 @@ export class Atmosphere {
   private envMap: Texture | null = null;
   private proceduralSkyMat: ReturnType<typeof createSunsetSkyMaterial> | null = null;
   private baseSunIntensity = 3.5;
+  private baseHemiIntensity = 0.78;
+  private baseEnvIntensity = 0.30;
+  private baseExposure = 1.04;
+  private readonly baseHemiSky = new Color('#8478f0');
+  private readonly baseHemiGround = new Color('#283076');
+  private readonly baseFogColor = new Color('#b892d4');
+  private readonly stormHemiSky = new Color('#622cd4');
+  private readonly stormHemiGround = new Color('#190a36');
+  private readonly stormFogColor = new Color('#3c1b66');
   private skyDarken = 0;
   /** 已套用 shader 修補的受光材質 */
   private readonly patchedMaterials = new Set<Material>();
@@ -192,11 +201,11 @@ export class Atmosphere {
   applyLightAndFog(light: LightTuning, fog: FogTuning): void {
     this.updateDirections(light);
     this.sunColor.set(light.sunColor);
-    this.scene.environmentIntensity = light.envIntensity;
-    this.renderer.toneMappingExposure = light.exposure;
+    this.baseEnvIntensity = light.envIntensity;
+    this.baseExposure = light.exposure;
+    this.baseFogColor.set(fog.color);
     if (this.scene.fog instanceof FogExp2) {
       this.scene.fog.density = fog.density;
-      this.scene.fog.color.set(fog.color);
     }
     if (this.proceduralSkyMat) {
       const u = this.proceduralSkyMat.uniforms;
@@ -206,15 +215,15 @@ export class Atmosphere {
     // 主平行光沿獨立 keyLightDirection * 150 照向浮空島群（不隨天空太陽走），避免陰影截斷
     this.baseSunIntensity = light.sunIntensity;
     this.sunLight.position.copy(this.sunLight.target.position).addScaledVector(this.keyLightDirection, 150);
-    this.sunLight.intensity = this.baseSunIntensity * (1 - this.skyDarken * 0.42);
     this.sunLight.color.copy(this.sunColor);
     this.sunLight.target.updateMatrixWorld();
     this.sunLight.shadow.camera.updateProjectionMatrix();
 
     // 半球補光：冷藍紫天頂 + 深靛地面反彈
-    this.hemiLight.color.set(light.hemiSkyColor);
-    this.hemiLight.groundColor.set(light.hemiGroundColor);
-    this.hemiLight.intensity = light.hemiIntensity;
+    this.baseHemiSky.set(light.hemiSkyColor);
+    this.baseHemiGround.set(light.hemiGroundColor);
+    this.baseHemiIntensity = light.hemiIntensity;
+    this.applyDarkenState();
   }
 
   /** 依畫質調整陰影貼圖解析度 */
@@ -244,15 +253,29 @@ export class Atmosphere {
     });
   }
 
-  /** 技能（如雷龍）出手時短暫壓暗天空與主光（0 = 正常，1 = 最暗） */
+  /** 技能（如雷龍）出手時明顯壓暗並紫化全場景（全畫面亮度約降 35–40%，HDR 紫電仍透過 Bloom 奪目） */
   setSkyDarken(amount: number): void {
     const k = Math.max(0, Math.min(1, amount));
     if (Math.abs(k - this.skyDarken) < 1e-4) return;
     this.skyDarken = k;
+    this.applyDarkenState();
+  }
+
+  private applyDarkenState(): void {
+    const k = this.skyDarken;
     if (this.proceduralSkyMat) {
       this.proceduralSkyMat.uniforms['uDarken']!.value = k;
     }
-    this.sunLight.intensity = this.baseSunIntensity * (1 - k * 0.42);
+    // 壓低曝光約 36%、主光 58%、環境光 45%，霧色與補光轉深紫雷暴氛圍
+    this.renderer.toneMappingExposure = this.baseExposure * (1 - k * 0.36);
+    this.sunLight.intensity = this.baseSunIntensity * (1 - k * 0.58);
+    this.scene.environmentIntensity = this.baseEnvIntensity * (1 - k * 0.45);
+    this.hemiLight.color.copy(this.baseHemiSky).lerp(this.stormHemiSky, k * 0.85);
+    this.hemiLight.groundColor.copy(this.baseHemiGround).lerp(this.stormHemiGround, k * 0.85);
+    this.hemiLight.intensity = this.baseHemiIntensity * (1 - k * 0.28);
+    if (this.scene.fog instanceof FogExp2) {
+      this.scene.fog.color.copy(this.baseFogColor).lerp(this.stormFogColor, k * 0.82);
+    }
   }
 
   /** 相機投影改變（resize）時呼叫（單一太陽正交陰影無需跟隨視錐重建） */

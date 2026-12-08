@@ -36,11 +36,11 @@ export class CastJuice {
     this.screenFlashCb = onScreenFlash;
   }
 
-  /** 雷龍施放：天空迅速壓暗並維持指定秒數（預設 0.3 秒）後平順恢復 */
+  /** 雷龍施放：天空迅速壓暗變紫並維持指定秒數（預設 0.3 秒）後平順恢復 */
   triggerSkyDarken(durationSec = 0.3): void {
     this.skyDarkenHold = Math.max(this.skyDarkenHold, durationSec);
-    this.skyDarkenVal = 1.0;
-    this.skyDarkenCb?.(1.0);
+    this.skyDarkenVal = Math.max(this.skyDarkenVal, 0.25);
+    this.skyDarkenCb?.(this.skyDarkenVal);
   }
 
   /** 全畫面元素閃光（白紫電閃／金橙衝擊閃） */
@@ -98,8 +98,13 @@ export class CastJuice {
     }
     if (this.skyDarkenHold > 0) {
       this.skyDarkenHold = Math.max(0, this.skyDarkenHold - realDt);
+      if (this.skyDarkenVal < 1.0) {
+        // 0.08 秒內急速壓暗至最深雷暴紫，視覺衝擊強烈
+        this.skyDarkenVal = Math.min(1.0, this.skyDarkenVal + realDt * 12.0);
+        this.skyDarkenCb?.(this.skyDarkenVal);
+      }
     } else if (this.skyDarkenVal > 0.002) {
-      this.skyDarkenVal = Math.max(0, this.skyDarkenVal - realDt * 4.5);
+      this.skyDarkenVal = Math.max(0, this.skyDarkenVal - realDt * 3.0);
       if (this.skyDarkenVal < 0.002) this.skyDarkenVal = 0;
       this.skyDarkenCb?.(this.skyDarkenVal);
     }
