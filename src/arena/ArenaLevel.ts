@@ -7,7 +7,37 @@ import { applyDistantIslandsQuality } from './DistantIslands';
 import { DestructionSystem } from './destruction/DestructionSystem';
 import { ArenaGround } from './ground/ArenaGround';
 import { sampleIslandHeight } from './islandGeo';
+import type { TerrainDeformer } from './terrain/TerrainDeformer';
+import type { TerrainDeformerStats, TerrainStampKind, TerrainStampResult } from './terrain/types';
 import type { ArenaTuning } from './tuning';
+
+export type DebugCraterFn = (
+  x?: number,
+  z?: number,
+  radius?: number,
+  depth?: number,
+  kind?: TerrainStampKind,
+  dirX?: number,
+  dirZ?: number,
+  glassy?: boolean,
+) => TerrainStampResult;
+
+export interface ArenaDebugHandle {
+  readonly debugCrater: DebugCraterFn;
+  readonly resetTerrain: () => void;
+  readonly getTerrainStats: () => TerrainDeformerStats;
+  readonly deformer: TerrainDeformer;
+}
+
+interface GameDebugHost {
+  debugCrater?: DebugCraterFn;
+}
+
+declare global {
+  interface Window {
+    __arenaDebug?: ArenaDebugHandle;
+  }
+}
 
 /**
  * 浮空島競技場關卡容器：管理主浮空島、遠景小島、可破壞建築與夕陽雲海。
@@ -24,6 +54,11 @@ export class ArenaLevel {
   /** 跌落高度門檻（低於此高度自動重生至島中央） */
   readonly fallRespawnY = -26;
   readonly buildingSlots: readonly BuildingSlot[] = BUILDING_SLOTS;
+  private readonly debugEnabled: boolean;
+  private attachedToGame = false;
+  private readonly debugCraterFn: DebugCraterFn;
+  private readonly tmpDebugPos = new Vector3();
+  private readonly tmpDebugDir = new Vector3();
 
   constructor(
     scene: Scene,
@@ -42,10 +77,62 @@ export class ArenaLevel {
     this.ground = new ArenaGround(this.terrain.group);
     this.cloudSea = new CloudSea(tuning.clouds, sunDir);
     this.destruction = new DestructionSystem(physics, tuning.destruction);
+
+    // 接線持久物理地形變形：破壞入口驅動印記，印記同步連動地磚、草地、環境道具與建築淘空倒塌
+    this.destruction.setTerrainDeformer(this.terrain.deformer);
+    this.terrain.deformer.addListener((ev) => {
+      this.ground.applyDeformation(
+        ev,
+        (x, y, z, sx, sy, sz, yaw, colorHex, vx, vy, vz) =>
+          this.destruction.spawnFloorTileDebris(x, y, z, sx, sy, sz, yaw, colorHex, vx, vy, vz),
+      );
+      this.terrain.props.applyDeformation(
+        ev,
+        (x, y, z, vx, vy, vz) => this.destruction.spawnWoodPropDebris(x, y, z, vx, vy, vz),
+      );
+      this.destruction.applyTerrainUndercut(ev.center, ev.radius, ev.depth);
+    });
+
+    this.debugEnabled = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug');
+    this.debugCraterFn = (
+      x = 0,
+      z = 2,
+      radius = 6.0,
+      depth = 2.5,
+      kind: TerrainStampKind = 'crater',
+      dirX = 0,
+      dirZ = -1,
+      glassy = false,
+    ): TerrainStampResult => {
+      this.tmpDebugPos.set(x, sampleIslandHeight(x, z), z);
+      this.tmpDebugDir.set(dirX, 0, dirZ);
+      return this.terrain.deformer.stamp(kind, this.tmpDebugPos, radius, depth, this.tmpDebugDir, { glassy });
+    };
+    if (this.debugEnabled) {
+      this.attachDebugHandles();
+    }
+
     scene.add(this.terrain.group);
     scene.add(this.ground.group);
     scene.add(this.destruction.group);
     scene.add(this.cloudSea.group);
+  }
+
+  /** 在 ?debug 模式下暴露 debugCrater：若 window.__game 已存在則掛載其上，否則經由 window.__arenaDebug 提供 */
+  private attachDebugHandles(): void {
+    if (typeof window === 'undefined') return;
+    const host = window.__game as unknown as GameDebugHost | undefined;
+    if (host && typeof host === 'object') {
+      host.debugCrater = this.debugCraterFn;
+      this.attachedToGame = true;
+    } else if (!window.__arenaDebug) {
+      window.__arenaDebug = {
+        debugCrater: this.debugCraterFn,
+        resetTerrain: () => this.reset(),
+        getTerrainStats: () => this.terrain.deformer.getStats(),
+        deformer: this.terrain.deformer,
+      };
+    }
   }
 
   applyQuality(level: QualityLevel): void {
@@ -64,6 +151,9 @@ export class ArenaLevel {
   }
 
   update(dt: number, elapsed: number, camera?: Camera): void {
+    if (this.debugEnabled && !this.attachedToGame && typeof window !== 'undefined' && window.__game) {
+      this.attachDebugHandles();
+    }
     this.cloudSea.update(dt, camera);
     this.terrain.update(dt, elapsed, camera);
     this.ground.update(dt, camera);
@@ -71,10 +161,14 @@ export class ArenaLevel {
   }
 
   reset(): void {
+    // 先還原地形偏移與碰撞體，確保後續地磚、道具與建築以原始地形高度重置
+    this.terrain.reset();
+    this.ground.reset();
     this.destruction.reset();
   }
 
   dispose(): void {
+    this.destruction.setTerrainDeformer(null);
     this.destruction.dispose();
     this.ground.dispose();
     this.cloudSea.dispose();

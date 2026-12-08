@@ -4,6 +4,7 @@ import createPainterlyGrass, { type PainterlyGrassInstance } from '../../vfx/lib
 import { DESTRUCTIBLE_FOOTPRINTS } from '../destruction/arenaBuildings';
 import { createSeededRng } from '../destruction/generators';
 import { islandEdgeRadius, sampleIslandHeight, stonePathFactor } from '../islandGeo';
+import type { TerrainDeformEvent } from '../terrain/types';
 
 /** 擺放類型：石板路緣、建築牆腳、浮島外緣 */
 type GrassZone = 'tileEdge' | 'buildingBase' | 'islandRim';
@@ -22,6 +23,8 @@ interface GrassPatchRuntime {
   readonly inst: PainterlyGrassInstance;
   readonly spec: GrassPatchSpec;
   active: boolean;
+  destroyed: boolean;
+  flattenMul: number;
   lastDensity: number;
 }
 
@@ -201,7 +204,7 @@ export class PainterlyGrassField {
       // 跳過 0.6 秒萌芽過渡，開局第一幀草地同白花已完全展開
       inst.update(0.85 + rng() * 0.4);
       this.group.add(inst.group);
-      this.patches.push({ inst, spec, active: true, lastDensity: baseDensity });
+      this.patches.push({ inst, spec, active: true, destroyed: false, flattenMul: 1, lastDensity: baseDensity });
     }
     this.applyQuality(initialQuality);
   }
@@ -220,11 +223,51 @@ export class PainterlyGrassField {
       const p = this.patches[i]!;
       const show = i < maxPatches;
       p.active = show;
-      p.inst.group.visible = show;
-      if (show && Math.abs(p.lastDensity - density) > 0.01) {
+      p.inst.group.visible = show && !p.destroyed;
+      if (show && !p.destroyed && Math.abs(p.lastDensity - density) > 0.01) {
         p.inst.setOptions({ density });
         p.lastDensity = density;
       }
+    }
+    this.lastCamPos.set(9999, 9999, 9999);
+  }
+
+  /** 地形變形反應：彈坑內草叢清除隱藏，坑緣外圍草叢壓平並貼合隆起新高度 */
+  applyDeformation(ev: TerrainDeformEvent): void {
+    const halfLen = ev.length * 0.5;
+    for (const p of this.patches) {
+      if (p.destroyed) continue;
+      const dx = p.spec.x - ev.center.x;
+      const dz = p.spec.z - ev.center.z;
+      let d: number;
+      if (halfLen > 0.01) {
+        const along = Math.max(-halfLen, Math.min(halfLen, dx * ev.dirX + dz * ev.dirZ));
+        d = Math.hypot(dx - ev.dirX * along, dz - ev.dirZ * along);
+      } else {
+        d = Math.hypot(dx, dz);
+      }
+      const patchR = PRESET_ROOT_RADIUS * p.spec.scaleXZ;
+      if (d < ev.radius * 0.92 + (ev.depth >= 1.2 ? patchR * 0.35 : 0)) {
+        p.destroyed = true;
+        p.inst.group.visible = false;
+      } else if (d < ev.radius + patchR) {
+        // 坑緣草叢壓矮並同步更新貼地高度，避免懸空或穿地
+        p.flattenMul = Math.min(p.flattenMul, 0.38);
+        const newY = sampleIslandHeight(p.spec.x, p.spec.z) - 0.06;
+        p.inst.group.position.y = newY;
+        p.inst.group.scale.y = p.spec.scaleY * p.flattenMul;
+      }
+    }
+  }
+
+  /** 對局重開時還原所有被炸毀或壓平的手繪草叢 */
+  reset(): void {
+    for (const p of this.patches) {
+      p.destroyed = false;
+      p.flattenMul = 1;
+      p.inst.group.position.set(p.spec.x, p.spec.y, p.spec.z);
+      p.inst.group.scale.set(p.spec.scaleXZ, p.spec.scaleY, p.spec.scaleXZ);
+      p.inst.group.visible = p.active;
     }
     this.lastCamPos.set(9999, 9999, 9999);
   }
@@ -243,7 +286,10 @@ export class PainterlyGrassField {
         const baseD = DENSITY_BY_QUALITY[this.quality];
         const cullDist = this.quality === 'low' ? 28 : this.quality === 'medium' ? 40 : 54;
         for (const p of this.patches) {
-          if (!p.active) continue;
+          if (!p.active || p.destroyed) {
+            p.inst.group.visible = false;
+            continue;
+          }
           const dx = p.spec.x - this.tmpCamPos.x;
           const dz = p.spec.z - this.tmpCamPos.z;
           const dist = Math.hypot(dx, dz);
@@ -263,7 +309,7 @@ export class PainterlyGrassField {
       }
     }
     for (const p of this.patches) {
-      if (p.active && p.inst.group.visible) p.inst.update(safeDt);
+      if (p.active && !p.destroyed && p.inst.group.visible) p.inst.update(safeDt);
     }
   }
 

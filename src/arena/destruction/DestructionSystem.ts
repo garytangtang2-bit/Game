@@ -8,6 +8,7 @@ import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 import type { QualityLevel } from '../../render/Quality';
 import { sampleIslandHeight } from '../islandGeo';
 import { buildBeveledBrickGeo, buildSimpleBrickGeo } from '../ProceduralStoneTex';
+import type { TerrainDeformer } from '../terrain/TerrainDeformer';
 import { ArchPartManager } from './ArchPartManager';
 import { buildArenaBuildings } from './arenaBuildings';
 import { CastleDecor } from './CastleDecor';
@@ -117,6 +118,14 @@ export class DestructionSystem {
   private readonly collapseChunks: CollapseChunk[] = [];
   private readonly dirtyMeshes = new Set<InstancedMesh>();
   private quality: QualityLevel = 'medium';
+  private terrainDeformer: TerrainDeformer | null = null;
+  private terrainClock = 0;
+  private lastSmallExplodeTime = -99;
+  private readonly lastSmallExplodePos = new Vector3();
+  private lastTrenchTime = -99;
+  private readonly lastTrenchPos = new Vector3();
+  private readonly tmpDir = new Vector3();
+  private readonly tmpMid = new Vector3();
 
   private readonly tmpMat = new Matrix4();
   private readonly tmpChunkMat = new Matrix4();
@@ -206,6 +215,114 @@ export class DestructionSystem {
     );
 
     this.rebuildAllStatic();
+  }
+
+  /** 掛載地形變形系統，令大招／隕石／火爆／風旋自動透過既有破壞入口刻劃地形 */
+  setTerrainDeformer(deformer: TerrainDeformer | null): void {
+    this.terrainDeformer = deformer;
+  }
+
+  /** 依爆炸半徑與力道映射至地形變形印記（不修改 src/skills/**，於破壞入口統一觸發） */
+  private triggerTerrainFromExplode(center: Vector3, radius: number, force: number): void {
+    const def = this.terrainDeformer;
+    if (!def) return;
+    const groundY = sampleIslandHeight(center.x, center.z);
+    // 高空爆炸（例如大招光束中段空中爆點或高塔頂部）不直接炸穿地面
+    if (center.y > groundY + 3.0) return;
+
+    if (radius >= 8.5) {
+      // F 鍵星劍大招終結爆破：r 8 m、深 3.5 m、玻璃態熔岩坑底
+      def.stamp('crater', center, 8.0, 3.5, undefined, { glassy: true });
+    } else if (radius >= 6.5) {
+      if (force >= 12.8) {
+        // 土元素隕石墜落：r 6 m、深 2.5 m
+        def.stamp('crater', center, 6.0, 2.5);
+      } else {
+        // 星劍大招持續段連爆：預先燒蝕淺熔坑，最終由終結段擴成 8 m 巨坑
+        def.stamp('crater', center, 5.2, 0.95, undefined, { glassy: true });
+      }
+    } else if (radius >= 3.5) {
+      // 火龍捲爆裂／落雷中爆：淺焦灼坑（0.3 m）
+      def.stamp('scorch', center, Math.min(4.2, radius * 0.9), 0.3);
+    } else if (radius >= 1.8) {
+      // 沿路徑連續小爆：兩點間距 1.2–12 m 且間隔 ≤ 0.45 s → 刻出淺溝槽
+      const dt = this.terrainClock - this.lastSmallExplodeTime;
+      if (dt > 0 && dt <= 0.45) {
+        const dx = center.x - this.lastSmallExplodePos.x;
+        const dz = center.z - this.lastSmallExplodePos.z;
+        const segLen = Math.hypot(dx, dz);
+        if (segLen >= 1.2 && segLen <= 12.0) {
+          this.tmpDir.set(dx / segLen, 0, dz / segLen);
+          this.tmpMid.set(
+            (center.x + this.lastSmallExplodePos.x) * 0.5,
+            groundY,
+            (center.z + this.lastSmallExplodePos.z) * 0.5,
+          );
+          def.stamp('trench', this.tmpMid, 1.7, 0.38, this.tmpDir, { length: segLen + 1.2 });
+        }
+      }
+      this.lastSmallExplodeTime = this.terrainClock;
+      this.lastSmallExplodePos.copy(center);
+    }
+  }
+
+  /** 將彈坑內破裂的倒角石板轉為物理碎片（重用既有 FractureShardPool，零額外 draw call） */
+  spawnFloorTileDebris(
+    x: number, y: number, z: number,
+    sx: number, sy: number, sz: number,
+    yaw: number, colorHex: number,
+    vx: number, vy: number, vz: number,
+  ): void {
+    this.tmpVec.set(vx, vy, vz);
+    this.clampDebrisVelocity(this.tmpVec);
+    this.shardPool.spawnStoneShatter(x, y, z, yaw, sx, Math.max(0.18, sy * 1.4), sz, colorHex, this.tmpVec, 'chunk', 1);
+    this.enforceDebrisLimit();
+  }
+
+  /** 將彈坑內遭波及的木箱／木桶／柵欄炸成物理木片 */
+  spawnWoodPropDebris(x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
+    this.tmpVec.set(vx, vy, vz);
+    this.clampDebrisVelocity(this.tmpVec);
+    this.shardPool.spawnWoodShatter(x, y, z, Math.random() * Math.PI * 2, 0.9, 0.9, this.tmpVec, 3);
+    this.enforceDebrisLimit();
+  }
+
+  /**
+   * 地形淘空建築地基檢查：
+   * 當彈坑使建築底層磚塊腳下地面下降超過 0.35 m 時，將失去承托的基磚轉為落坑動態剛體，
+   * 並呼叫既有 afterDamage／supportCheck 令整座失支撐的塔樓或城牆自然傾斜倒塌。
+   */
+  applyTerrainUndercut(center: Vector3, radius: number, depth: number): number {
+    if (depth < 0.45) return 0;
+    const checkR2 = (radius * 1.08) * (radius * 1.08);
+    const affectedBuildings = new Set<number>();
+    const minDamagedLayer = new Map<number, number>();
+    let undercut = 0;
+
+    for (let i = 0; i < this.bricks.length; i++) {
+      const br = this.bricks[i]!;
+      if (br.state !== 0 || br.spec.layer > 1) continue;
+      const s = br.spec;
+      const dx = s.x - center.x;
+      const dz = s.z - center.z;
+      if (dx * dx + dz * dz > checkR2) continue;
+      const newGroundY = sampleIslandHeight(s.x, s.z);
+      // 磚底懸空超過 0.35 m 即視為地基被淘空
+      if (s.y - s.sy * 0.5 > newGroundY + 0.35) {
+        const dist = Math.hypot(dx, dz) || 1;
+        this.tmpVec.set((dx / dist) * -1.4 + (Math.random() - 0.5) * 0.8, -0.6, (dz / dist) * -1.4 + (Math.random() - 0.5) * 0.8);
+        this.activateBrick(i, this.tmpVec, true, true);
+        affectedBuildings.add(s.buildingId);
+        const prevMin = minDamagedLayer.get(s.buildingId) ?? 999;
+        if (s.layer < prevMin) minDamagedLayer.set(s.buildingId, s.layer);
+        undercut++;
+      }
+    }
+
+    if (undercut > 0) {
+      this.afterDamage(affectedBuildings, minDamagedLayer, center);
+    }
+    return undercut;
   }
 
   /** 依畫質動態調整磚塊倒角 LOD、建築小裝飾、碎片陰影與塵雲粒子密度 */
@@ -370,6 +487,7 @@ export class DestructionSystem {
       this.particles.spawnExplosionDust(center.x, center.y, center.z, radius, Math.min(1.5, 0.7 + broken * 0.015));
       this.afterDamage(affectedBuildings, minDamagedLayer, center);
     }
+    this.triggerTerrainFromExplode(center, radius, force);
     return broken;
   }
 
@@ -428,6 +546,20 @@ export class DestructionSystem {
       rec.body.setLinvel({ x: this.tmpVec.x, y: this.tmpVec.y, z: this.tmpVec.z }, true);
     }
     this.shardPool.pushInRadius(center, radius, dir, forwardSpeed, upSpeed);
+
+    // 風刃旋風沿地面前進時（pushDebris r≥4、forwardSpeed≥4.5）於路徑犁出 0.4 m 淺溝槽
+    if (this.terrainDeformer && radius >= 4.0 && forwardSpeed >= 4.5) {
+      const groundY = sampleIslandHeight(center.x, center.z);
+      if (center.y <= groundY + 3.0) {
+        const dt = this.terrainClock - this.lastTrenchTime;
+        const movedSq = (center.x - this.lastTrenchPos.x) ** 2 + (center.z - this.lastTrenchPos.z) ** 2;
+        if (dt > 0.35 || movedSq >= 3.24) {
+          this.lastTrenchTime = this.terrainClock;
+          this.lastTrenchPos.copy(center);
+          this.terrainDeformer.stamp('trench', center, 1.85, 0.4, dir, { length: 3.4 });
+        }
+      }
+    }
   }
 
   /** 沿線段切割破壞 API（冰川突刺／天降光柱／除錯右鍵切割） */
@@ -956,6 +1088,7 @@ export class DestructionSystem {
 
   /** 每幀更新：同步傾斜倒塌整段、兩段式落地碎裂、預切割碎片、尖頂與粒子 */
   update(dt: number, _camera?: Camera): void {
+    this.terrainClock += Math.max(0, dt);
     const fadeDelay = Math.max(1.5, this.tuning.fadeDelay);
     const isLow = this.quality === 'low';
     this.matSet.update(dt);
@@ -1081,6 +1214,8 @@ export class DestructionSystem {
 
   /** 重建全部可破壞建築、細節部件並清除所有動態碎片與倒塌整段 */
   reset(): void {
+    this.lastSmallExplodeTime = -99;
+    this.lastTrenchTime = -99;
     for (const ch of this.collapseChunks) this.physics.world.removeRigidBody(ch.body);
     this.collapseChunks.length = 0;
     for (const rec of this.activeDebris) {

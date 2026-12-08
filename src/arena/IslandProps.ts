@@ -1,11 +1,28 @@
-import { type Camera, Group, Vector3 } from 'three';
+import { type Camera, Group, InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three';
 import { InstancedBannerPosts } from '../objects/BannerPostProp';
 import { generateIslandPropLayout, type PlacedItem } from '../objects/IslandPropLayout';
 import { InstancedLibraryProp } from '../objects/ObjectLibrary';
 import { InstancedStoneLanterns } from '../objects/StoneLanternProp';
 import { InstancedWindBushes } from '../objects/WindBushProp';
 import type { QualityLevel } from '../render/Quality';
+import { islandEdgeRadius, sampleIslandHeight } from './islandGeo';
 import { buildPlazaSlabs } from './PlazaSlabs';
+import type { TerrainDeformEvent } from './terrain/types';
+
+/** 彈坑內木箱／木桶／柵欄碎裂為物理木片之回呼 */
+export type PropDebrisSpawner = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => void;
+
+type PropReactKind = 'rock' | 'vegetation' | 'wood' | 'stoneProp';
+
+interface PropStampRecord {
+  readonly cx: number;
+  readonly cz: number;
+  readonly radius: number;
+  readonly depth: number;
+  readonly dirX: number;
+  readonly dirZ: number;
+  readonly halfLen: number;
+}
 
 export interface PropExclusion {
   readonly x: number;
@@ -45,11 +62,22 @@ export class IslandProps {
   private readonly bushes: InstancedWindBushes;
   private readonly lanterns: InstancedStoneLanterns;
   private readonly banners: InstancedBannerPosts;
+  private readonly lanternBaseMats: Matrix4[];
+  private readonly bannerBaseMats: Matrix4[];
+  private readonly woodPropCoords: { x: number; y: number; z: number; broken: boolean }[] = [];
+  private readonly stamps: PropStampRecord[] = [];
   private quality: QualityLevel = 'medium';
   private readonly tmpCamPos = new Vector3();
   private readonly tmpCamFwd = new Vector3();
   private readonly lastCamPos = new Vector3(9999, 9999, 9999);
   private readonly lastCamFwd = new Vector3();
+  private readonly tmpMat = new Matrix4();
+  private readonly tmpPos = new Vector3();
+  private readonly tmpQuat = new Quaternion();
+  private readonly tmpScale = new Vector3();
+  private readonly tmpTiltAxis = new Vector3();
+  private readonly tmpTiltQ = new Quaternion();
+  private readonly zeroMat = new Matrix4().makeScale(0, 0, 0);
 
   constructor(exclusions: readonly PropExclusion[]) {
     this.group.name = 'islandProps';
@@ -100,6 +128,15 @@ export class IslandProps {
     for (const item of layout.bushes) this.bushes.add(item.matrix, item.tint);
     this.bushes.build();
 
+    this.lanternBaseMats = layout.lanterns.map((it) => it.matrix.clone());
+    this.bannerBaseMats = layout.banners.map((it) => it.matrix.clone());
+    for (const list of [layout.crates, layout.barrels, layout.fences]) {
+      for (const it of list) {
+        this.tmpPos.setFromMatrixPosition(it.matrix);
+        this.woodPropCoords.push({ x: this.tmpPos.x, y: this.tmpPos.y, z: this.tmpPos.z, broken: false });
+      }
+    }
+
     this.lanterns = new InstancedStoneLanterns();
     for (const item of layout.lanterns) this.lanterns.add(item.matrix);
     this.lanterns.build();
@@ -126,6 +163,159 @@ export class IslandProps {
     this.lanterns.applyVisibleFraction(level === 'low' ? 0.5 : 1.0);
     this.banners.applyVisibleFraction(level === 'low' ? 0.5 : 1.0);
     this.lastCamPos.set(9999, 9999, 9999);
+    if (this.stamps.length > 0) this.applyStampsToAllGroups();
+  }
+
+  /** 地形變形反應：坑內植物／木箱移除或壓平、坑緣道具往外推傾並貼合新高度 */
+  applyDeformation(ev: TerrainDeformEvent, spawnPropDebris?: PropDebrisSpawner): void {
+    const rec: PropStampRecord = {
+      cx: ev.center.x,
+      cz: ev.center.z,
+      radius: ev.radius,
+      depth: ev.depth,
+      dirX: ev.dirX,
+      dirZ: ev.dirZ,
+      halfLen: ev.length * 0.5,
+    };
+    if (this.stamps.length >= 48) this.stamps.shift();
+    this.stamps.push(rec);
+
+    // 彈坑內木箱、木桶與柵欄爆裂為物理木片
+    if (spawnPropDebris && ev.depth >= 0.25) {
+      const breakR = ev.radius * 0.9;
+      for (const w of this.woodPropCoords) {
+        if (w.broken) continue;
+        const d = this.distToRecord(w.x, w.z, rec);
+        if (d < breakR) {
+          w.broken = true;
+          const dx = w.x - rec.cx;
+          const dz = w.z - rec.cz;
+          const h = Math.hypot(dx, dz) || 1;
+          const spd = Math.min(7.5, 2.2 + ev.depth * 1.4);
+          spawnPropDebris(w.x, w.y + 0.45, w.z, (dx / h) * spd, 3.0 + ev.depth * 1.1, (dz / h) * spd);
+        }
+      }
+    }
+
+    // 先還原原始矩陣再套用所有印記，確保與視錐剔除完全冪等一致
+    const frac = this.quality === 'low' ? 0.42 : this.quality === 'medium' ? 0.85 : 1.0;
+    for (const prop of this.libProps) prop.applyVisibleFraction(frac);
+    this.bushes.applyVisibleFraction(frac);
+    this.applyStampsToAllGroups();
+    this.lastCamPos.set(9999, 9999, 9999);
+  }
+
+  /** 對局重開時還原全部環境道具位置與可見狀態 */
+  reset(): void {
+    if (this.stamps.length === 0) return;
+    this.stamps.length = 0;
+    for (const w of this.woodPropCoords) w.broken = false;
+    this.restoreStaticGroup(this.lanterns.group, this.lanternBaseMats);
+    this.restoreStaticGroup(this.banners.group, this.bannerBaseMats);
+    this.applyQuality(this.quality);
+  }
+
+  private distToRecord(x: number, z: number, r: PropStampRecord): number {
+    const dx = x - r.cx;
+    const dz = z - r.cz;
+    if (r.halfLen <= 0.01) return Math.hypot(dx, dz);
+    const along = Math.max(-r.halfLen, Math.min(r.halfLen, dx * r.dirX + dz * r.dirZ));
+    return Math.hypot(dx - r.dirX * along, dz - r.dirZ * along);
+  }
+
+  private restoreStaticGroup(group: Group, baseMats: readonly Matrix4[]): void {
+    group.traverse((o) => {
+      if (!(o instanceof InstancedMesh)) return;
+      const n = Math.min(o.count, baseMats.length);
+      for (let i = 0; i < n; i++) o.setMatrixAt(i, baseMats[i]!);
+      o.instanceMatrix.needsUpdate = true;
+    });
+  }
+
+  private applyStampsToAllGroups(): void {
+    for (const prop of this.libProps) {
+      const kind: PropReactKind = prop.id === 'angular-rock'
+        ? 'rock'
+        : (prop.id === 'wooden-crate' || prop.id === 'wooden-barrel' || prop.id === 'wooden-fence')
+          ? 'wood'
+          : 'vegetation';
+      this.deformGroupMeshes(prop.group, kind, null);
+    }
+    this.deformGroupMeshes(this.bushes.group, 'vegetation', null);
+    this.deformGroupMeshes(this.lanterns.group, 'stoneProp', this.lanternBaseMats);
+    this.deformGroupMeshes(this.banners.group, 'stoneProp', this.bannerBaseMats);
+  }
+
+  private deformGroupMeshes(group: Group, kind: PropReactKind, baseMats: readonly Matrix4[] | null): void {
+    if (this.stamps.length === 0) return;
+    group.traverse((o) => {
+      if (!(o instanceof InstancedMesh) || o.count === 0) return;
+      let dirty = false;
+      for (let i = 0; i < o.count; i++) {
+        if (baseMats && i < baseMats.length) this.tmpMat.copy(baseMats[i]!);
+        else o.getMatrixAt(i, this.tmpMat);
+        this.tmpMat.decompose(this.tmpPos, this.tmpQuat, this.tmpScale);
+        if (this.tmpScale.x < 1e-4) continue;
+
+        let removed = false;
+        let modified = false;
+        for (let si = 0; si < this.stamps.length; si++) {
+          const st = this.stamps[si]!;
+          const d = this.distToRecord(this.tmpPos.x, this.tmpPos.z, st);
+          const rimOuter = st.radius * 1.48;
+          if (d > rimOuter) continue;
+
+          if (d < st.radius * 0.88) {
+            if (kind === 'rock') {
+              // 稜角岩滑入新坑底並微傾
+              this.tmpPos.y = sampleIslandHeight(this.tmpPos.x, this.tmpPos.z) - 0.14 * this.tmpScale.y;
+              modified = true;
+            } else if (kind === 'vegetation' && d >= st.radius * 0.72) {
+              // 內緣植物壓扁並貼合坑壁
+              this.tmpScale.y *= 0.16;
+              this.tmpPos.y = sampleIslandHeight(this.tmpPos.x, this.tmpPos.z) - 0.06;
+              modified = true;
+            } else {
+              removed = true;
+              break;
+            }
+          } else {
+            // 坑緣道具受衝擊往外推開並外傾，貼齊隆起坑緣
+            const t = (d - st.radius * 0.88) / Math.max(0.1, rimOuter - st.radius * 0.88);
+            const dx = this.tmpPos.x - st.cx;
+            const dz = this.tmpPos.z - st.cz;
+            const hLen = Math.hypot(dx, dz) || 1;
+            const nx = dx / hLen;
+            const nz = dz / hLen;
+            const push = (1 - t) * Math.min(2.2, st.depth * 0.72 + 0.55);
+            let newX = this.tmpPos.x + nx * push;
+            let newZ = this.tmpPos.z + nz * push;
+            const rNew = Math.hypot(newX, newZ);
+            const edgeLim = islandEdgeRadius(Math.atan2(newZ, newX)) - 1.4;
+            if (rNew > edgeLim && rNew > 0.001) {
+              const s = edgeLim / rNew;
+              newX *= s;
+              newZ *= s;
+            }
+            this.tmpPos.set(newX, sampleIslandHeight(newX, newZ) - 0.05, newZ);
+            const tiltAng = (1 - t) * Math.min(0.48, 0.16 + st.depth * 0.12);
+            this.tmpTiltAxis.set(-nz, 0, nx);
+            this.tmpTiltQ.setFromAxisAngle(this.tmpTiltAxis, tiltAng);
+            this.tmpQuat.premultiply(this.tmpTiltQ);
+            modified = true;
+          }
+        }
+        if (removed) {
+          o.setMatrixAt(i, this.zeroMat);
+          dirty = true;
+        } else if (modified) {
+          this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+          o.setMatrixAt(i, this.tmpMat);
+          dirty = true;
+        }
+      }
+      if (dirty) o.instanceMatrix.needsUpdate = true;
+    });
   }
 
   setAtmosphere(sunDir: Vector3, fogColor: string, fogDensity: number): void {
@@ -161,6 +351,7 @@ export class IslandProps {
           low ? 14 : high ? 40 : 22,
           low ? 36 : high ? 75 : 52,
         );
+        if (this.stamps.length > 0) this.applyStampsToAllGroups();
       }
     }
     for (const prop of this.libProps) prop.update(dt);

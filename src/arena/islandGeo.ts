@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Color } from 'three';
+import { BufferAttribute, BufferGeometry, Color, Vector3 } from 'three';
 
 /** 主浮空島基準半徑（直徑約 72 m，令邊緣懸崖與下方雲海自然入鏡） */
 export const ISLAND_RADIUS = 36;
@@ -43,10 +43,20 @@ export function stonePathFactor(x: number, z: number): number {
   return Math.max(hub, nsPath, ewPath, diagPath);
 }
 
+/** 地形變形偏移取樣器（由 TerrainDeformer 註冊，令所有高度查詢自動跟隨彈坑與溝槽） */
+export type TerrainOffsetSampler = (x: number, z: number) => number;
+
+let activeOffsetSampler: TerrainOffsetSampler | null = null;
+
+/** 註冊或清除全域主島高度偏移取樣器（null 表示還原為原始地形） */
+export function setTerrainDeformationSampler(sampler: TerrainOffsetSampler | null): void {
+  activeOffsetSampler = sampler;
+}
+
 /**
- * 主浮空島頂面高度函數：石板主走道略高如城牆脊道，兩側緩落為草坡、碎石與雲海懸崖。
+ * 主浮空島未變形之原始頂面高度函數：石板主走道略高如城牆脊道，兩側緩落為草坡、碎石與雲海懸崖。
  */
-export function sampleIslandHeight(x: number, z: number): number {
+export function sampleBaseIslandHeight(x: number, z: number): number {
   const r = Math.hypot(x, z);
   const angle = Math.atan2(z, x);
   const edge = islandEdgeRadius(angle);
@@ -66,6 +76,27 @@ export function sampleIslandHeight(x: number, z: number): number {
   // 懸崖外緣微降，自然過渡至雲海與石拱橋頭
   const cliffDrop = smoothstep(0.80, 0.92, t) * -0.95 + smoothstep(0.92, 1.0, t) * -1.45;
   return ridge + centerDome + hills + cliffDrop;
+}
+
+/**
+ * 主浮空島頂面即時高度函數：回傳原始高度加上當前地形變形偏移量。
+ * 所有既有呼叫者（角色移動、AI、道具、瞄準、碎片）無需改動即自動貼合彈坑地形。
+ */
+export function sampleIslandHeight(x: number, z: number): number {
+  const base = sampleBaseIslandHeight(x, z);
+  return activeOffsetSampler ? base + activeOffsetSampler(x, z) : base;
+}
+
+/**
+ * 以中央有限差分計算主浮空島地表單位法線（自動納入彈坑坡度與隆起坑緣）。
+ */
+export function sampleTerrainNormal(x: number, z: number, out = new Vector3()): Vector3 {
+  const eps = 0.35;
+  const hL = sampleIslandHeight(x - eps, z);
+  const hR = sampleIslandHeight(x + eps, z);
+  const hD = sampleIslandHeight(x, z - eps);
+  const hU = sampleIslandHeight(x, z + eps);
+  return out.set(hL - hR, 2 * eps, hD - hU).normalize();
 }
 
 // 冷紫灰石縫泥灰與飽和橄欖草地基色：石縫保留立體對比、草地對抗低仰角暖光仍呈飽和綠金
@@ -117,28 +148,55 @@ export interface IslandGeoResult {
   undersideGeometry: BufferGeometry;
 }
 
-/** 建立圓盤狀頂面網格（法線嚴格朝 +Y） */
+/** 建立圓盤狀頂面網格（法線嚴格朝 +Y；外圈貼齊 TOP_SEGS 多邊形以與懸崖無縫接合） */
 function buildTopDisc(rings: number, segs: number, withColors: boolean): BufferGeometry {
   const vertCount = 1 + rings * segs;
   const pos = new Float32Array(vertCount * 3);
   const col = withColors ? new Float32Array(vertCount * 3) : null;
   const c = new Color();
 
-  const cy = sampleIslandHeight(0, 0);
+  const cy = sampleBaseIslandHeight(0, 0);
   pos[0] = 0; pos[1] = cy; pos[2] = 0;
   if (col) {
     sampleSurfaceColor(0, 0, cy, c);
     col[0] = c.r; col[1] = c.g; col[2] = c.b;
   }
 
+  // 預先取樣 TOP_SEGS 崖頂多邊形，確保當 segs 為 TOP_SEGS 整倍數時最外圈與懸崖第 0 圈逐點重合
+  const sub = segs % TOP_SEGS === 0 ? segs / TOP_SEGS : 0;
+  const rimEdge: [number, number, number][] | null = sub > 1 ? [] : null;
+  if (rimEdge) {
+    for (let i = 0; i < TOP_SEGS; i++) {
+      const a = (i / TOP_SEGS) * Math.PI * 2;
+      const r = islandEdgeRadius(a);
+      const ex = Math.cos(a) * r;
+      const ez = Math.sin(a) * r;
+      rimEdge.push([ex, sampleBaseIslandHeight(ex, ez), ez]);
+    }
+  }
+
   for (let ri = 1; ri <= rings; ri++) {
     const frac = ri / rings;
+    const isOuterAligned = ri === rings && rimEdge !== null;
     for (let si = 0; si < segs; si++) {
-      const angle = (si / segs) * Math.PI * 2;
-      const r = islandEdgeRadius(angle) * frac;
-      const x = Math.cos(angle) * r;
-      const z = Math.sin(angle) * r;
-      const y = sampleIslandHeight(x, z);
+      let x: number;
+      let y: number;
+      let z: number;
+      if (isOuterAligned && rimEdge) {
+        const i0 = Math.floor(si / sub);
+        const f = (si % sub) / sub;
+        const p0 = rimEdge[i0]!;
+        const p1 = rimEdge[(i0 + 1) % TOP_SEGS]!;
+        x = p0[0] + (p1[0] - p0[0]) * f;
+        y = p0[1] + (p1[1] - p0[1]) * f;
+        z = p0[2] + (p1[2] - p0[2]) * f;
+      } else {
+        const angle = (si / segs) * Math.PI * 2;
+        const r = islandEdgeRadius(angle) * frac;
+        x = Math.cos(angle) * r;
+        z = Math.sin(angle) * r;
+        y = sampleBaseIslandHeight(x, z);
+      }
       const idx = (1 + (ri - 1) * segs + si) * 3;
       pos[idx] = x; pos[idx + 1] = y; pos[idx + 2] = z;
       if (col) {
@@ -178,9 +236,14 @@ export type IslandDetail = 'high' | 'low';
 /** 頂面圓盤外圈分段（懸崖第 0 圈逐點沿用此多邊形，確保頂面與岩壁無縫） */
 const TOP_SEGS = 128;
 
+/** 建立可變形高細分頂面幾何體（中／高畫質 84×256 足以刻劃 6–8 m 隕石坑與坑緣；低畫質 64×128） */
+export function buildIslandTopGeometry(detail: IslandDetail = 'high'): BufferGeometry {
+  return detail === 'low' ? buildTopDisc(64, TOP_SEGS, true) : buildTopDisc(84, TOP_SEGS * 2, true);
+}
+
 /** 建立主浮空島幾何體（高細節渲染頂面 + 輕量碰撞頂面 + 分層岩壁懸崖岩底） */
 export function buildMainIslandGeometries(detail: IslandDetail = 'high'): IslandGeoResult {
-  const topGeometry = buildTopDisc(64, TOP_SEGS, true);
+  const topGeometry = buildIslandTopGeometry(detail);
   const collisionGeometry = buildTopDisc(24, 48, false);
   const undersideGeometry = buildIslandCliffGeometry(detail);
   return { topGeometry, collisionGeometry, undersideGeometry };
@@ -430,7 +493,7 @@ export function buildIslandCliffGeometry(detail: IslandDetail = 'high'): BufferG
     const a = (i / TOP_SEGS) * Math.PI * 2;
     const r = islandEdgeRadius(a);
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    topEdge.push([x, sampleIslandHeight(x, z), z]);
+    topEdge.push([x, sampleBaseIslandHeight(x, z), z]);
   }
 
   // 每圈頂點（位置 + 顏色）

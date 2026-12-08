@@ -5,8 +5,9 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { QualityLevel } from '../render/Quality';
 import { DESTRUCTIBLE_FOOTPRINTS, SATELLITE_ISLANDS } from './destruction/arenaBuildings';
 import { DistantIslands } from './DistantIslands';
-import { buildIslandCliffGeometry, buildMainIslandGeometries, type IslandDetail } from './islandGeo';
+import { buildIslandCliffGeometry, buildIslandTopGeometry, buildMainIslandGeometries, type IslandDetail } from './islandGeo';
 import { IslandProps, type PropExclusion } from './IslandProps';
+import { TerrainDeformer } from './terrain/TerrainDeformer';
 
 /** T2 建築位置預留規格（塔／城牆） */
 export interface BuildingSlot {
@@ -32,28 +33,36 @@ export const BUILDING_SLOTS: readonly BuildingSlot[] = [
  */
 export class ArenaTerrain {
   readonly group = new Group();
+  /** 主浮空島持久地形變形系統（公開供 ArenaLevel 接線與 ?debug 測試） */
+  readonly deformer: TerrainDeformer;
   private readonly rockMaterials: IslandRockMaterialBundle;
-  private readonly topGeometry: BufferGeometry;
+  private readonly topMesh: Mesh;
+  private readonly topGeos: Partial<Record<IslandDetail, BufferGeometry>> = {};
   private readonly underMesh: Mesh;
   private readonly cliffGeos: Partial<Record<IslandDetail, BufferGeometry>> = {};
   private cliffDetail: IslandDetail = 'high';
-  private readonly props: IslandProps;
+  readonly props: IslandProps;
   private readonly distant: DistantIslands;
 
   constructor(physics: PhysicsWorld, sunDir: Vector3) {
     this.group.name = 'arenaTerrain';
 
-    // 1) 主浮空島（高細節頂面 + 多層懸崖岩底，搭配 onBeforeCompile 岩石與青苔材質）
+    // 1) 地形變形系統（含 8×8 分塊 Rapier 碰撞體、GPU 偏移與灼熱貼圖、噴濺岩片）
+    this.deformer = new TerrainDeformer(physics, sunDir);
+
+    // 2) 主浮空島（可變形高細分頂面 + 多層懸崖岩底）
     const { topGeometry, collisionGeometry, undersideGeometry } = buildMainIslandGeometries('high');
-    this.topGeometry = topGeometry;
+    collisionGeometry.dispose();
+    this.topGeos.high = topGeometry;
     this.cliffGeos.high = undersideGeometry;
     this.rockMaterials = createIslandRockMaterials(sunDir);
 
-    const topMesh = new Mesh(topGeometry, this.rockMaterials.topMaterial);
+    const topMesh = new Mesh(topGeometry, this.deformer.topMaterial);
     topMesh.receiveShadow = true;
-    // 主島頂面只接收陰影，毋須向自身投射陰影（省 16k 陰影三角形）
+    // 主島頂面只接收陰影，毋須向自身投射陰影
     topMesh.castShadow = false;
     topMesh.name = 'islandTop';
+    this.topMesh = topMesh;
 
     const underMesh = new Mesh(undersideGeometry, this.rockMaterials.cliffMaterial);
     // 浮空島底部懸崖位於地表之下，對競技場無可見陰影貢獻（省 ~36k 陰影三角形）
@@ -61,21 +70,7 @@ export class ArenaTerrain {
     underMesh.receiveShadow = true;
     underMesh.name = 'islandUnderside';
     this.underMesh = underMesh;
-    this.group.add(topMesh, underMesh);
-
-    // 2) Rapier 靜態三角網格碰撞（使用輕量頂面幾何，兼顧精度與效能）
-    const posAttr = collisionGeometry.getAttribute('position');
-    const idxAttr = collisionGeometry.getIndex();
-    if (posAttr && idxAttr) {
-      const vertices = new Float32Array(posAttr.array as ArrayLike<number>);
-      const indices = new Uint32Array(idxAttr.array as ArrayLike<number>);
-      const body = physics.world.createRigidBody(physics.R.RigidBodyDesc.fixed());
-      physics.world.createCollider(
-        physics.R.ColliderDesc.trimesh(vertices, indices).setCollisionGroups(CollisionGroups.env),
-        body,
-      );
-    }
-    collisionGeometry.dispose();
+    this.group.add(topMesh, underMesh, this.deformer.group);
 
     // 2b) 3 座拱橋連接的衛星浮空島頂面靜態圓柱碰撞體（讓玩家可經拱橋上島對戰）
     for (const sat of SATELLITE_ISLANDS) {
@@ -102,7 +97,7 @@ export class ArenaTerrain {
     this.group.add(this.distant.group);
   }
 
-  /** 依畫質切換懸崖細分等級與實例化道具數量（草地畫質由 ArenaGround 處理） */
+  /** 依畫質切換頂面／懸崖細分等級與實例化道具數量（草地畫質由 ArenaGround 處理） */
   applyQuality(level: QualityLevel): void {
     const target: IslandDetail = level === 'low' ? 'low' : 'high';
     if (target !== this.cliffDetail) {
@@ -113,26 +108,42 @@ export class ArenaTerrain {
         this.cliffGeos[target] = geo;
       }
       this.underMesh.geometry = geo;
+      let topGeo = this.topGeos[target];
+      if (!topGeo) {
+        topGeo = buildIslandTopGeometry(target);
+        this.topGeos[target] = topGeo;
+      }
+      this.topMesh.geometry = topGeo;
     }
     this.props.applyQuality(level);
   }
 
   setAtmosphere(sunDir: Vector3, fogColor: string, fogDensity: number): void {
     this.rockMaterials.setSunDirection(sunDir);
+    this.deformer.setSunDirection(sunDir);
     this.props.setAtmosphere(sunDir, fogColor, fogDensity);
     this.distant.setAtmosphere(sunDir, fogColor, fogDensity);
   }
 
   update(dt: number, elapsed: number, camera?: Camera): void {
     this.rockMaterials.update(elapsed);
+    this.deformer.update(dt, elapsed);
     this.props.update(dt, camera);
     this.distant.update(dt, elapsed);
   }
 
+  /** 對局重開時還原地形變形、碰撞體與島上道具 */
+  reset(): void {
+    this.deformer.reset();
+    this.props.reset();
+  }
+
   dispose(): void {
-    this.topGeometry.dispose();
+    this.topGeos.high?.dispose();
+    this.topGeos.low?.dispose();
     this.cliffGeos.high?.dispose();
     this.cliffGeos.low?.dispose();
+    this.deformer.dispose();
     this.rockMaterials.dispose();
     this.props.dispose();
     this.distant.dispose();

@@ -1,7 +1,8 @@
 import { type Camera, Group } from 'three';
 import type { QualityLevel } from '../../render/Quality';
-import { FlagstoneFloor } from './FlagstoneFloor';
+import { FlagstoneFloor, type TileDebrisSpawner } from './FlagstoneFloor';
 import { PainterlyGrassField } from './PainterlyGrassField';
+import type { TerrainDeformEvent } from '../terrain/types';
 
 /**
  * 00GameDevs 標準競技場地面：
@@ -32,6 +33,17 @@ export class ArenaGround {
   applyQuality(level: QualityLevel): void {
     this.flagstones.applyQuality(level);
     this.grass.applyQuality(level);
+  }
+
+  /** 將地形變形套用至倒角石板地磚（破碎落坑／坑緣傾斜）與手繪草地（移除／壓平） */
+  applyDeformation(ev: TerrainDeformEvent, spawnTileDebris?: TileDebrisSpawner): void {
+    this.flagstones.applyDeformation(ev, spawnTileDebris);
+    this.grass.applyDeformation(ev);
+  }
+
+  reset(): void {
+    this.flagstones.reset();
+    this.grass.reset();
   }
 
   update(dt: number, camera?: Camera): void {
