@@ -70,13 +70,20 @@ export class MageAvatar {
     model.scale.setScalar(scale);
     model.position.y = -box.min.y * scale;
 
-    styleKayKitModel(model, '#ffe0b8', 0.26);
+    // 主角專屬暖紅跟隨補光與暖金邊緣光：只套用於角色材質，確保紅袍背面在任何角度都鮮紅立體不變啡黑
+    styleKayKitModel(model, '#ff9c5c', 0.30, {
+      fillHex: '#ffaa6e',
+      fillStrength: 0.42,
+      rimPower: 3.4,
+    });
     this.cape = new FlowingCape({
-      baseHex: '#a81624',
-      darkHex: '#520a14',
+      baseHex: '#ba1a28',
+      darkHex: '#630d18',
       trimHex: '#ebb43e',
       trimLightHex: '#fff3ad',
-      rimHex: '#ffd89e',
+      rimHex: '#ffb870',
+      fillHex: '#ffaa6e',
+      fillStrength: 0.34,
     });
     (model.getObjectByName('chest') ?? model).add(this.cape.mesh);
 

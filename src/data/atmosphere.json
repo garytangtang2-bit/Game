@@ -1,6 +1,6 @@
 {
   "sun": {
-    "elevationDeg": 15,
+    "elevationDeg": 14.5,
     "azimuthDeg": 214,
     "color": [
       1.0,
@@ -9,12 +9,20 @@
     ],
     "intensity": 24
   },
+  "sunDiscDir": {
+    "elevationDeg": 14.5,
+    "azimuthDeg": 214
+  },
+  "keyLightDir": {
+    "elevationDeg": 33,
+    "azimuthDeg": 306
+  },
   "sky": {
     "intensity": 0.4,
     "ground": [
-      0.18,
-      0.13,
-      0.24
+      0.16,
+      0.14,
+      0.28
     ],
     "backgroundBelow": [
       0.16,
@@ -22,7 +30,7 @@
       0.22
     ]
   },
-  "environmentIntensity": 0.32,
+  "environmentIntensity": 0.3,
   "exposure": 1.04,
   "fog": {
     "density": 0.0017,

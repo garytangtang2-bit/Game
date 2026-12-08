@@ -63,13 +63,15 @@ export function setupArenaDebugGui(
   mv.add(m, 'gravity', 10, 45, 0.5).name('重力');
   mv.close();
 
-  // ── 光線 ──
+  // ── 光線（天空太陽與場景主光源分離調整） ──
   const lt = gui.addFolder('光線');
   const l = tuning.light;
-  lt.add(l, 'sunElevationDeg', 5, 75, 0.5).name('太陽仰角').onChange(cb.onLightOrFogChange);
-  lt.add(l, 'sunAzimuthDeg', 0, 360, 1).name('太陽方位').onChange(cb.onLightOrFogChange);
-  lt.add(l, 'sunIntensity', 0, 8, 0.1).name('陽光強度').onChange(cb.onLightOrFogChange);
-  lt.addColor(l, 'sunColor').name('陽光顏色').onChange(cb.onLightOrFogChange);
+  lt.add(l.sunDiscDir, 'elevationDeg', 3, 60, 0.5).name('天空太陽仰角').onChange(cb.onLightOrFogChange);
+  lt.add(l.sunDiscDir, 'azimuthDeg', 0, 360, 1).name('天空太陽方位').onChange(cb.onLightOrFogChange);
+  lt.add(l.keyLightDir, 'elevationDeg', 10, 75, 0.5).name('主光源仰角').onChange(cb.onLightOrFogChange);
+  lt.add(l.keyLightDir, 'azimuthDeg', 0, 360, 1).name('主光源方位').onChange(cb.onLightOrFogChange);
+  lt.add(l, 'sunIntensity', 0, 8, 0.1).name('主光強度').onChange(cb.onLightOrFogChange);
+  lt.addColor(l, 'sunColor').name('主光顏色').onChange(cb.onLightOrFogChange);
   lt.add(l, 'hemiIntensity', 0, 2.5, 0.05).name('半球光強度').onChange(cb.onLightOrFogChange);
   lt.addColor(l, 'hemiSkyColor').name('半球天空色').onChange(cb.onLightOrFogChange);
   lt.addColor(l, 'hemiGroundColor').name('半球地面色').onChange(cb.onLightOrFogChange);

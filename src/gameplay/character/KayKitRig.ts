@@ -5,32 +5,70 @@ import {
 import { addShaderPatch } from '../../render/ShaderPatches';
 import { createCapeTextures } from './CapeTexture';
 
-/** 為角色材質加上極細的視角 Fresnel 輪廓光（高次方、低強度，避免整人發光） */
-export function attachFresnelRim(mat: MeshStandardMaterial, hex: string, strength: number, power = 4.0): void {
-  const rimCol = new Color(hex);
+/** 角色專屬補光與邊緣光設定（僅寫入角色自身材質，不外溢污染地面或環境） */
+export interface CharacterLightOptions {
+  rimHex: string;
+  rimStrength: number;
+  rimPower?: number;
+  /** 視角跟隨補光色（跟隨鏡頭左上方，令紅袍在任何角度都有暖紅受光面不變啡黑） */
+  fillHex?: string;
+  /** 角色補光強度（0 = 關閉） */
+  fillStrength?: number;
+}
+
+/**
+ * 為角色材質加上視角跟隨暖補光與 Fresnel 輪廓光：
+ * - 補光以視空間方向計算（永遠從鏡頭左上方輕柔補光），並依反照率峰值做壓縮提亮，
+ *   能把暗紅兜帽與袍背提亮為鮮活暖紅（避免逆光或轉身時變啡黑），同時不把金邊過曝，也不影響場景其他物件。
+ */
+export function attachCharacterFillAndRim(mat: MeshStandardMaterial, opts: CharacterLightOptions): void {
+  const rimCol = new Color(opts.rimHex);
+  const fillCol = new Color(opts.fillHex ?? opts.rimHex);
+  const rimPower = opts.rimPower ?? 4.0;
+  const fillStrength = opts.fillStrength ?? 0;
   addShaderPatch(
     mat,
     (shader) => {
       shader.uniforms['uRimColor'] = { value: rimCol };
-      shader.uniforms['uRimStrength'] = { value: strength };
-      shader.uniforms['uRimPower'] = { value: power };
+      shader.uniforms['uRimStrength'] = { value: opts.rimStrength };
+      shader.uniforms['uRimPower'] = { value: rimPower };
+      shader.uniforms['uFillColor'] = { value: fillCol };
+      shader.uniforms['uFillStrength'] = { value: fillStrength };
       shader.fragmentShader =
-        `uniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uRimPower;\n` +
+        `uniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uRimPower;\nuniform vec3 uFillColor;\nuniform float uFillStrength;\n` +
         shader.fragmentShader.replace(
           '#include <emissivemap_fragment>',
           `#include <emissivemap_fragment>
           vec3 rimN = normalize(normal);
           vec3 rimV = normalize(vViewPosition);
           float rimF = pow(1.0 - clamp(abs(dot(rimN, rimV)), 0.0, 1.0), uRimPower);
+          if (uFillStrength > 0.001) {
+            // 鏡頭左上方虛擬跟隨補光（視空間）：保留立體明暗過渡，且依反照率動態提亮暗部色塊
+            vec3 fillDir = normalize(vec3(-0.42, 0.48, 0.77));
+            float fillNdl = max(dot(rimN, fillDir), 0.0) * 0.65 + 0.35;
+            float albedoPeak = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+            float shadowLift = uFillStrength / (albedoPeak + 0.14);
+            totalEmissiveRadiance += diffuseColor.rgb * uFillColor * (fillNdl * shadowLift);
+          }
           totalEmissiveRadiance += uRimColor * rimF * uRimStrength;`,
         );
     },
-    `kaykit_rim_${hex}_${strength}`,
+    `kaykit_fillrim_${opts.rimHex}_${opts.rimStrength}_${opts.fillHex ?? 'none'}_${fillStrength}`,
   );
 }
 
-/** 設定 KayKit 模型陰影、像素清晰貼圖過濾與邊緣光 */
-export function styleKayKitModel(root: Object3D, rimHex: string, rimStrength: number): void {
+/** 為角色材質加上極細的視角 Fresnel 輪廓光（保留向下相容介面） */
+export function attachFresnelRim(mat: MeshStandardMaterial, hex: string, strength: number, power = 4.0): void {
+  attachCharacterFillAndRim(mat, { rimHex: hex, rimStrength: strength, rimPower: power });
+}
+
+/** 設定 KayKit 模型陰影、像素清晰貼圖過濾、專屬跟隨補光與邊緣光 */
+export function styleKayKitModel(
+  root: Object3D,
+  rimHex: string,
+  rimStrength: number,
+  fill?: { fillHex: string; fillStrength: number; rimPower?: number },
+): void {
   const patched = new Set<MeshStandardMaterial>();
   root.traverse((obj) => {
     if (!(obj instanceof Mesh)) return;
@@ -45,7 +83,13 @@ export function styleKayKitModel(root: Object3D, rimHex: string, rimStrength: nu
         m.map.needsUpdate = true;
       }
       m.roughness = Math.max(0.62, m.roughness);
-      attachFresnelRim(m, rimHex, rimStrength, 4.0);
+      attachCharacterFillAndRim(m, {
+        rimHex,
+        rimStrength,
+        rimPower: fill?.rimPower ?? 4.0,
+        fillHex: fill?.fillHex,
+        fillStrength: fill?.fillStrength,
+      });
     }
   });
 }
@@ -56,6 +100,8 @@ export interface CapeStyle {
   trimHex: string;
   trimLightHex: string;
   rimHex: string;
+  fillHex?: string;
+  fillStrength?: number;
 }
 
 /**
@@ -99,7 +145,13 @@ export class FlowingCape {
       metalness: 0.12,
       side: DoubleSide,
     });
-    attachFresnelRim(mat, style.rimHex, 0.2, 4.6);
+    attachCharacterFillAndRim(mat, {
+      rimHex: style.rimHex,
+      rimStrength: 0.24,
+      rimPower: 4.0,
+      fillHex: style.fillHex,
+      fillStrength: style.fillStrength,
+    });
     this.mesh = new Mesh(this.geo, mat);
     this.mesh.name = 'flowingCape';
     this.mesh.castShadow = true;

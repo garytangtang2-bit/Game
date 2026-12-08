@@ -17,13 +17,24 @@ type RGB = readonly [number, number, number];
 const rgb = (c: readonly number[]): Color => new Color(c[0] ?? 0, c[1] ?? 0, c[2] ?? 0);
 const scaled = (c: readonly number[], k: number): [number, number, number] => [(c[0] ?? 0) * k, (c[1] ?? 0) * k, (c[2] ?? 0) * k];
 
-/** 太陽方位角（弧度；0 = +Z、90° = +X） */
-export const SUN_AZIMUTH = MathUtils.degToRad(data.sun.azimuthDeg);
+/** 依仰角與方位角（度；0° = +Z、90° = +X、180° = -Z、270° = -X）計算單位方向向量 */
+function dirFromAngles(elevationDeg: number, azimuthDeg: number, out = new Vector3()): Vector3 {
+  const el = MathUtils.degToRad(elevationDeg);
+  const az = MathUtils.degToRad(azimuthDeg);
+  return out.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).normalize();
+}
 
-/** 太陽方向（從地面指向太陽），在任何材質編譯前就要確定，供霧與柳葉透光使用 */
+/** 天空太陽方位角（弧度；維持左前地平線供高度霧散射使用，與主光源刻意分離） */
+export const SUN_AZIMUTH = MathUtils.degToRad(data.sunDiscDir.azimuthDeg);
+
+/** 天空太陽方向（從地面指向天空太陽圓盤，供霧、天空球、god rays 與雲海使用） */
 export function computeSunDirection(): Vector3 {
-  const el = MathUtils.degToRad(data.sun.elevationDeg);
-  return new Vector3(Math.cos(el) * Math.sin(SUN_AZIMUTH), Math.sin(el), Math.cos(el) * Math.cos(SUN_AZIMUTH)).normalize();
+  return dirFromAngles(data.sunDiscDir.elevationDeg, data.sunDiscDir.azimuthDeg);
+}
+
+/** 場景主平行光方向（從地面指向光源；由開局鏡頭左後上方照入，與天空太陽分離） */
+export function computeKeyLightDirection(): Vector3 {
+  return dirFromAngles(data.keyLightDir.elevationDeg, data.keyLightDir.azimuthDeg);
 }
 
 export function sunColor(): Color {
@@ -47,14 +58,20 @@ export function installAtmosphereShaders(): void {
 }
 
 /**
- * 夕陽大氣系統：程序化夕陽天空、PMREM 環境光、單一太陽 DirectionalLight、HemisphereLight 補光與霧。
+ * 夕陽大氣系統（藝術化分離打光）：
+ * - `sunDiscDirection`：天空太陽圓盤、夕陽光暈、體積光束（god rays）與雲海散射，維持背景左前地平線。
+ * - `keyLightDirection`：主平行光（DirectionalLight）與陰影投射，改由開局鏡頭左後上方照入，
+ *   令面向鏡頭的塔身、石板路與角色都成為暖金受光面，同時保留冷紫背光陰影。
  */
 export class Atmosphere {
-  readonly sunDirection = computeSunDirection();
+  /** 天空太陽方向（天空球、god rays、雲海、高度霧散射皆鎖定此方向，不隨主光移動） */
+  readonly sunDiscDirection = computeSunDirection();
+  /** 實際主平行光與陰影方向（由鏡頭左後上方照入，與天空太陽分離） */
+  readonly keyLightDirection = computeKeyLightDirection();
   readonly sunColor = sunColor();
-  /** 唯一太陽平行光（仰角 25–35°，由鏡頭側後方照向主浮空島） */
+  /** 唯一場景主平行光（沿 keyLightDirection 照向浮空島群，陰影向右前方投射） */
   readonly sunLight: DirectionalLight;
-  /** 半球補光（天空暖粉紫、地面暗綠，防止陰影死黑） */
+  /** 冷藍紫半球補光（僅支撐背光面與陰影層次，確保陰影面維持冷紫 B >= R） */
   readonly hemiLight: HemisphereLight;
   sky: Mesh | null = null;
   private envMap: Texture | null = null;
@@ -70,27 +87,35 @@ export class Atmosphere {
     scene.fog = new FogExp2(new Color('#b892d4'), 0.0017);
     renderer.toneMappingExposure = 1.04;
 
-    // 單一太陽平行光：主導受光面暖金橙光影，覆蓋主浮空島與 3 座拱橋衛星浮空島
-    this.sunLight = new DirectionalLight('#ffb24e', 4.3);
+    // 主平行光：暖金色主導受光面，陰影相機依新主光方向（左後上方 → 右前方）重新校準覆蓋主島與 3 座衛星島
+    this.sunLight = new DirectionalLight('#ffb454', 3.5);
     this.sunLight.castShadow = true;
     const sc = this.sunLight.shadow.camera;
     sc.left = -88;
     sc.right = 88;
-    sc.top = 88;
-    sc.bottom = -88;
-    sc.near = 10;
-    sc.far = 290;
-    this.sunLight.shadow.bias = -0.0003;
+    sc.top = 76;
+    sc.bottom = -76;
+    sc.near = 25;
+    sc.far = 300;
+    this.sunLight.shadow.bias = -0.00035;
     this.sunLight.shadow.normalBias = 0.045;
     sc.layers.set(LAYER_SHARED);
     sc.layers.enable(LAYER_SHADOW);
     sc.layers.enable(LAYER_PROP);
-    this.sunLight.target.position.set(0, 0, -14);
+    // 目標略偏 +X（涵蓋東側衛星島與向右前方投射的塔影），避免邊緣陰影截斷
+    this.sunLight.target.position.set(6, 0, -14);
+    this.sunLight.position.copy(this.sunLight.target.position).addScaledVector(this.keyLightDirection, 150);
+    sc.updateProjectionMatrix();
     scene.add(this.sunLight, this.sunLight.target);
 
-    // 半球補光：壓低強度僅撐起背光面與陰影的冷紫藍層次，不蓋過太陽暖光
-    this.hemiLight = new HemisphereLight('#9d84e8', '#31387a', 0.72);
+    // 半球補光：清澈冷藍紫天頂＋深靛地面反彈，確保所有背光面與陰影保持冷紫（B >= R）
+    this.hemiLight = new HemisphereLight('#8478f0', '#283076', 0.78);
     scene.add(this.hemiLight);
+  }
+
+  /** 相容存取器：回傳天空太陽方向（供 god rays、雲海、霧與遠景使用） */
+  get sunDirection(): Vector3 {
+    return this.sunDiscDirection;
   }
 
   /** 背光方向的地平線色（低畫質水面以此代替反射） */
@@ -130,9 +155,10 @@ export class Atmosphere {
 
   /** 建立程序化夕陽漸層天空並烘焙 PMREM 環境光（無需外部貼圖） */
   initProceduralSky(light: LightTuning, fog: FogTuning): void {
-    this.updateSunVector(light.sunElevationDeg, light.sunAzimuthDeg);
+    this.updateDirections(light);
     this.sunColor.set(light.sunColor);
-    this.proceduralSkyMat = createSunsetSkyMaterial(this.sunDirection, this.sunColor);
+    // 天空球只綁定 sunDiscDirection（左前地平線夕陽），與實際主光分離
+    this.proceduralSkyMat = createSunsetSkyMaterial(this.sunDiscDirection, this.sunColor);
     this.sky = createSunsetSkyMesh(this.proceduralSkyMat);
     this.scene.add(this.sky);
     this.bakeProceduralEnv();
@@ -142,8 +168,8 @@ export class Atmosphere {
   private bakeProceduralEnv(): void {
     const pmrem = new PMREMGenerator(this.renderer);
     const envScene = new Scene();
-    // 使用冷紫平衡專用天空球烘焙 PMREM，避免強暖紅太陽污染背光陰影
-    const envMat = createSunsetEnvMaterial(this.sunDirection);
+    // PMREM 暖光瓣對齊主光側 keyLightDirection，讓背光面與陰影只吃到乾淨冷藍紫環境光（B >= R）
+    const envMat = createSunsetEnvMaterial(this.keyLightDirection);
     const envSky = createSunsetSkyMesh(envMat);
     envScene.add(envSky);
     const rt = pmrem.fromScene(envScene, 0.02, 0.1, 100);
@@ -155,15 +181,14 @@ export class Atmosphere {
     pmrem.dispose();
   }
 
-  private updateSunVector(elevationDeg: number, azimuthDeg: number): void {
-    const el = MathUtils.degToRad(elevationDeg);
-    const az = MathUtils.degToRad(azimuthDeg);
-    this.sunDirection.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).normalize();
+  private updateDirections(light: LightTuning): void {
+    dirFromAngles(light.sunDiscDir.elevationDeg, light.sunDiscDir.azimuthDeg, this.sunDiscDirection);
+    dirFromAngles(light.keyLightDir.elevationDeg, light.keyLightDir.azimuthDeg, this.keyLightDirection);
   }
 
   /** 即時套用光線與霧的調參數值 */
   applyLightAndFog(light: LightTuning, fog: FogTuning): void {
-    this.updateSunVector(light.sunElevationDeg, light.sunAzimuthDeg);
+    this.updateDirections(light);
     this.sunColor.set(light.sunColor);
     this.scene.environmentIntensity = light.envIntensity;
     this.renderer.toneMappingExposure = light.exposure;
@@ -173,16 +198,17 @@ export class Atmosphere {
     }
     if (this.proceduralSkyMat) {
       const u = this.proceduralSkyMat.uniforms;
-      (u['uSunDir']?.value as Vector3 | undefined)?.copy(this.sunDirection);
+      (u['uSunDir']?.value as Vector3 | undefined)?.copy(this.sunDiscDirection);
       (u['uSunColor']?.value as Color | undefined)?.copy(this.sunColor);
     }
-    // 太陽平行光置於目標中心沿 sunDirection * 135 處，覆蓋主島與北側衛星島群
-    this.sunLight.position.copy(this.sunLight.target.position).addScaledVector(this.sunDirection, 135);
+    // 主平行光沿獨立 keyLightDirection * 150 照向浮空島群（不隨天空太陽走），避免陰影截斷
+    this.sunLight.position.copy(this.sunLight.target.position).addScaledVector(this.keyLightDirection, 150);
     this.sunLight.intensity = light.sunIntensity;
     this.sunLight.color.copy(this.sunColor);
     this.sunLight.target.updateMatrixWorld();
+    this.sunLight.shadow.camera.updateProjectionMatrix();
 
-    // 半球補光：天空暖粉紫 + 地面暗綠
+    // 半球補光：冷藍紫天頂 + 深靛地面反彈
     this.hemiLight.color.set(light.hemiSkyColor);
     this.hemiLight.groundColor.set(light.hemiGroundColor);
     this.hemiLight.intensity = light.hemiIntensity;

@@ -12,12 +12,12 @@ const SLAB_TYPES: readonly (readonly [number, number])[] = [
   [0.37, 0.35], // 細小補縫方石
 ];
 
-/** 明亮清透淡冷紫灰石色盤（#dad8ee 至 #eae6f6）：在強化方向光＋降低冷環境光後仍穩定呈目標粉紫灰，且倒角能吃出暖金高光 */
+/** 清透冷紫灰石色盤（#cbd0f2 至 #dadbf6）：配合仰角 33° 暖金主光後落在目標石板路 (140–170, 100–125, 130–165)，並保留冷紫陰影層次 */
 const WARM_STONE_PALETTE = [
-  new Color('#dad8ee'),
-  new Color('#dfddf1'),
-  new Color('#e4e1f4'),
-  new Color('#eae6f6'),
+  new Color('#cbd0f2'),
+  new Color('#d0d4f3'),
+  new Color('#d5d8f5'),
+  new Color('#dadbf6'),
 ];
 
 /**

@@ -106,7 +106,8 @@ export class Game {
     this.atmosphere = new Atmosphere(this.scene, this.camera.camera, this.pipeline.renderer);
     this.pipeline.onResize = () => this.atmosphere.updateFrustums();
 
-    this.level = new ArenaLevel(this.scene, physics, this.tuning, this.atmosphere.sunDirection);
+    // 關卡雲海、草地透光與遠景剪影維持對準天空太陽 sunDiscDirection，與主光分離
+    this.level = new ArenaLevel(this.scene, physics, this.tuning, this.atmosphere.sunDiscDirection);
     this.avatar = new MageAvatar();
     this.scene.add(this.avatar.root);
     this.opponent = new Opponent(
@@ -141,7 +142,7 @@ export class Game {
     ]);
     disposeLoaders();
     this.atmosphere.initProceduralSky(this.tuning.light, this.tuning.fog);
-    this.level.applyTuning(this.tuning, this.atmosphere.sunDirection);
+    this.level.applyTuning(this.tuning, this.atmosphere.sunDiscDirection);
     this.atmosphere.registerScene(this.scene);
     this.applyQuality();
     this.applySettings();
@@ -353,9 +354,10 @@ export class Game {
     this.pipeline.applyPostTuning(this.tuning.post);
     this.atmosphere.applyQuality(this.pipeline.preset);
     this.atmosphere.applyLightAndFog(this.tuning.light, this.tuning.fog);
-    this.pipeline.setSunDirection(this.atmosphere.sunDirection);
+    // 確保螢幕空間 god rays 與光暈始終鎖定天空太陽圓盤，不跟主光源走
+    this.pipeline.setSunDirection(this.atmosphere.sunDiscDirection);
     this.level.applyQuality(this.settings.quality);
-    this.level.applyTuning(this.tuning, this.atmosphere.sunDirection);
+    this.level.applyTuning(this.tuning, this.atmosphere.sunDiscDirection);
     this.bus.emit('quality:applied', { level: this.settings.quality });
   }
 
@@ -520,12 +522,12 @@ export class Game {
       },
       onLightOrFogChange: () => {
         this.atmosphere.applyLightAndFog(this.tuning.light, this.tuning.fog);
-        this.pipeline.setSunDirection(this.atmosphere.sunDirection);
-        this.level.applyTuning(this.tuning, this.atmosphere.sunDirection);
+        this.pipeline.setSunDirection(this.atmosphere.sunDiscDirection);
+        this.level.applyTuning(this.tuning, this.atmosphere.sunDiscDirection);
       },
       onBloomChange: () => this.pipeline.applyBloomTuning(this.tuning.bloom),
       onPostChange: () => this.pipeline.applyPostTuning(this.tuning.post),
-      onCloudsChange: () => this.level.applyTuning(this.tuning, this.atmosphere.sunDirection),
+      onCloudsChange: () => this.level.applyTuning(this.tuning, this.atmosphere.sunDiscDirection),
       onTestShake: () => this.camera.addTrauma(0.6),
       onResetBuildings: () => this.level.destruction.reset(),
       onSkillBurstTest: () => this.skills.triggerBurstTest(this.camera.camera),

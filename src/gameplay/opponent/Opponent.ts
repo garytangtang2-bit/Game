@@ -65,13 +65,20 @@ export class Opponent {
     model.scale.setScalar(scale);
     model.position.y = -box.min.y * scale;
 
-    styleKayKitModel(model, '#b8d2ff', 0.28);
+    // 對手保留冷紫藍專屬輕量跟隨補光與銀藍邊緣光，與主角紅袍形成明確冷暖對比
+    styleKayKitModel(model, '#b8d2ff', 0.28, {
+      fillHex: '#9eb6ff',
+      fillStrength: 0.22,
+      rimPower: 3.8,
+    });
     this.cape = new FlowingCape({
       baseHex: '#3f309e',
       darkHex: '#20165c',
       trimHex: '#9eb2db',
       trimLightHex: '#e6f0ff',
       rimHex: '#b8d2ff',
+      fillHex: '#9eb6ff',
+      fillStrength: 0.20,
     });
     (model.getObjectByName('chest') ?? model).add(this.cape.mesh);
     this.handGlow = new HandGlowRig('#ff8c3a', '#5ce1ff');

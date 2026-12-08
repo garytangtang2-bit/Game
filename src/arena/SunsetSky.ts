@@ -94,15 +94,16 @@ void main() {
  * 壓抑過曝暖紅太陽與下半球紅偏，改為清澈藍紫反彈與柔和粉紫天頂，
  * 讓背光面與陰影獲得乾淨藍紫環境光（B >= R），同時不改動視覺天空外觀。
  */
-export function createSunsetEnvMaterial(sunDir: Vector3): ShaderMaterial {
+export function createSunsetEnvMaterial(keyLightDir: Vector3): ShaderMaterial {
   return new ShaderMaterial({
     name: 'SunsetEnvIBL',
     uniforms: {
-      uSunDir: { value: sunDir.clone().normalize() },
-      uZenith: { value: new Color('#4c5bb8') },
-      uMid: { value: new Color('#7664b8') },
-      uHorizon: { value: new Color('#9e88bc') },
-      uBelow: { value: new Color('#303a7c') },
+      uSunDir: { value: keyLightDir.clone().normalize() },
+      // 冷藍紫天空球烘焙環境光：確保暖磚背光面與陰影維持乾淨冷紫（B >= R）
+      uZenith: { value: new Color('#4454c4') },
+      uMid: { value: new Color('#645ec2') },
+      uHorizon: { value: new Color('#7872bc') },
+      uBelow: { value: new Color('#26327c') },
     },
     vertexShader: /* glsl */ `
 varying vec3 vDir;

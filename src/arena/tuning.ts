@@ -44,9 +44,23 @@ export interface MoveTuning {
   staminaRegenDelay: number;
 }
 
+/** 方向角（仰角與方位角，單位：度；方位 0° = +Z、90° = +X、180° = -Z、270° = -X） */
+export interface LightDirectionAngles {
+  elevationDeg: number;
+  azimuthDeg: number;
+}
+
+/**
+ * 藝術化分離打光設定（對照目標概念圖）：
+ * - `sunDiscDir` 控制天空太陽圓盤、夕陽光暈、體積光束（god rays）與雲海散射，留在開局鏡頭左前方地平線營造夕陽氛圍。
+ * - `keyLightDir` 控制實際 DirectionalLight 主平行光與陰影投射，改由開局鏡頭左後上方（側約 55°、仰角 33°）照入，
+ *   避免開局逆光把塔身正面、石板路與主角紅袍背面壓成剪影黑塊，同時令陰影向右前方自然投射。
+ */
 export interface LightTuning {
-  sunElevationDeg: number;
-  sunAzimuthDeg: number;
+  /** 天空太陽圓盤、光暈與 god rays 方向（背景左前地平線，與主光源刻意分離） */
+  sunDiscDir: LightDirectionAngles;
+  /** 場景主平行光與陰影投射方向（開局鏡頭左後上方照入，確保面向鏡頭的塔身、石路與角色均為暖金受光面） */
+  keyLightDir: LightDirectionAngles;
   sunIntensity: number;
   sunColor: string;
   hemiSkyColor: string;
@@ -182,14 +196,16 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
     staminaRegenDelay: 0.35,
   },
   light: {
-    sunElevationDeg: 14.5,
-    sunAzimuthDeg: 214,
-    sunIntensity: 4.3,
-    sunColor: '#ffb24e',
-    hemiSkyColor: '#9d84e8',
-    hemiGroundColor: '#31387a',
-    hemiIntensity: 0.72,
-    envIntensity: 0.32,
+    // 天空太陽維持左前地平線（開局鏡頭可見太陽圓盤、霞光與 god rays）
+    sunDiscDir: { elevationDeg: 14.5, azimuthDeg: 214 },
+    // 主光源改由鏡頭左後上方照入（相對開局視角側偏約 56°、仰角 33°），陰影向右前方投射
+    keyLightDir: { elevationDeg: 33, azimuthDeg: 306 },
+    sunIntensity: 3.5,
+    sunColor: '#ffb454',
+    hemiSkyColor: '#8478f0',
+    hemiGroundColor: '#283076',
+    hemiIntensity: 0.78,
+    envIntensity: 0.30,
     exposure: 1.04,
   },
   fog: {
@@ -251,7 +267,11 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
 export function createTuning(): ArenaTuning {
   return {
     move: { ...DEFAULT_TUNING.move },
-    light: { ...DEFAULT_TUNING.light },
+    light: {
+      ...DEFAULT_TUNING.light,
+      sunDiscDir: { ...DEFAULT_TUNING.light.sunDiscDir },
+      keyLightDir: { ...DEFAULT_TUNING.light.keyLightDir },
+    },
     fog: { ...DEFAULT_TUNING.fog },
     bloom: { ...DEFAULT_TUNING.bloom },
     post: { ...DEFAULT_TUNING.post },
