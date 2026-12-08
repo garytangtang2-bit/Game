@@ -3,14 +3,14 @@ import { islandEdgeRadius } from '../../arena/islandGeo';
 import type { AiTuning, SkillTuning } from '../../arena/tuning';
 import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
-import type { SkillHazard } from '../combat/types';
+import type { CombatSkillKind, SkillHazard } from '../combat/types';
 import type { OpponentMoveCmd } from './OpponentMover';
 
 export type AiState = 'strafe' | 'approach' | 'retreat' | 'dodge' | 'cast';
 
 export interface AiDecision {
   readonly cmd: OpponentMoveCmd;
-  readonly castElement: 'fire' | 'ice' | null;
+  readonly castElement: CombatSkillKind | null;
   readonly state: AiState;
 }
 
@@ -26,6 +26,8 @@ export class OpponentAI {
   energy: number;
   fireCooldown = 0;
   iceCooldown = 0;
+  lightningCooldown = 0;
+  earthCooldown = 0;
 
   private strafeSign = 1;
   private strafeFlipTimer = 2.4;
@@ -50,6 +52,8 @@ export class OpponentAI {
     this.energy = this.skillTuning.energyMax;
     this.fireCooldown = 0.6;
     this.iceCooldown = 0.6;
+    this.lightningCooldown = 1.4;
+    this.earthCooldown = 2.0;
     this.strafeSign = Math.random() < 0.5 ? 1 : -1;
     this.strafeFlipTimer = 2.2;
     this.castThinkTimer = 0.7;
@@ -71,6 +75,8 @@ export class OpponentAI {
     this.energy = Math.min(st.energyMax, this.energy + st.energyRegen * dt);
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     this.iceCooldown = Math.max(0, this.iceCooldown - dt);
+    this.lightningCooldown = Math.max(0, this.lightningCooldown - dt);
+    this.earthCooldown = Math.max(0, this.earthCooldown - dt);
     this.dodgeCheckTimer = Math.max(0, this.dodgeCheckTimer - dt);
     this.dodgeCooldownGuard = Math.max(0, this.dodgeCooldownGuard - dt);
     this.strafeFlipTimer -= dt;
@@ -94,8 +100,8 @@ export class OpponentAI {
         this.dodgeCheckTimer = Math.max(0.12, this.aiTuning.reactionTime);
         const chance = Math.min(0.92, this.aiTuning.dodgeChance + (lowHp ? 0.1 : 0));
         if (Math.random() < chance) {
-          // 朝垂直於來襲技能方向衝刺，同時避開懸崖邊緣
-          const side = this.pickSafeDodgeDir(selfPos, threat.dir);
+          // 朝垂直於來襲技能方向（範圍技則朝遠離爆心方向）衝刺，同時避開懸崖並維持 12–20 m 內
+          const side = this.pickSafeDodgeDir(selfPos, playerPos, threat);
           this.dashDir.copy(side);
           wantDash = true;
           this.dodgeCooldownGuard = 0.75;
@@ -104,28 +110,37 @@ export class OpponentAI {
       }
     }
 
-    // 2) 距離與繞圈走位（預設 12–20 m，殘血時 10–16 m）
+    // 2) 距離與繞圈走位：嚴格維持 12–20 m（殘血時 10–16 m），防止拉開超過 30 m
     const minDist = lowHp ? 10 : 12;
     const maxDist = lowHp ? 16 : 20;
     this.moveDir.set(0, 0, 0);
     if (dist > maxDist) {
-      this.moveDir.addScaledVector(this.toPlayer, 0.82).addScaledVector(this.perp, 0.57);
-      if (!wantDash) this.state = 'approach';
+      // 超出 20 m 時以高權重直接逼近，超過 22 m 且衝刺就緒則立即前衝縮距
+      this.moveDir.addScaledVector(this.toPlayer, 0.94).addScaledVector(this.perp, 0.28);
+      if (!wantDash && dist > 22 && dashReady && !this.rayBlocked(selfPos, this.toPlayer, 3.6)) {
+        this.dashDir.copy(this.toPlayer);
+        wantDash = true;
+        this.state = 'approach';
+      } else if (!wantDash) {
+        this.state = 'approach';
+      }
     } else if (dist < minDist) {
-      this.moveDir.addScaledVector(this.toPlayer, -0.78).addScaledVector(this.perp, 0.62);
+      this.moveDir.addScaledVector(this.toPlayer, -0.72).addScaledVector(this.perp, 0.68);
       if (!wantDash) this.state = 'retreat';
     } else {
-      this.moveDir.copy(this.perp);
+      // 在 12–20 m 區間內繞圈並微調拉向中位距離 16 m，避免慣性飄出界
+      const centerPull = (dist - (minDist + maxDist) * 0.5) * 0.08;
+      this.moveDir.copy(this.perp).addScaledVector(this.toPlayer, centerPull);
       if (!wantDash) this.state = 'strafe';
     }
 
-    // 3) 簡單 raycast 避障與島嶼邊緣防墜
-    const wantJump = this.applyObstacleAvoidance(selfPos, grounded);
+    // 3) 簡單 raycast 避障與島嶼邊緣防墜（超出 maxDist 時絕不反向逃離玩家）
+    const wantJump = this.applyObstacleAvoidance(selfPos, grounded, dist > maxDist);
 
-    // 4) 有視線＋冷卻／能量足夠就施法
-    let castElement: 'fire' | 'ice' | null = null;
+    // 4) 有視線＋冷卻／能量足夠就依距離選招施法（遠距隕石、中距雷龍、近中距火／冰）
+    let castElement: CombatSkillKind | null = null;
     this.castThinkTimer -= dt * this.aiTuning.castFrequency * (lowHp ? 1.32 : 1.0);
-    if (!wantDash && this.castThinkTimer <= 0 && dist <= 26 && this.hasLineOfSight(selfPos, playerPos)) {
+    if (!wantDash && this.castThinkTimer <= 0 && dist <= st.earthRange && this.hasLineOfSight(selfPos, playerPos)) {
       castElement = this.tryPickSkill(dist);
       if (castElement) {
         this.state = 'cast';
@@ -149,21 +164,41 @@ export class OpponentAI {
     };
   }
 
-  private tryPickSkill(dist: number): 'fire' | 'ice' | null {
+  /** 依與玩家距離選招：遠距優先隕石、中距優先雷龍、近中距混用火龍捲與冰川突刺 */
+  private tryPickSkill(dist: number): CombatSkillKind | null {
     const st = this.skillTuning;
     const canFire = this.fireCooldown <= 0 && this.energy >= st.fireCost && dist <= st.fireRange;
     const canIce = this.iceCooldown <= 0 && this.energy >= st.iceCost && dist <= st.iceRange;
-    if (!canFire && !canIce) return null;
-    const pick: 'fire' | 'ice' = canFire && canIce
-      ? (dist < 16 && Math.random() < 0.55 ? 'ice' : 'fire')
-      : (canFire ? 'fire' : 'ice');
-    if (pick === 'fire') {
-      this.energy -= st.fireCost;
-      this.fireCooldown = st.fireCooldown;
+    const canLightning = this.lightningCooldown <= 0 && this.energy >= st.lightningCost && dist <= st.lightningRange;
+    const canEarth = this.earthCooldown <= 0 && this.energy >= st.earthCost && dist <= st.earthRange;
+
+    let pick: CombatSkillKind | null = null;
+    if (dist >= 17.5) {
+      if (canEarth && Math.random() < 0.72) pick = 'earth';
+      else if (canLightning && Math.random() < 0.65) pick = 'lightning';
+      else if (canFire) pick = 'fire';
+      else if (canEarth) pick = 'earth';
+      else if (canLightning) pick = 'lightning';
+    } else if (dist >= 12.5) {
+      if (canLightning && Math.random() < 0.56) pick = 'lightning';
+      else if (canFire && Math.random() < 0.55) pick = 'fire';
+      else if (canIce) pick = 'ice';
+      else if (canEarth && Math.random() < 0.4) pick = 'earth';
+      else if (canLightning) pick = 'lightning';
+      else if (canFire) pick = 'fire';
     } else {
-      this.energy -= st.iceCost;
-      this.iceCooldown = st.iceCooldown;
+      if (canIce && Math.random() < 0.58) pick = 'ice';
+      else if (canFire) pick = 'fire';
+      else if (canLightning) pick = 'lightning';
+      else if (canIce) pick = 'ice';
+      else if (canEarth) pick = 'earth';
     }
+    if (!pick) return null;
+
+    if (pick === 'fire') { this.energy -= st.fireCost; this.fireCooldown = st.fireCooldown; }
+    else if (pick === 'ice') { this.energy -= st.iceCost; this.iceCooldown = st.iceCooldown; }
+    else if (pick === 'lightning') { this.energy -= st.lightningCost; this.lightningCooldown = st.lightningCooldown; }
+    else { this.energy -= st.earthCost; this.earthCooldown = st.earthCooldown; }
     return pick;
   }
 
@@ -171,6 +206,11 @@ export class OpponentAI {
     for (const h of hazards) {
       const rx = selfPos.x - h.pos.x;
       const rz = selfPos.z - h.pos.z;
+      // 雷龍俯衝與隕石法陣為圓形範圍威脅，檢查自身是否處於落點半徑內
+      if (h.kind === 'earth' || h.kind === 'lightning') {
+        if (rx * rx + rz * rz <= (h.radius + 1.4) * (h.radius + 1.4)) return h;
+        continue;
+      }
       const along = rx * h.dir.x + rz * h.dir.z;
       if (along < -1.0 || along > Math.min(16, h.remainingRange + 2)) continue;
       const perpDist = Math.abs(rx * -h.dir.z + rz * h.dir.x);
@@ -179,16 +219,35 @@ export class OpponentAI {
     return null;
   }
 
-  private pickSafeDodgeDir(selfPos: Vector3, hazardDir: Vector3): Vector3 {
-    const left = new Vector3(-hazardDir.z, 0, hazardDir.x).normalize();
-    const right = left.clone().negate();
-    const scoreL = Math.hypot(selfPos.x + left.x * 5, selfPos.z + left.z * 5);
-    const scoreR = Math.hypot(selfPos.x + right.x * 5, selfPos.z + right.z * 5);
-    const prefer = scoreL < scoreR ? left : right;
-    return this.rayBlocked(selfPos, prefer, 3.2) ? prefer.negate() : prefer;
+  private pickSafeDodgeDir(selfPos: Vector3, playerPos: Vector3, hazard: SkillHazard): Vector3 {
+    const candA = new Vector3();
+    const candB = new Vector3();
+    if (hazard.kind === 'earth' || hazard.kind === 'lightning') {
+      const awayX = selfPos.x - hazard.pos.x;
+      const awayZ = selfPos.z - hazard.pos.z;
+      const len = Math.hypot(awayX, awayZ);
+      if (len > 0.2) candA.set(awayX / len, 0, awayZ / len);
+      else candA.copy(this.perp);
+      candB.set(-candA.z, 0, candA.x);
+    } else {
+      candA.set(-hazard.dir.z, 0, hazard.dir.x).normalize();
+      candB.copy(candA).negate();
+    }
+    const score = (d: Vector3): number => {
+      const nx = selfPos.x + d.x * 5.2;
+      const nz = selfPos.z + d.z * 5.2;
+      const centerDist = Math.hypot(nx, nz);
+      const pDist = Math.hypot(nx - playerPos.x, nz - playerPos.z);
+      // 同時優先留在島內且避免閃避後拉開超過 20 m
+      const distPenalty = Math.abs(pDist - 16) * 2.2 + (pDist > 20 ? (pDist - 20) * 6.0 : 0);
+      return centerDist + distPenalty;
+    };
+    const prefer = score(candA) <= score(candB) ? candA : candB;
+    const alt = prefer === candA ? candB : candA;
+    return this.rayBlocked(selfPos, prefer, 3.2) ? alt : prefer;
   }
 
-  private applyObstacleAvoidance(selfPos: Vector3, grounded: boolean): boolean {
+  private applyObstacleAvoidance(selfPos: Vector3, grounded: boolean, mustCloseGap: boolean): boolean {
     const r = Math.hypot(selfPos.x, selfPos.z);
     const safeEdge = islandEdgeRadius(Math.atan2(selfPos.z, selfPos.x)) - 5.2;
     if (r > safeEdge) {
@@ -207,11 +266,14 @@ export class OpponentAI {
     const blockR = this.rayBlocked(selfPos, right, 2.6);
     if (!blockL) this.moveDir.copy(left);
     else if (!blockR) this.moveDir.copy(right);
-    else {
+    else if (!mustCloseGap) {
       this.strafeSign *= -1;
       this.moveDir.negate();
+    } else {
+      // 超出 20 m 被矮障擋住時起跳翻越而非往後退
+      return grounded;
     }
-    return grounded && Math.random() < 0.35;
+    return grounded && Math.random() < 0.4;
   }
 
   private rayBlocked(origin: Vector3, dir: Vector3, dist: number): boolean {

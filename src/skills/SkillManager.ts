@@ -5,7 +5,9 @@ import type { SkillTuning } from '../arena/tuning';
 import type { Input } from '../core/Input';
 import type { Time } from '../core/Time';
 import type { ThirdPersonCamera } from '../gameplay/camera/ThirdPersonCamera';
-import type { CombatTarget, DamageEvent, FighterId, SkillHazard } from '../gameplay/combat/types';
+import type {
+  CombatSkillKind, CombatTarget, DamageEvent, FighterId, SkillHazard,
+} from '../gameplay/combat/types';
 import type { MageAvatar } from '../gameplay/player/MageAvatar';
 import type { PlayerController } from '../gameplay/player/PlayerController';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
@@ -14,7 +16,9 @@ import { AimRaycaster } from './AimRaycaster';
 import { CastJuice } from './CastJuice';
 import { FireTornadoSkill } from './FireTornadoSkill';
 import { GlacierSpikeSkill } from './GlacierSpikeSkill';
+import { LightningDragonSkill } from './LightningDragonSkill';
 import { MagicCircle } from './MagicCircle';
+import { MeteorFallSkill } from './MeteorFallSkill';
 import {
   ELEMENT_META, ELEMENT_ORDER, type ElementId, type HandSide,
   type SkillEffect, type SkillsHudSnapshot,
@@ -36,7 +40,7 @@ interface HandSlot {
 export class SkillManager {
   readonly group = new Group();
   readonly juice: CastJuice;
-  readonly sparks = new SparkParticlePool(960);
+  readonly sparks = new SparkParticlePool(1280);
   private readonly aim: AimRaycaster;
   private readonly magicCircle = new MagicCircle();
   private readonly skills = new Map<ElementId, SkillEffect>();
@@ -68,10 +72,17 @@ export class SkillManager {
 
     const fire = new FireTornadoSkill(this.sparks);
     const ice = new GlacierSpikeSkill(this.sparks);
+    const lightning = new LightningDragonSkill(this.sparks);
+    const earth = new MeteorFallSkill(this.sparks);
     this.skills.set('fire', fire);
     this.skills.set('ice', ice);
+    this.skills.set('lightning', lightning);
+    this.skills.set('earth', earth);
 
-    this.group.add(this.sparks.points, this.magicCircle.mesh, fire.group, ice.group);
+    this.group.add(
+      this.sparks.points, this.magicCircle.mesh,
+      fire.group, ice.group, lightning.group, earth.group,
+    );
     this.syncHandColors();
   }
 
@@ -111,31 +122,33 @@ export class SkillManager {
     return this.hazards.filter((h) => h.casterId !== forFighter);
   }
 
-  /** 對手 AI 施放技能（共用同一套火龍捲／冰川突刺效果與建築破壞） */
-  castForOpponent(element: 'fire' | 'ice', casterPos: Vector3, handPos: Vector3, targetPos: Vector3): void {
+  /** 對手 AI 施放技能（共用同一套火／冰／雷龍／隕石效果與建築破壞） */
+  castForOpponent(element: CombatSkillKind, casterPos: Vector3, handPos: Vector3, targetPos: Vector3): void {
     const effect = this.skills.get(element);
     if (!effect) return;
     const flat = new Vector3(targetPos.x - casterPos.x, 0, targetPos.z - casterPos.z);
     const dist = Math.max(0.01, flat.length());
     flat.divideScalar(dist);
     const dir = targetPos.clone().sub(handPos).normalize();
-    // 對手施法時於腳下與出招前方地面展開發光法陣（對照目標圖對手腳下青藍法陣）
-    const oppColor = element === 'ice' ? '#4de2ff' : '#ff8628';
+    const oppColor = ELEMENT_META[element].glowColor;
     this.magicCircle.trigger(casterPos, oppColor, 1.15, 3.6);
     const castSpot = casterPos.clone().addScaledVector(flat, 2.4);
     castSpot.y = sampleIslandHeight(castSpot.x, castSpot.z);
     this.magicCircle.trigger(castSpot, oppColor, 0.95, 2.8);
     effect.cast({
       casterId: 'opponent',
-      hand: element === 'fire' ? 'left' : 'right',
+      hand: element === 'fire' || element === 'lightning' ? 'left' : 'right',
       casterPos: casterPos.clone(),
       handPos: handPos.clone(),
       aim: { point: targetPos.clone(), direction: dir, flatDirection: flat, hit: true, distance: dist },
       destruction: this.destruction,
       tuning: this.tuning,
       targets: this.targets,
-      onImpact: (b, t, bl) => this.juice.triggerImpact(b, t * 0.45, bl * 0.45),
+      onImpact: (b, t, bl) => this.juice.triggerImpact(b, t * 0.55, bl * 0.5),
       onDamage: this.damageHandler,
+      onSkyDarken: (dur) => this.juice.triggerSkyDarken(dur),
+      onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt * 0.55, kind),
+      onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
     });
   }
 
@@ -160,8 +173,7 @@ export class SkillManager {
     const effect = this.skills.get(slot.element);
     if (!meta.unlocked || !effect) return false;
 
-    const cost = slot.element === 'fire' ? this.tuning.fireCost : this.tuning.iceCost;
-    const cd = slot.element === 'fire' ? this.tuning.fireCooldown : this.tuning.iceCooldown;
+    const { cost, cd } = this.getSkillCostAndCooldown(slot.element);
     if (!ignoreCost && (slot.cooldown > 0 || this.energy < cost)) return false;
 
     if (!ignoreCost) {
@@ -186,7 +198,8 @@ export class SkillManager {
       const spawnSpot = this.tmpHandPos.clone().addScaledVector(aimRelease.flatDirection, 2.3);
       spawnSpot.y = sampleIslandHeight(spawnSpot.x, spawnSpot.z);
       this.magicCircle.trigger(spawnSpot, meta.glowColor, 1.05, 3.4);
-      this.juice.triggerCast(slot.element === 'fire' ? 0.28 : 0.24, 0.9);
+      const castTrauma = slot.element === 'earth' ? 0.34 : slot.element === 'lightning' ? 0.32 : 0.26;
+      this.juice.triggerCast(castTrauma, 0.9);
       effect.cast({
         casterId: 'player',
         hand,
@@ -198,49 +211,74 @@ export class SkillManager {
         targets: this.targets,
         onImpact: (bricks, trauma, bloom) => this.juice.triggerImpact(bricks, trauma, bloom),
         onDamage: this.damageHandler,
+        onSkyDarken: (dur) => this.juice.triggerSkyDarken(dur),
+        onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt, kind),
+        onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
       });
     });
     return true;
   }
 
-  /** 截圖預設（?shot=keyart）專用：於指定位置展開雙方腳底法陣，並同時施放火龍捲與冰川突刺 */
-  triggerKeyartShowcase(playerPos: Vector3, oppPos: Vector3): void {
+  /** 截圖預設（?shot=keyart）專用：主角左下放火龍捲＋雷龍於中央，對手右上放冰刺落於主角前 3–4 m 不擋鏡 */
+  triggerKeyartShowcase(playerPos: Vector3, oppPos: Vector3, onlyDragon = false): void {
     const flatToOpp = new Vector3(oppPos.x - playerPos.x, 0, oppPos.z - playerPos.z).normalize();
-    const flatToPlayer = flatToOpp.clone().negate();
-    this.magicCircle.trigger(playerPos, '#ff8828', 6.0, 3.8, playerPos);
-    this.magicCircle.trigger(oppPos, '#4de2ff', 6.0, 4.0, oppPos);
-    // 主角發射火龍捲往東北側鐘樓與對手之間推進
-    const fireDir = new Vector3(flatToOpp.x - 0.14, 0, flatToOpp.z).normalize();
-    const fireSpot = playerPos.clone().addScaledVector(fireDir, 2.2);
-    fireSpot.y = sampleIslandHeight(fireSpot.x, fireSpot.z);
-    this.magicCircle.trigger(fireSpot, '#ffaa38', 5.0, 3.0);
-    const fireHand = playerPos.clone().add(new Vector3(0.35, 0.92, -0.3));
-    this.skills.get('fire')?.cast({
-      casterId: 'player', hand: 'left', casterPos: playerPos.clone(), handPos: fireHand,
-      aim: { point: oppPos.clone(), direction: fireDir, flatDirection: fireDir, hit: true, distance: 16 },
+    const dragonTarget = new Vector3(
+      playerPos.x * 0.32 + oppPos.x * 0.68 - 1.2,
+      sampleIslandHeight(playerPos.x * 0.32 + oppPos.x * 0.68 - 1.2, playerPos.z * 0.32 + oppPos.z * 0.68),
+      playerPos.z * 0.32 + oppPos.z * 0.68,
+    );
+    const dragonDir = dragonTarget.clone().sub(playerPos).setY(0).normalize();
+    const leftHand = playerPos.clone().add(new Vector3(-0.42, 1.02, -0.25));
+    this.skills.get('lightning')?.cast({
+      casterId: 'player', hand: 'left', casterPos: playerPos.clone(), handPos: leftHand,
+      aim: { point: dragonTarget, direction: dragonDir, flatDirection: dragonDir, hit: true, distance: 15 },
       destruction: this.destruction, tuning: this.tuning, targets: [],
       onImpact: () => {}, onDamage: () => {},
     });
-    // 對手側翼爆出飽和冰藍冰川突刺，對應目標圖右側冰晶陣
-    const iceDir = new Vector3(flatToPlayer.x + 0.32, 0, flatToPlayer.z).normalize();
-    const oppHand = oppPos.clone().add(new Vector3(-0.3, 0.95, 0.3));
+    if (onlyDragon) return;
+
+    this.magicCircle.trigger(playerPos, '#ff8828', 6.0, 3.8, playerPos);
+    this.magicCircle.trigger(oppPos, '#4de2ff', 6.0, 4.0, oppPos);
+    // 主角同時釋放火龍捲，於畫面中央偏前向古堡與對手方向推進
+    const fireDir = new Vector3(flatToOpp.x - 0.16, 0, flatToOpp.z).normalize();
+    const fireSpot = playerPos.clone().addScaledVector(fireDir, 2.2);
+    fireSpot.y = sampleIslandHeight(fireSpot.x, fireSpot.z);
+    this.magicCircle.trigger(fireSpot, '#ffaa38', 5.0, 3.0);
+    const fireHand = playerPos.clone().add(new Vector3(0.38, 0.94, -0.32));
+    this.skills.get('fire')?.cast({
+      casterId: 'player', hand: 'right', casterPos: playerPos.clone(), handPos: fireHand,
+      aim: { point: dragonTarget, direction: fireDir, flatDirection: fireDir, hit: true, distance: 15 },
+      destruction: this.destruction, tuning: this.tuning, targets: [],
+      onImpact: () => {}, onDamage: () => {},
+    });
+
+    // 對手由右上釋放冰川突刺，精準止步於主角前方約 3.5–4 m 偏右位置，絕不穿過主角或遮擋鏡頭
+    const iceEnd = new Vector3(playerPos.x + 3.2, sampleIslandHeight(playerPos.x + 3.2, playerPos.z - 3.6), playerPos.z - 3.6);
+    const oppHand = oppPos.clone().add(new Vector3(-0.35, 0.95, 0.35));
+    const iceVec = new Vector3(iceEnd.x - oppHand.x, 0, iceEnd.z - oppHand.z);
+    const iceTotalDist = iceVec.length();
+    const iceDir = iceVec.normalize();
+    const safeIceRange = Math.max(7.5, iceTotalDist - 2.3);
     this.skills.get('ice')?.cast({
       casterId: 'opponent', hand: 'right', casterPos: oppPos.clone(), handPos: oppHand,
-      aim: { point: playerPos.clone(), direction: iceDir, flatDirection: iceDir, hit: true, distance: 14 },
-      destruction: this.destruction, tuning: this.tuning, targets: [],
+      aim: { point: iceEnd, direction: iceDir, flatDirection: iceDir, hit: true, distance: iceTotalDist },
+      destruction: this.destruction,
+      tuning: { ...this.tuning, iceRange: safeIceRange, iceCount: 10 },
+      targets: [],
       onImpact: () => {}, onDamage: () => {},
     });
   }
 
-  /** 除錯效能測試：無視冷卻與能量，在 2 秒內連放 10 招交替測試 FPS */
+  /** 除錯效能測試：無視冷卻與能量，在 2 秒內輪流連放 10 招（含火／冰／雷龍／隕石）壓測 FPS */
   triggerBurstTest(camera: PerspectiveCamera): void {
     const token = this.castGen;
+    const elems: readonly CombatSkillKind[] = ['fire', 'ice', 'lightning', 'earth'];
     for (let i = 0; i < 10; i++) {
       window.setTimeout(() => {
         if (token !== this.castGen) return;
         const hand: HandSide = i % 2 === 0 ? 'left' : 'right';
-        const slot = hand === 'left' ? this.leftHand : this.rightHand;
-        const effect = this.skills.get(slot.element);
+        const elem = elems[i % elems.length]!;
+        const effect = this.skills.get(elem);
         if (!effect) return;
         const aim = this.aim.sample(camera);
         this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
@@ -251,8 +289,21 @@ export class SkillManager {
           targets: this.targets,
           onImpact: (b, t, bl) => this.juice.triggerImpact(b, t, bl),
           onDamage: this.damageHandler,
+          onSkyDarken: (dur) => this.juice.triggerSkyDarken(dur),
+          onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt, kind),
+          onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
         });
       }, i * 180);
+    }
+  }
+
+  private getSkillCostAndCooldown(elem: ElementId): { cost: number; cd: number } {
+    switch (elem) {
+      case 'fire': return { cost: this.tuning.fireCost, cd: this.tuning.fireCooldown };
+      case 'ice': return { cost: this.tuning.iceCost, cd: this.tuning.iceCooldown };
+      case 'lightning': return { cost: this.tuning.lightningCost, cd: this.tuning.lightningCooldown };
+      case 'earth': return { cost: this.tuning.earthCost, cd: this.tuning.earthCooldown };
+      default: return { cost: 30, cd: 3.0 };
     }
   }
 

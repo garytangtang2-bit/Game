@@ -2,7 +2,7 @@ import {
   Color, Euler, Group, InstancedMesh, Matrix4, PlaneGeometry, Quaternion, Vector3,
 } from 'three';
 import { sampleIslandHeight } from '../arena/islandGeo';
-import { COMBAT_CONST, type SkillHazard } from '../gameplay/combat/types';
+import { COMBAT_CONST, type FighterId, type SkillHazard } from '../gameplay/combat/types';
 import {
   buildCrystalGeometry, createFrostDecalMaterial, createIceCrystalMaterial, IceShardPool,
 } from './GlacierShaders';
@@ -55,6 +55,9 @@ export class GlacierSpikeSkill implements SkillEffect {
   private readonly frostMat = createFrostDecalMaterial();
   private readonly slots: SpikeSlot[] = [];
   private readonly waves: GlacierWave[] = [];
+  /** 記錄各受擊目標上次被冰川突刺命中的模擬時間（防止連吃多支，每 0.3 秒最多受傷一次） */
+  private readonly lastHitTime = new Map<FighterId, number>();
+  private simTime = 0;
   private slotCursor = 0;
 
   private readonly mat = new Matrix4();
@@ -120,6 +123,7 @@ export class GlacierSpikeSkill implements SkillEffect {
   }
 
   update(dt: number, elapsed: number): void {
+    this.simTime += Math.max(0, dt);
     this.iceMat.uniforms['uTime']!.value = elapsed;
     this.shardPool.update(dt);
     let dirty = false;
@@ -224,16 +228,19 @@ export class GlacierSpikeSkill implements SkillEffect {
       wave.ctx.onImpact(broken, Math.min(0.45, 0.16 + broken * 0.015), 0.28);
     }
 
-    // 冰柱爆出命中敵方角色：每支冰柱 350 傷害＋擊退＋1 秒凍結減速（不打中施放者）
+    // 冰柱爆出命中敵方角色：同一目標每 0.3 秒最多受傷一次（一招最多約 700 傷害，防連吃 3 支）
     const hitR = COMBAT_CONST.iceHitRadius;
     for (const t of wave.ctx.targets) {
       if (!t.alive || t.id === wave.ctx.casterId) continue;
+      const lastHit = this.lastHitTime.get(t.id) ?? -999;
+      if (this.simTime - lastHit < COMBAT_CONST.iceHitCooldown) continue;
       const dx = t.position.x - baseX;
       const dz = t.position.z - baseZ;
       const rSum = hitR + t.radius;
       if (dx * dx + dz * dz > rSum * rSum) continue;
       if (t.position.y > baseY + mainHeight + 0.6 || t.position.y + t.height < baseY - 1.2) continue;
 
+      this.lastHitTime.set(t.id, this.simTime);
       const dist = Math.max(0.01, Math.hypot(dx, dz));
       wave.ctx.onDamage({
         targetId: t.id,
@@ -315,6 +322,8 @@ export class GlacierSpikeSkill implements SkillEffect {
 
   reset(): void {
     this.waves.length = 0;
+    this.lastHitTime.clear();
+    this.simTime = 0;
     for (let i = 0; i < MAX_SPIKES; i++) {
       this.slots[i]!.active = false;
       this.spikeMesh.setMatrixAt(i, this.zeroMat);

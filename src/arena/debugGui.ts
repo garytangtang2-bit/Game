@@ -127,6 +127,8 @@ export function setupArenaDebugGui(
   sk.add(s, 'fireDuration', 1.2, 4.0, 0.1).name('火龍捲時長 (s)');
   sk.add(s, 'iceRange', 10, 32, 1).name('冰刺距離 (m)');
   sk.add(s, 'iceCount', 6, 20, 1).name('冰柱數量');
+  sk.add(s, 'lightningCooldown', 2, 12, 0.5).name('雷龍冷卻 (s)');
+  sk.add(s, 'earthCooldown', 3, 15, 0.5).name('隕石冷卻 (s)');
   sk.add(skActions, 'burst10').name('連放 10 招壓測');
   sk.close();
 

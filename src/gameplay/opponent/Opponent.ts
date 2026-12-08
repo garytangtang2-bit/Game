@@ -7,12 +7,12 @@ import { CROSSFADE, type CastKind, TARGET_CHAR_HEIGHT } from '../character/AnimC
 import { CharacterAnimController } from '../character/CharacterAnimController';
 import { HitFlashController } from '../character/HitFlash';
 import { FlowingCape, HandGlowRig, styleKayKitModel } from '../character/KayKitRig';
-import { COMBAT_CONST, type SkillHazard } from '../combat/types';
+import { COMBAT_CONST, type CombatSkillKind, type SkillHazard } from '../combat/types';
 import { OpponentAI, type AiState } from './OpponentAI';
 import { OpponentMover, type OpponentMoveCmd } from './OpponentMover';
 
 export type OpponentCastCallback = (
-  element: 'fire' | 'ice',
+  element: CombatSkillKind,
   casterPos: Vector3,
   handPos: Vector3,
   targetPos: Vector3,
@@ -108,10 +108,11 @@ export class Opponent {
       const elem = dec.castElement;
       const meta = ELEMENT_META[elem];
       const aimTarget = playerPos.clone();
+      const hand = elem === 'fire' || elem === 'lightning' ? 'left' : 'right';
       const token = this.castGen;
       void this.anim.cast(meta.castKind).then(() => {
         if (token !== this.castGen || !this.alive) return;
-        this.getHandWorldPos(elem === 'fire' ? 'left' : 'right', this.tmpHand);
+        this.getHandWorldPos(hand, this.tmpHand);
         onCast(elem, this.position, this.tmpHand, aimTarget);
       });
     }

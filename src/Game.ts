@@ -74,6 +74,8 @@ export class Game {
   private goBannerTimer = 0;
   private endDelayTimer = -1;
   private pendingVictory = false;
+  private readonly screenFlashEl: HTMLDivElement;
+  private screenFlashAlpha = 0;
   private readonly look = { x: 0, y: 0 };
   private debugGui: DebugGuiHandle | null = null;
   private titleAngle = 0;
@@ -125,6 +127,13 @@ export class Game {
 
     this.hud = new Hud(ui);
     this.damageNumbers = new DamageNumbers(ui);
+    this.screenFlashEl = document.createElement('div');
+    this.screenFlashEl.className = 'screen-flash';
+    ui.append(this.screenFlashEl);
+    this.skills.juice.setVisualHooks(
+      (amt) => this.atmosphere.setSkyDarken(amt),
+      (intensity, kind) => this.triggerScreenFlash(intensity, kind),
+    );
     this.matchOverlay = new MatchOverlay(ui);
     this.debug = debugMode ? new DebugPanel(ui) : null;
     this.pause = new PauseMenu(ui, bus, settings);
@@ -299,7 +308,8 @@ export class Game {
       this.opponent.takeDamage(ev.amount, ev.knockback, ev.slowSec);
       this.ultCharge = Math.min(100, this.ultCharge + ev.amount * COMBAT_CONST.ultChargeDamageScale);
       this.damageNumbers.spawn(ev.hitPos, ev.amount, ev.kind, false);
-      this.camera.addTrauma(ev.kind === 'ice' ? 0.22 : 0.1);
+      const hitTrauma = ev.kind === 'earth' ? 0.42 : ev.kind === 'lightning' ? 0.30 : ev.kind === 'ice' ? 0.22 : 0.1;
+      this.camera.addTrauma(hitTrauma);
       if (!this.opponent.alive) this.beginMatchEnd(true);
     } else {
       if (this.playerHp <= 0) return;
@@ -307,7 +317,8 @@ export class Game {
       this.player.applyKnockback(ev.knockback);
       if (ev.slowSec > 0) this.player.applySlow(ev.slowSec);
       this.damageNumbers.spawn(ev.hitPos, ev.amount, ev.kind, true);
-      this.camera.addTrauma(ev.kind === 'ice' ? 0.34 : 0.16);
+      const hurtTrauma = ev.kind === 'earth' ? 0.52 : ev.kind === 'lightning' ? 0.38 : ev.kind === 'ice' ? 0.34 : 0.16;
+      this.camera.addTrauma(hurtTrauma);
       if (this.playerHp === 0) {
         this.avatar.triggerDeath();
         this.beginMatchEnd(false);
@@ -450,12 +461,26 @@ export class Game {
 
     this.level.update(simulating ? gameDt : realDt, this.time.elapsed);
     this.atmosphere.update();
+    this.updateScreenFlash(realDt);
     if (this.physicsDebug) this.physics.updateDebug();
     this.pipeline.render(realDt);
     if (simulating) this.pipeline.dynamicRes.update(realDt);
     this.updateDebugStats(realDt);
     this.input.endFrame();
   };
+
+  private triggerScreenFlash(intensity: number, kind: 'lightning' | 'earth'): void {
+    this.screenFlashAlpha = Math.max(this.screenFlashAlpha, Math.min(0.95, intensity));
+    this.screenFlashEl.className = `screen-flash ${kind}`;
+    this.screenFlashEl.style.opacity = this.screenFlashAlpha.toFixed(3);
+  }
+
+  private updateScreenFlash(realDt: number): void {
+    if (this.screenFlashAlpha <= 0.004) return;
+    this.screenFlashAlpha *= Math.exp(-realDt * 8.2);
+    if (this.screenFlashAlpha <= 0.004) this.screenFlashAlpha = 0;
+    this.screenFlashEl.style.opacity = this.screenFlashAlpha.toFixed(3);
+  }
 
   /** 標題畫面：高空緩緩環繞浮空島，望向島中央與夕陽雲海 */
   private updateTitleCamera(dt: number): void {

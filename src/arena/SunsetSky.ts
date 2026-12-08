@@ -12,6 +12,8 @@ export interface SunsetSkyUniforms {
   uLowerMid: { value: Color };
   uHorizon: { value: Color };
   uBelow: { value: Color };
+  /** 技能（如雷龍）施放時短暫壓暗天空（0..1） */
+  uDarken: { value: number };
 }
 
 export function createSunsetSkyMaterial(sunDir: Vector3, sunColor: Color): ShaderMaterial {
@@ -24,6 +26,7 @@ export function createSunsetSkyMaterial(sunDir: Vector3, sunColor: Color): Shade
     uLowerMid: { value: new Color('#f68ba6') },
     uHorizon: { value: new Color('#ffe499') },
     uBelow: { value: new Color('#7b5b9e') },
+    uDarken: { value: 0.0 },
   };
   return new ShaderMaterial({
     name: 'SunsetSky',
@@ -43,6 +46,7 @@ uniform vec3 uUpperMid;
 uniform vec3 uLowerMid;
 uniform vec3 uHorizon;
 uniform vec3 uBelow;
+uniform float uDarken;
 varying vec3 vDir;
 
 void main() {
@@ -80,6 +84,9 @@ void main() {
   vec3 color = sky * 0.58 + (glow + rayCol) * 0.44
     + vec3(1.0, 0.88, 0.64) * disc * 1.10
     + vec3(1.0, 0.98, 0.90) * discCore * 1.38;
+  // 雷龍出手瞬間壓暗天空並染上深紫雷雲色調
+  vec3 stormTint = vec3(0.09, 0.05, 0.18);
+  color = mix(color, color * 0.26 + stormTint * 0.35, clamp(uDarken, 0.0, 1.0));
 
   gl_FragColor = vec4(color, 1.0);
 }`,
@@ -118,6 +125,7 @@ uniform vec3 uZenith;
 uniform vec3 uMid;
 uniform vec3 uHorizon;
 uniform vec3 uBelow;
+uniform float uDarken;
 varying vec3 vDir;
 void main() {
   vec3 d = normalize(vDir);

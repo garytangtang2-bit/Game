@@ -76,6 +76,8 @@ export class Atmosphere {
   sky: Mesh | null = null;
   private envMap: Texture | null = null;
   private proceduralSkyMat: ReturnType<typeof createSunsetSkyMaterial> | null = null;
+  private baseSunIntensity = 3.5;
+  private skyDarken = 0;
   /** 已套用 shader 修補的受光材質 */
   private readonly patchedMaterials = new Set<Material>();
 
@@ -202,8 +204,9 @@ export class Atmosphere {
       (u['uSunColor']?.value as Color | undefined)?.copy(this.sunColor);
     }
     // 主平行光沿獨立 keyLightDirection * 150 照向浮空島群（不隨天空太陽走），避免陰影截斷
+    this.baseSunIntensity = light.sunIntensity;
     this.sunLight.position.copy(this.sunLight.target.position).addScaledVector(this.keyLightDirection, 150);
-    this.sunLight.intensity = light.sunIntensity;
+    this.sunLight.intensity = this.baseSunIntensity * (1 - this.skyDarken * 0.42);
     this.sunLight.color.copy(this.sunColor);
     this.sunLight.target.updateMatrixWorld();
     this.sunLight.shadow.camera.updateProjectionMatrix();
@@ -239,6 +242,17 @@ export class Atmosphere {
       const mats: Material[] = Array.isArray(o.material) ? o.material : [o.material];
       for (const m of mats) if (isLit(m)) this.registerMaterial(m);
     });
+  }
+
+  /** 技能（如雷龍）出手時短暫壓暗天空與主光（0 = 正常，1 = 最暗） */
+  setSkyDarken(amount: number): void {
+    const k = Math.max(0, Math.min(1, amount));
+    if (Math.abs(k - this.skyDarken) < 1e-4) return;
+    this.skyDarken = k;
+    if (this.proceduralSkyMat) {
+      this.proceduralSkyMat.uniforms['uDarken']!.value = k;
+    }
+    this.sunLight.intensity = this.baseSunIntensity * (1 - k * 0.42);
   }
 
   /** 相機投影改變（resize）時呼叫（單一太陽正交陰影無需跟隨視錐重建） */

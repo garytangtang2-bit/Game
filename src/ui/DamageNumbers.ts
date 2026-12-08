@@ -1,4 +1,5 @@
 import { Vector3, type PerspectiveCamera } from 'three';
+import type { CombatSkillKind } from '../gameplay/combat/types';
 import { h } from './dom';
 
 interface FloatingPopup {
@@ -23,7 +24,7 @@ export class DamageNumbers {
   }
 
   /** 在世界座標處彈出傷害數字 */
-  spawn(worldPos: Vector3, amount: number, kind: 'fire' | 'ice', playerHit: boolean): void {
+  spawn(worldPos: Vector3, amount: number, kind: CombatSkillKind, playerHit: boolean): void {
     const cls = playerHit ? 'dmg-num player-hit' : `dmg-num ${kind}`;
     const el = h('div', { class: cls }, `-${Math.round(amount)}`);
     this.layer.append(el);

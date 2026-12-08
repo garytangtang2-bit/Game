@@ -514,6 +514,47 @@ export class DestructionSystem {
     return false;
   }
 
+  /** 查詢指定中心半徑內的建築磚塊或動態碎片座標（供雷龍連鎖閃電取樣，上限 maxCount，彼此保持間距） */
+  findNearbyBricks(center: Vector3, radius: number, maxCount: number, minGap = 1.6): Vector3[] {
+    const out: Vector3[] = [];
+    if (maxCount <= 0) return out;
+    const r2 = radius * radius;
+    const gap2 = minGap * minGap;
+    const tryPush = (x: number, y: number, z: number): void => {
+      for (const p of out) {
+        const dx = p.x - x;
+        const dy = p.y - y;
+        const dz = p.z - z;
+        if (dx * dx + dy * dy + dz * dz < gap2) return;
+      }
+      out.push(new Vector3(x, y, z));
+    };
+    // 優先取靜止建築磚塊（連鎖落雷可額外轟碎建築），步進跳採樣避免遍歷全陣列過慢
+    const stride = Math.max(1, Math.floor(this.bricks.length / 600));
+    for (let i = 0; i < this.bricks.length && out.length < maxCount; i += stride) {
+      const br = this.bricks[i]!;
+      if (br.state !== 0) continue;
+      const s = br.spec;
+      const dx = s.x - center.x;
+      const dy = s.y - center.y;
+      const dz = s.z - center.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > 1.2 * 1.2 && d2 <= r2) tryPush(s.x, s.y, s.z);
+    }
+    // 若靜止磚不足，補上附近已飛散的動態磚塊
+    for (let i = 0; i < this.activeDebris.length && out.length < maxCount; i++) {
+      const body = this.activeDebris[i]!.body;
+      if (!body) continue;
+      const t = body.translation();
+      const dx = t.x - center.x;
+      const dy = t.y - center.y;
+      const dz = t.z - center.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > 1.2 * 1.2 && d2 <= r2) tryPush(t.x, t.y, t.z);
+    }
+    return out;
+  }
+
   /** 取得指定建築目前殘留靜止磚的最高頂面高度（全毀則回傳 null） */
   private getBuildingTopStaticY(buildingId: number): number | null {
     const indices = this.buildingBricks[buildingId];

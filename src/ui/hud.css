@@ -290,7 +290,25 @@
 }
 .dmg-num.fire { color: #ffba49; }
 .dmg-num.ice { color: #8cf3ff; }
+.dmg-num.lightning { color: #dfb2ff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 12px rgba(176, 86, 255, 0.85); }
+.dmg-num.earth { color: #ff9c42; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 12px rgba(255, 118, 28, 0.85); }
 .dmg-num.player-hit { color: #ff5b5b; }
+
+/* 全畫面元素閃光（雷龍白紫電閃／隕石金橙衝擊閃，純 DOM 零額外 draw call） */
+.screen-flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: screen;
+  will-change: opacity;
+}
+.screen-flash.lightning {
+  background: radial-gradient(circle at 50% 45%, rgba(255, 250, 255, 0.96) 0%, rgba(212, 148, 255, 0.72) 48%, rgba(132, 48, 236, 0.42) 100%);
+}
+.screen-flash.earth {
+  background: radial-gradient(circle at 50% 50%, rgba(255, 236, 178, 0.85) 0%, rgba(255, 134, 42, 0.52) 55%, rgba(186, 48, 12, 0.28) 100%);
+}
 
 .countdown-banner {
   position: absolute;

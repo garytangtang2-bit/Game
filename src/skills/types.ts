@@ -31,16 +31,16 @@ export const ELEMENT_META: Readonly<Record<ElementId, ElementMeta>> = {
     color: '#4fd8ff', glowColor: '#a6f4ff', unlocked: true, castKind: 'raise',
   },
   lightning: {
-    id: 'lightning', name: '雷', skillName: '雷龍（未開放）',
-    color: '#a855ff', glowColor: '#d4a5ff', unlocked: false, castKind: 'long',
+    id: 'lightning', name: '雷', skillName: '雷龍',
+    color: '#a855ff', glowColor: '#d9b2ff', unlocked: true, castKind: 'long',
   },
   wind: {
     id: 'wind', name: '風', skillName: '颶風（未開放）',
     color: '#5cf2b8', glowColor: '#b5ffe2', unlocked: false, castKind: 'channel',
   },
   earth: {
-    id: 'earth', name: '土', skillName: '岩崩（未開放）',
-    color: '#d49b54', glowColor: '#ffd399', unlocked: false, castKind: 'raise',
+    id: 'earth', name: '土', skillName: '隕石墜落',
+    color: '#e88b2e', glowColor: '#ffcc66', unlocked: true, castKind: 'raise',
   },
 };
 
@@ -64,6 +64,9 @@ export interface SkillCastContext {
   readonly targets: readonly CombatTarget[];
   readonly onImpact: (bricksBroken: number, trauma: number, bloomBoost: number) => void;
   readonly onDamage: (ev: DamageEvent) => void;
+  readonly onSkyDarken?: (durationSec: number) => void;
+  readonly onScreenFlash?: (intensity: number, kind: 'lightning' | 'earth') => void;
+  readonly onSlowMo?: (durationSec: number, scale?: number) => void;
 }
 
 /** 單一技能實作介面 */

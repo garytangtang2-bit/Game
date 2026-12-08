@@ -121,6 +121,18 @@ export interface SkillTuning {
   iceRange: number;
   /** 冰川突刺冰柱數量 */
   iceCount: number;
+  /** 雷龍冷卻（秒） */
+  lightningCooldown: number;
+  /** 雷龍能量消耗 */
+  lightningCost: number;
+  /** 雷龍射程（m） */
+  lightningRange: number;
+  /** 隕石墜落冷卻（秒） */
+  earthCooldown: number;
+  /** 隕石墜落能量消耗 */
+  earthCost: number;
+  /** 隕石墜落射程（m） */
+  earthRange: number;
   /** 出招停頓時間（秒，預設 0.07s = 70ms） */
   hitstopSec: number;
   /** 大型命中慢動作開關 */
@@ -247,6 +259,12 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
     iceCost: 26,
     iceRange: 20,
     iceCount: 14,
+    lightningCooldown: 6.0,
+    lightningCost: 35,
+    lightningRange: 30,
+    earthCooldown: 8.0,
+    earthCost: 45,
+    earthRange: 38,
     hitstopSec: 0.07,
     slowMoEnabled: true,
     slowMoBrickThreshold: 12,

@@ -37,8 +37,9 @@ export const ELEMENT_SVG: Readonly<Record<ElementId, string>> = {
     <path d="M24 47 C29 44 36 44 40 47" fill="none" stroke="#85f7ff" stroke-width="3.5" stroke-linecap="round"/>
   </svg>`,
   earth: `<svg viewBox="0 0 64 64" class="hud-svg" aria-hidden="true">
-    <polygon points="10,50 22,22 33,34 44,18 55,50" fill="#e09a47" stroke="#ffe0a3" stroke-width="1.6"/>
-    <polygon points="24,50 33,30 43,50" fill="#ffcf70"/>
+    <path d="M46 10 L35 28 L52 20 L38 36 L55 34 L38 44 L22 54 L28 38 L12 42 L26 28 L14 20 L31 24 Z" fill="#ff9428" opacity="0.88"/>
+    <polygon points="32,20 44,30 41,45 27,49 18,37 22,24" fill="#5e3222" stroke="#ffd87a" stroke-width="2"/>
+    <path d="M25 27 L33 35 L39 31 M33 35 L31 45" fill="none" stroke="#ffdf70" stroke-width="2.4" stroke-linecap="round"/>
   </svg>`,
 };
 

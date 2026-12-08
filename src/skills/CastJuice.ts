@@ -15,6 +15,10 @@ export class CastJuice {
   private slowMoTimer = 0;
   private slowMoActive = false;
   private baseTimeScale = 1;
+  private skyDarkenHold = 0;
+  private skyDarkenVal = 0;
+  private skyDarkenCb: ((amount: number) => void) | null = null;
+  private screenFlashCb: ((intensity: number, kind: 'lightning' | 'earth') => void) | null = null;
 
   constructor(
     private readonly time: Time,
@@ -22,6 +26,35 @@ export class CastJuice {
     private readonly pipeline: RenderPipeline,
     private readonly tuning: SkillTuning,
   ) {}
+
+  /** 綁定大氣天空壓暗與全畫面閃光回呼 */
+  setVisualHooks(
+    onSkyDarken: (amount: number) => void,
+    onScreenFlash: (intensity: number, kind: 'lightning' | 'earth') => void,
+  ): void {
+    this.skyDarkenCb = onSkyDarken;
+    this.screenFlashCb = onScreenFlash;
+  }
+
+  /** 雷龍施放：天空迅速壓暗並維持指定秒數（預設 0.3 秒）後平順恢復 */
+  triggerSkyDarken(durationSec = 0.3): void {
+    this.skyDarkenHold = Math.max(this.skyDarkenHold, durationSec);
+    this.skyDarkenVal = 1.0;
+    this.skyDarkenCb?.(1.0);
+  }
+
+  /** 全畫面元素閃光（白紫電閃／金橙衝擊閃） */
+  triggerScreenFlash(intensity: number, kind: 'lightning' | 'earth'): void {
+    this.screenFlashCb?.(intensity, kind);
+  }
+
+  /** 主動觸發指定秒數慢動作（如隕石撞地 0.3 秒） */
+  triggerSlowMo(durationSec: number, scale = 0.32): void {
+    if (!this.tuning.slowMoEnabled) return;
+    this.slowMoTimer = Math.max(this.slowMoTimer, durationSec);
+    this.slowMoActive = true;
+    this.time.timeScale = Math.min(this.baseTimeScale, scale);
+  }
 
   /** 記錄除錯面板設定的基礎時間倍率，慢動作結束後還原至此值 */
   setBaseTimeScale(scale: number): void {
@@ -63,6 +96,13 @@ export class CastJuice {
       if (this.bloomFlash < 0.002) this.bloomFlash = 0;
       this.pipeline.setBloomBoost(this.bloomFlash);
     }
+    if (this.skyDarkenHold > 0) {
+      this.skyDarkenHold = Math.max(0, this.skyDarkenHold - realDt);
+    } else if (this.skyDarkenVal > 0.002) {
+      this.skyDarkenVal = Math.max(0, this.skyDarkenVal - realDt * 4.5);
+      if (this.skyDarkenVal < 0.002) this.skyDarkenVal = 0;
+      this.skyDarkenCb?.(this.skyDarkenVal);
+    }
     if (this.slowMoActive) {
       this.slowMoTimer -= realDt;
       if (this.slowMoTimer <= 0 || !this.tuning.slowMoEnabled) {
@@ -77,6 +117,9 @@ export class CastJuice {
     this.bloomFlash = 0;
     this.slowMoTimer = 0;
     this.slowMoActive = false;
+    this.skyDarkenHold = 0;
+    this.skyDarkenVal = 0;
+    this.skyDarkenCb?.(0);
     this.pipeline.setBloomBoost(0);
     this.time.timeScale = this.baseTimeScale;
   }
