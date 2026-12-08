@@ -1,4 +1,6 @@
-import { Color, MeshStandardMaterial, Vector3 } from 'three';
+import { Color, MeshStandardMaterial, Vector3, Vector4 } from 'three';
+import { KEY_LIGHT_DIR } from '../arena/destruction/StoneSurfacePatch';
+import { addShaderPatch } from '../render/ShaderPatches';
 
 export interface IslandRockUniforms {
   readonly uTime: { value: number };
@@ -198,4 +200,173 @@ export function createIslandRockMaterials(sunDir: Vector3): IslandRockMaterialBu
       topMaterial.dispose();
     },
   };
+}
+
+/** T10a2 統一石材精修參數（供 lib-angular-rock、石燈、彈坑碎石共用） */
+export interface UnifiedStoneOptions {
+  readonly cacheKey: string;
+  /** 底色向暖灰淡紫石色融合比例（預設 0.48） */
+  readonly colorMix?: number;
+  /** 朝上面青苔強度（預設 1.0） */
+  readonly mossStrength?: number;
+  /** 朝上面細草斑點強度（預設 0.50） */
+  readonly grassStrength?: number;
+  /** fwidth 稜線磨損高光強度（預設 0.34） */
+  readonly edgeWear?: number;
+  /** 暗面暖紫灰反彈補光強度（預設 0.36） */
+  readonly bounceStrength?: number;
+  /** 夕陽暖金邊緣光強度（預設 0.24） */
+  readonly rimStrength?: number;
+}
+
+const UST_FRAG_HEAD = /* glsl */ `
+uniform vec3 uUstKeyDir;
+uniform vec4 uUstParamsA;
+uniform vec4 uUstParamsB;
+varying vec3 vUstWorldPos;
+varying vec3 vUstWorldNorm;
+varying vec3 vUstInstId;
+
+float ustHash(vec3 p) {
+  p = fract(p * 0.3183099 + vec3(0.11, 0.23, 0.37));
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float ustNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(ustHash(i), ustHash(i + vec3(1, 0, 0)), f.x),
+        mix(ustHash(i + vec3(0, 1, 0)), ustHash(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(ustHash(i + vec3(0, 0, 1)), ustHash(i + vec3(1, 0, 1)), f.x),
+        mix(ustHash(i + vec3(0, 1, 1)), ustHash(i + vec3(1, 1, 1)), f.x), f.y),
+    f.z);
+}
+`;
+
+const UST_FRAG_COLOR = /* glsl */ `
+#include <color_fragment>
+{
+  vec3 wp = vUstWorldPos;
+  vec3 wn = normalize(vUstWorldNorm);
+  float camDist = length(cameraPosition - wp);
+  float detailLod = 1.0 - smoothstep(16.0, 62.0, camDist);
+
+  // 1) 暖灰淡紫石色校準＋逐件 hash 色差（保留原有苔綠飾面不洗白）
+  vec3 cell = floor(vUstInstId * 0.9 + vec3(0.5));
+  float ih1 = ustHash(cell + vec3(3.1, 7.9, 5.3));
+  float ih2 = ustHash(cell + vec3(13.7, 2.9, 11.1));
+  float grain = ustNoise(wp * 2.1) * 0.65 + ustNoise(wp * 6.0) * 0.35;
+  float fine = mix(0.5, ustNoise(wp * 13.0), detailLod);
+  float patchN = ustNoise(wp * 0.45 + vec3(4.2, 1.7, 9.1));
+  vec3 warmStone = mix(vec3(0.59, 0.51, 0.55), vec3(0.72, 0.64, 0.63), patchN * 0.65 + ih1 * 0.35);
+  float isGreenAccent = smoothstep(0.04, 0.14, diffuseColor.g - diffuseColor.r);
+  float mixAmt = uUstParamsA.x * (1.0 - isGreenAccent * 0.65);
+  vec3 rgb = mix(diffuseColor.rgb, warmStone, mixAmt);
+  rgb *= (0.91 + ih2 * 0.16) * (0.93 + 0.14 * grain + 0.06 * (fine - 0.5));
+
+  // 2) 深啡色岩縫與風化暗斑（取代冷深藍陰影縫）
+  float strata = wp.y * 1.15 + sin(wp.x * 0.25 + wp.z * 0.21) * 0.9 + ustNoise(wp * 0.55) * 1.3;
+  float crevice = 1.0 - smoothstep(0.0, 0.20, abs(fract(strata * 0.55) - 0.5));
+  float stain = ustNoise(vec3(wp.x * 0.65, wp.y * 0.18, wp.z * 0.65));
+  rgb *= mix(1.0, 0.85, smoothstep(0.58, 0.86, stain));
+  rgb = mix(rgb, vec3(0.16, 0.11, 0.09), crevice * 0.42 * detailLod);
+
+  // 3) 純 fragment shader fwidth 稜線磨損高光（帶距離衰減防閃點）
+  float ridge = smoothstep(0.10, 0.46, length(fwidth(wn))) * detailLod * uUstParamsA.w;
+  rgb = mix(rgb, rgb * 1.18 + vec3(0.07, 0.06, 0.06), clamp(ridge, 0.0, 0.40));
+
+  // 4) 朝上面青苔＋細草斑點（世界法線 y + 噪聲遮罩）
+  float upMoss = smoothstep(0.36, 0.78, wn.y);
+  float mossN = ustNoise(wp * 0.95 + vec3(11.3, 3.7, 5.9));
+  float mossMask = upMoss * smoothstep(0.28, 0.72, mossN) * uUstParamsA.y;
+  vec3 mossCol = mix(vec3(0.21, 0.33, 0.14), vec3(0.37, 0.49, 0.20), grain);
+  float grassTuft = smoothstep(0.54, 0.84, wn.y) * smoothstep(0.40, 0.76, ustNoise(wp * 3.8)) * detailLod * uUstParamsA.z;
+  vec3 grassCol = mix(vec3(0.34, 0.48, 0.19), vec3(0.54, 0.62, 0.24), fine);
+  rgb = mix(rgb, mossCol, clamp(mossMask * 0.74, 0.0, 0.78));
+  rgb = mix(rgb, grassCol, clamp(grassTuft * 0.52, 0.0, 0.56));
+
+  diffuseColor.rgb = rgb;
+}
+`;
+
+const UST_FRAG_ROUGH = /* glsl */ `
+#include <roughnessmap_fragment>
+{
+  // Specular anti-aliasing：按法線螢幕導數提升粗糙度，防高光走樣白色細閃點
+  float nVar = clamp(length(fwidth(normalize(vUstWorldNorm))) * 0.35, 0.0, 0.18);
+  roughnessFactor = clamp(max(roughnessFactor, 0.90) + nVar, 0.90, 0.99);
+}
+`;
+
+const UST_FRAG_EMISSIVE = /* glsl */ `
+#include <emissivemap_fragment>
+{
+  vec3 wnB = normalize(vUstWorldNorm);
+  vec3 vdB = normalize(cameraPosition - vUstWorldPos);
+  float ndl = dot(wnB, uUstKeyDir);
+  // 5) 暗面暖紫灰反彈補光（消除冷藍紫暗面，與塔身暗面 #3a3048–#4a3d55 統一）
+  float shadowSide = 1.0 - smoothstep(-0.18, 0.48, ndl);
+  float hemiUp = wnB.y * 0.5 + 0.5;
+  vec3 bounceCol = mix(vec3(0.29, 0.21, 0.24), vec3(0.25, 0.20, 0.28), hemiUp);
+  totalEmissiveRadiance += diffuseColor.rgb * bounceCol * shadowSide * uUstParamsB.x;
+  // 夕陽暖金邊緣光
+  float fresnel = pow(1.0 - clamp(dot(wnB, vdB), 0.0, 1.0), 2.8);
+  float sunWrap = smoothstep(-0.22, 0.62, ndl);
+  totalEmissiveRadiance += vec3(1.0, 0.67, 0.40) * fresnel * sunWrap * uUstParamsB.y;
+}
+`;
+
+/**
+ * T10a2 統一石材細節修補（經 addShaderPatch 串接，不覆蓋既有 onBeforeCompile）：
+ * 參考 00GameDevs stone-arch.js / angular-rock.js createWatercolorMaterial 與 T10a applyT10aStoneRefinement，
+ * 為岩石、石燈與彈坑碎石加上暖紫灰石色、深啡岩縫、朝上面青苔／細草斑點、fwidth 稜線與暗面暖紫灰反彈光。
+ */
+export function applyUnifiedStoneRefinement(
+  mat: MeshStandardMaterial,
+  opts: UnifiedStoneOptions,
+): void {
+  const keyDir = KEY_LIGHT_DIR.clone().normalize();
+  const paramsA = new Vector4(
+    opts.colorMix ?? 0.48,
+    opts.mossStrength ?? 1.0,
+    opts.grassStrength ?? 0.50,
+    opts.edgeWear ?? 0.34,
+  );
+  const paramsB = new Vector4(
+    opts.bounceStrength ?? 0.36,
+    opts.rimStrength ?? 0.24,
+    0,
+    0,
+  );
+  addShaderPatch(
+    mat,
+    (shader) => {
+      shader.uniforms.uUstKeyDir = { value: keyDir };
+      shader.uniforms.uUstParamsA = { value: paramsA };
+      shader.uniforms.uUstParamsB = { value: paramsB };
+      shader.vertexShader =
+        `varying vec3 vUstWorldPos;\nvarying vec3 vUstWorldNorm;\nvarying vec3 vUstInstId;\n` +
+        shader.vertexShader.replace(
+          '#include <worldpos_vertex>',
+          `#include <worldpos_vertex>
+          mat4 ustModel = modelMatrix;
+          #ifdef USE_INSTANCING
+            ustModel = modelMatrix * instanceMatrix;
+            vUstInstId = instanceMatrix[3].xyz;
+          #else
+            vUstInstId = floor((modelMatrix * vec4(transformed, 1.0)).xyz * 0.5);
+          #endif
+          vUstWorldPos = (ustModel * vec4(transformed, 1.0)).xyz;
+          vUstWorldNorm = normalize(mat3(ustModel) * objectNormal);`,
+        );
+      shader.fragmentShader =
+        UST_FRAG_HEAD +
+        shader.fragmentShader
+          .replace('#include <color_fragment>', UST_FRAG_COLOR)
+          .replace('#include <roughnessmap_fragment>', UST_FRAG_ROUGH)
+          .replace('#include <emissivemap_fragment>', UST_FRAG_EMISSIVE);
+    },
+    opts.cacheKey,
+  );
 }

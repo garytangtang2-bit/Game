@@ -3,6 +3,7 @@ import {
   InstancedMesh, Matrix4, OctahedronGeometry, ShaderMaterial,
 } from 'three';
 import { createWatercolorMaterial } from './lib/angular-rock.js';
+import { applyUnifiedStoneRefinement } from './IslandRockMaterial';
 import { patchWatercolorForInstancing } from './ObjectLibrary';
 
 interface ColoredPart {
@@ -84,6 +85,16 @@ export class InstancedStoneLanterns {
   constructor() {
     this.group.name = 'stoneLanterns';
     patchWatercolorForInstancing(this.stoneMat);
+    // T10a2：石燈石體套用統一暖紫灰石材精修、青苔、fwidth 稜線與暗面暖紫灰反彈光
+    applyUnifiedStoneRefinement(this.stoneMat, {
+      cacheKey: 't10a2-stone-lantern',
+      colorMix: 0.40,
+      mossStrength: 0.65,
+      grassStrength: 0.30,
+      edgeWear: 0.32,
+      bounceStrength: 0.34,
+      rimStrength: 0.24,
+    });
     const built = buildLanternParts();
     this.stoneGeo = built.stoneGeo;
     this.flameGeo = built.flameGeo;

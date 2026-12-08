@@ -2,6 +2,7 @@ import {
   type BufferGeometry, Color, Group, InstancedMesh, type Material, Matrix4, Mesh, MeshStandardMaterial, ShaderMaterial, Vector3,
 } from 'three';
 import createAngularRock from './lib/angular-rock.js';
+import { applyUnifiedStoneRefinement } from './IslandRockMaterial';
 import createFlowerClump from './lib/flower-clump.js';
 import createGrassClump from './lib/grass-clump.js';
 import type { LibraryObjectFactory, LibraryPalette } from './lib/objectModule';
@@ -131,7 +132,21 @@ function extractLibraryParts(id: LibraryObjectId, palette: LibraryPalette): { pa
     if (!(child instanceof Mesh)) continue;
     const material = child.material as Material;
     if (material instanceof ShaderMaterial) patchVegetationForInstancing(material);
-    else if (material instanceof MeshStandardMaterial) patchWatercolorForInstancing(material);
+    else if (material instanceof MeshStandardMaterial) {
+      patchWatercolorForInstancing(material);
+      if (id === 'angular-rock') {
+        // T10a2：為島上 00GameDevs 稜角岩套用統一暖紫灰石材、青苔細草與暗面反彈光
+        applyUnifiedStoneRefinement(material, {
+          cacheKey: 't10a2-angular-rock',
+          colorMix: 0.52,
+          mossStrength: 1.0,
+          grassStrength: 0.55,
+          edgeWear: 0.36,
+          bounceStrength: 0.38,
+          rimStrength: 0.24,
+        });
+      }
+    }
     parts.push({ geometry: child.geometry as BufferGeometry, material });
   }
   // 只移除容器，不呼叫 asset.dispose()（否則會釋放已轉交的幾何體與材質）

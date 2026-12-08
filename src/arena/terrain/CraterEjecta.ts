@@ -3,6 +3,7 @@ import {
   InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Vector3,
 } from 'three';
 import createAngularRock from '../../objects/lib/angular-rock.js';
+import { applyUnifiedStoneRefinement } from '../../objects/IslandRockMaterial';
 import { islandEdgeRadius, sampleIslandHeight, sampleTerrainNormal } from '../islandGeo';
 import type { TerrainStampKind } from './types';
 
@@ -109,10 +110,10 @@ function createEjectaRockMaterial(): MeshStandardMaterial {
   const mat = new MeshStandardMaterial({
     color: '#ffffff',
     flatShading: true,
-    roughness: 0.90,
-    metalness: 0.04,
+    roughness: 0.95,
+    metalness: 0.02,
   });
-  mat.customProgramCacheKey = () => 't9h-crater-ejecta-rock-v1';
+  mat.customProgramCacheKey = () => 't10a2-crater-ejecta-rock-v2';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader =
       `attribute vec2 aEjectaHeat;\nvarying vec2 vEjectaHeat;\nvarying vec3 vEjWorldPos;\nvarying vec3 vEjWorldNorm;\n` +
@@ -155,6 +156,16 @@ function createEjectaRockMaterial(): MeshStandardMaterial {
           }`,
         );
   };
+  // T10a2：彈坑濺出岩片與碎石套用統一暖紫灰石材細節（保留底面熔岩餘熱，冷卻後與島石統一）
+  applyUnifiedStoneRefinement(mat, {
+    cacheKey: 't10a2-crater-ejecta',
+    colorMix: 0.46,
+    mossStrength: 0.25,
+    grassStrength: 0.14,
+    edgeWear: 0.32,
+    bounceStrength: 0.36,
+    rimStrength: 0.22,
+  });
   return mat;
 }
 
