@@ -23,16 +23,33 @@ export class DamageNumbers {
     parent.append(this.layer);
   }
 
-  /** 在世界座標處彈出傷害數字 */
-  spawn(worldPos: Vector3, amount: number, kind: CombatSkillKind, playerHit: boolean): void {
-    const cls = playerHit ? 'dmg-num player-hit' : `dmg-num ${kind}`;
-    const el = h('div', { class: cls }, `-${Math.round(amount)}`);
+  /** 在世界座標處彈出傷害數字（isWeakPoint 為真時顯示金色「弱點」暴擊標記） */
+  spawn(
+    worldPos: Vector3,
+    amount: number,
+    kind: CombatSkillKind,
+    playerHit: boolean,
+    isWeakPoint = false,
+  ): void {
+    const cls = playerHit
+      ? 'dmg-num player-hit'
+      : isWeakPoint
+        ? `dmg-num ${kind} weakpoint`
+        : `dmg-num ${kind}`;
+    const label = isWeakPoint ? `弱點 -${Math.round(amount)}` : `-${Math.round(amount)}`;
+    const el = h('div', { class: cls }, label);
+    if (isWeakPoint && !playerHit) {
+      el.style.color = '#ffd84d';
+      el.style.fontSize = '1.45em';
+      el.style.fontWeight = '900';
+      el.style.textShadow = '0 0 12px rgba(255,180,30,0.95), 0 2px 4px rgba(0,0,0,0.95)';
+    }
     this.layer.append(el);
     this.items.push({
       el,
       worldPos: worldPos.clone(),
       age: 0,
-      duration: 0.85,
+      duration: isWeakPoint ? 1.05 : 0.85,
       offsetX: (Math.random() - 0.5) * 34,
     });
   }

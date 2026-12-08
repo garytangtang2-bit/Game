@@ -1,0 +1,480 @@
+import { Group, MathUtils, Vector3, type WebGLRenderer } from 'three';
+import type { DestructionSystem } from '../../arena/destruction/DestructionSystem';
+import { islandEdgeRadius, sampleIslandHeight } from '../../arena/islandGeo';
+import type { TerrainDeformer } from '../../arena/terrain/TerrainDeformer';
+import { angleDelta, moveTowards } from '../../core/MathUtil';
+import type { PhysicsWorld } from '../../physics/PhysicsWorld';
+import type { UiState } from '../../ui/UiState';
+import type { BossVfx } from '../../vfx/BossVfx';
+import type { VfxManager } from '../../vfx/VfxManager';
+import { measureCharacterRenderStats, type CharacterRenderStats } from '../character/KayKitRig';
+import type { DamageEvent } from '../combat/types';
+import { OpponentGroundRing } from '../opponent/OpponentGroundRing';
+import { BossAI, type BossAiDecision } from './BossAI';
+import { BossAttacks, type BossAttackRuntimeContext } from './BossAttacks';
+import { BossColliders } from './BossColliders';
+import { BossDebrisPool } from './BossDebrisPool';
+import {
+  createBossMaterials, RUNE_COLOR_ENRAGED, RUNE_COLOR_NORMAL, type BossMaterialSet,
+} from './BossMaterials';
+import { BasicBossPoseDriver } from './BossPoseDriver';
+import { BossRig } from './BossRig';
+import {
+  BOSS_CONST, type BossArmSide, type BossDebugAction, type BossEvents,
+  type BossHitResult, type BossImpactKind, type BossPoseDriver, type BossState,
+} from './types';
+
+/**
+ * 巨型程序化古代石魔像 Boss（「古岩守衛」，企直約 15 m 高）：
+ * - 全程序化多面體巨岩骨架＋古堡石紋與自發光熔金符文著色器（無任何外部下載模型）；
+ * - 支援胸口核心弱點（傷害 ×2）、左右手臂獨立耐久破壞、30% 血量狂暴與全身崩塌死亡；
+ * - 全部魔法／衝擊特效嚴格經由 `BossVfx`（00GameDevs Boss 專用特效組）觸發；
+ * - 透過 `poseDriver`、`onStomp`、`onImpact`、`onStateChange` 供 T9c2 動畫 agent 擴充。
+ */
+export class StoneGolemBoss implements BossEvents {
+  readonly root = new Group();
+  readonly materials: BossMaterialSet;
+  readonly rig: BossRig;
+  readonly colliders: BossColliders;
+  readonly debris: BossDebrisPool;
+  readonly ai = new BossAI();
+  readonly attacks: BossAttacks;
+  readonly position = new Vector3();
+  readonly velocity = new Vector3();
+  readonly radius: number = BOSS_CONST.bodyRadius;
+  readonly height: number = BOSS_CONST.height;
+
+  /** 姿勢驅動介面（T9c2 動畫 agent 可直接替換或調校） */
+  poseDriver: BossPoseDriver = new BasicBossPoseDriver();
+  onStomp: ((footPos: Vector3) => void) | null = null;
+  onImpact: ((kind: BossImpactKind, pos: Vector3, radius: number) => void) | null = null;
+  onStateChange: ((from: BossState, to: BossState) => void) | null = null;
+
+  maxHp: number = BOSS_CONST.maxHp;
+  hp: number = BOSS_CONST.maxHp;
+  leftArmHp: number = BOSS_CONST.armMaxHp;
+  rightArmHp: number = BOSS_CONST.armMaxHp;
+  leftArmBroken = false;
+  rightArmBroken = false;
+  enraged = false;
+  aiEnabled = false;
+  yaw = 0;
+
+  private readonly groundRing = new OpponentGroundRing(4.6, '#ff6e1a', '#ffd266');
+  private readonly deathDropped: boolean[] = [];
+  private readonly lastDecisionMove = new Vector3();
+  private readonly tmpFootPos = new Vector3();
+  private readonly tmpPlayerLocal = new Vector3();
+  private readonly tmpCrushProbe = new Vector3();
+  private readonly tmpImpactPos = new Vector3();
+
+  private desiredYaw = 0;
+  private yawRate = 0;
+  private walkPhase = 0;
+  private elapsed = 0;
+  private hitFlashTimer = 0;
+  private hitIntensity = 0;
+  private slowTimer = 0;
+  private crushCheckTimer = 0;
+  private enrageBlend = 0;
+  private lastDecision: BossAiDecision | null = null;
+
+  constructor(
+    physics: PhysicsWorld,
+    sunDir: Vector3,
+    private readonly bossVfx: BossVfx,
+    private readonly vfx: VfxManager,
+    private readonly destruction: DestructionSystem,
+    terrainDeformer: TerrainDeformer,
+    startPos: Vector3,
+    facePos: Vector3,
+  ) {
+    this.root.name = 'stoneGolemBoss';
+    this.materials = createBossMaterials(sunDir);
+    this.rig = new BossRig(this.materials);
+    this.colliders = new BossColliders(physics, this.rig);
+    this.debris = new BossDebrisPool(physics, this.materials);
+    this.attacks = new BossAttacks(this.rig, bossVfx, this.debris, destruction, terrainDeformer);
+
+    this.root.add(this.rig.root, this.groundRing.group);
+    for (let i = 0; i < this.rig.pieces.length; i++) this.deathDropped.push(false);
+    this.reset(startPos, facePos, false);
+  }
+
+  /** 純程序化建模，無須異步載入外部模型 */
+  async load(_renderer: WebGLRenderer): Promise<void> {}
+
+  /** 舊版對戰展示相容介面（KeyartShot 呼叫時安全略過） */
+  cast(_kind?: string): Promise<void> { return Promise.resolve(); }
+
+  get alive(): boolean { return this.hp > 0; }
+  get state(): BossState { return this.ai.state; }
+  get worldDebrisGroup(): Group { return this.debris.group; }
+
+  /** 重置 Boss 狀態；playRise=true 時於原地播放 2.6 秒破土組裝登場演出 */
+  reset(startPos: Vector3, facePos: Vector3, playRise = true): void {
+    this.attacks.cancel();
+    this.debris.reset();
+    this.hp = this.maxHp;
+    this.leftArmHp = BOSS_CONST.armMaxHp;
+    this.rightArmHp = BOSS_CONST.armMaxHp;
+    this.leftArmBroken = false;
+    this.rightArmBroken = false;
+    this.enraged = false;
+    this.enrageBlend = 0;
+    this.hitFlashTimer = 0;
+    this.hitIntensity = 0;
+    this.slowTimer = 0;
+    this.walkPhase = 0;
+    this.yawRate = 0;
+    this.velocity.set(0, 0, 0);
+    this.lastDecisionMove.set(0, 0, 0);
+    this.deathDropped.fill(false);
+
+    this.position.set(startPos.x, sampleIslandHeight(startPos.x, startPos.z), startPos.z);
+    this.yaw = Math.atan2(-(facePos.x - startPos.x), -(facePos.z - startPos.z));
+    this.desiredYaw = this.yaw;
+    this.root.position.copy(this.position);
+    this.root.rotation.set(0, this.yaw, 0);
+
+    this.rig.restoreAllPieces();
+    this.rig.setRiseAssembly(playRise ? 0 : 1);
+    this.poseDriver.reset();
+    this.ai.reset(playRise);
+    this.lastDecision = null;
+    this.colliders.setAllEnabled(true);
+    this.colliders.snapFromRig();
+    this.groundRing.reset();
+    this.materials.uniforms.uRunePower.value = 1.0;
+    this.materials.uniforms.uRuneColor.value.copy(RUNE_COLOR_NORMAL);
+    this.materials.uniforms.uEnrageFactor.value = 0;
+    this.materials.uniforms.uHitFlash.value = 0;
+
+    if (playRise) {
+      // 破土登場：黑暗光柱爆發（以較高速率對齊 2.6 s 升起節奏）
+      this.bossVfx.rise(this.position, 2.0, 2.6);
+      this.debris.spawnBurst(this.position, 12, 6.5, 0.5, 1.15);
+    }
+  }
+
+  /** AI 決策與招式更新（每幀呼叫） */
+  think(
+    dt: number,
+    playerPos: Vector3,
+    playerAlive: boolean,
+    onDamage: (ev: DamageEvent) => void,
+  ): void {
+    const playerGroundY = sampleIslandHeight(playerPos.x, playerPos.z);
+    const prevState = this.ai.state;
+    const dec = this.ai.step(
+      dt, this.position, this.yaw, playerPos, playerGroundY,
+      this.aiEnabled && this.alive && playerAlive,
+      this.enraged, this.leftArmBroken, this.rightArmBroken,
+    );
+    this.lastDecision = dec;
+    this.desiredYaw = dec.desiredYaw;
+    this.lastDecisionMove.copy(dec.moveDir);
+
+    if (dec.state !== prevState) {
+      this.onStateChange?.(prevState, dec.state);
+    }
+
+    const attackCtx: BossAttackRuntimeContext = {
+      bossPos: this.position,
+      bossYaw: this.yaw,
+      playerPos,
+      playerAlive,
+      enraged: this.enraged,
+      activeArm: dec.activeArm,
+      onDamage,
+      onImpact: (kind, pos, radius) => this.onImpact?.(kind, pos, radius),
+    };
+    if (dec.attackStarted && dec.attackKind) {
+      this.attacks.begin(dec.attackKind, attackCtx);
+    }
+    this.attacks.update(dt, attackCtx);
+
+    // 記錄玩家於 Boss 本地空間的位置供頭部凝視
+    this.tmpPlayerLocal.copy(playerPos).sub(this.position);
+    const cos = Math.cos(-this.yaw), sin = Math.sin(-this.yaw);
+    const lx = this.tmpPlayerLocal.x * cos - this.tmpPlayerLocal.z * sin;
+    const lz = this.tmpPlayerLocal.x * sin + this.tmpPlayerLocal.z * cos;
+    this.tmpPlayerLocal.set(lx, playerPos.y - this.position.y, lz);
+  }
+
+  /** 物理固定步長更新：沉重移動、慣性轉身、遇建築直接撞碎防穿牆、同步多部位碰撞體 */
+  fixedUpdate(dt: number): void {
+    if (!this.alive) {
+      this.velocity.set(0, 0, 0);
+      return;
+    }
+    this.slowTimer = Math.max(0, this.slowTimer - dt);
+    const slowMul = this.slowTimer > 0 ? 0.65 : 1.0;
+    const enrageMul = this.enraged ? BOSS_CONST.enrageSpeedMul : 1.0;
+
+    // 1) 帶慣性轉身（攻擊後段與破土期間減緩轉動）
+    const allowTurn = this.ai.state === 'walk' || this.ai.state === 'turn' || this.ai.state === 'idle'
+      || (this.ai.state === 'beam' && this.ai.stateElapsed > BOSS_CONST.beamWindup * 0.5);
+    const maxRate = BOSS_CONST.turnSpeed * enrageMul * slowMul * (this.ai.state === 'beam' ? 0.45 : 1.0);
+    const delta = allowTurn ? angleDelta(this.yaw, this.desiredYaw) : 0;
+    const targetRate = MathUtils.clamp(delta * 2.2, -maxRate, maxRate);
+    this.yawRate = moveTowards(this.yawRate, targetRate, BOSS_CONST.turnAccel * dt);
+    this.yaw += this.yawRate * dt;
+
+    // 2) 沉重步行（2.2 m/s，狂暴 +25%）
+    const isWalking = this.ai.state === 'walk' && this.lastDecisionMove.lengthSq() > 0.01;
+    const moveSpeed = BOSS_CONST.walkSpeed * enrageMul * slowMul;
+    const tvx = isWalking ? this.lastDecisionMove.x * moveSpeed : 0;
+    const tvz = isWalking ? this.lastDecisionMove.z * moveSpeed : 0;
+    this.velocity.x = moveTowards(this.velocity.x, tvx, 6.5 * dt);
+    this.velocity.z = moveTowards(this.velocity.z, tvz, 6.5 * dt);
+
+    let nx = this.position.x + this.velocity.x * dt;
+    let nz = this.position.z + this.velocity.z * dt;
+    // 保留於浮空島安全半徑內，不掉出懸崖
+    const r = Math.hypot(nx, nz);
+    const maxR = Math.max(8, islandEdgeRadius(Math.atan2(nz, nx)) - 4.4);
+    if (r > maxR && r > 0.01) {
+      nx *= maxR / r;
+      nz *= maxR / r;
+    }
+    this.position.set(nx, sampleIslandHeight(nx, nz), nz);
+    this.root.position.copy(this.position);
+    this.root.rotation.set(0, this.yaw, 0);
+
+    // 3) 防穿牆：身體撞上任何可破壞建築即直接撞爛
+    this.crushCheckTimer -= dt;
+    if (this.crushCheckTimer <= 0 && (Math.hypot(this.velocity.x, this.velocity.z) > 0.4 || this.ai.activeAttack !== null)) {
+      this.crushCheckTimer = 0.22;
+      this.tmpCrushProbe.set(
+        this.position.x - Math.sin(this.yaw) * 2.6,
+        this.position.y + 3.2,
+        this.position.z - Math.cos(this.yaw) * 2.6,
+      );
+      if (this.destruction.hasStaticBrickInRadius(this.tmpCrushProbe, 4.4)) {
+        this.destruction.explode(this.tmpCrushProbe, 4.8, 10.5, 0.35);
+      }
+    }
+
+    this.colliders.syncFromRig();
+  }
+
+  /** 每幀視覺更新：骨架姿勢、符文著色器、死亡崩塌、腳下光環與碎片池 */
+  update(dt: number): void {
+    if (dt <= 0) return;
+    this.elapsed += dt;
+    this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
+    this.hitIntensity = Math.max(0, this.hitIntensity - dt * 2.5);
+
+    const hSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    if (this.ai.state === 'walk') {
+      this.walkPhase += dt * Math.max(1.8, hSpeed * 1.15);
+    }
+
+    // 呼叫可替換之 BossPoseDriver 驅動骨架與重踏事件
+    this.poseDriver.applyPose(
+      this.rig,
+      {
+        state: this.ai.state,
+        progress: this.lastDecision?.progress ?? 0,
+        dt,
+        elapsed: this.elapsed,
+        walkPhase: this.walkPhase,
+        enraged: this.enraged,
+        turnDelta: this.lastDecision?.turnDelta ?? 0,
+        hitIntensity: this.hitIntensity,
+        leftArmBroken: this.leftArmBroken,
+        rightArmBroken: this.rightArmBroken,
+        activeArm: this.ai.activeArm,
+        playerLocalPos: this.tmpPlayerLocal,
+      },
+      (footSide) => {
+        this.rig.root.updateMatrixWorld(true);
+        this.rig.getFootWorldPos(footSide, this.tmpFootPos);
+        this.tmpFootPos.y = sampleIslandHeight(this.tmpFootPos.x, this.tmpFootPos.z) + 0.05;
+        this.vfx.spawn('presets/smoke-puff', { position: this.tmpFootPos, size: 1.05, color: '#cfc4b4' });
+        this.onStomp?.(this.tmpFootPos.clone());
+      },
+    );
+
+    // 死亡階段：符文熄滅並逐塊崩塌成碎片與塵雲
+    const u = this.materials.uniforms;
+    u.uBossTime.value = this.elapsed;
+    u.uHitFlash.value = Math.min(1, this.hitFlashTimer / 0.14);
+    u.uFistBoost.value = this.attacks.fistChargeBoost;
+    u.uCoreCharge.value = this.attacks.coreChargeBoost;
+
+    this.enrageBlend += ((this.enraged ? 1 : 0) - this.enrageBlend) * Math.min(1, dt * 4.5);
+    u.uEnrageFactor.value = this.enrageBlend;
+    u.uRuneColor.value.copy(RUNE_COLOR_NORMAL).lerp(RUNE_COLOR_ENRAGED, this.enrageBlend);
+
+    if (!this.alive) {
+      const dp = this.lastDecision?.progress ?? 1;
+      u.uRunePower.value = Math.max(0, 1 - dp * 2.2);
+      const dropped = this.rig.collapsePiecesByProgress(dp, this.deathDropped);
+      for (const wp of dropped) {
+        this.debris.spawnBurst(wp, 3, 6.2, 0.75, 1.45);
+        this.vfx.spawn('presets/smoke-puff', { position: wp, size: 1.55, color: '#bdb2a4' });
+      }
+    } else {
+      u.uRunePower.value = 1.0;
+    }
+
+    this.groundRing.update(dt, this.attacks.telegraphProgress);
+    this.debris.update(dt);
+  }
+
+  /**
+   * 結算玩家對 Boss 的命中：
+   * - 打中胸口發光核心：傷害 ×2（回傳 isWeakPoint=true 顯示「弱點」暴擊數字）；
+   * - 打中左右手臂：扣除獨立手臂耐久，歸零時該臂崩落為動態岩石碎片並失去相關招式；
+   * - HP ≤ 30% 進入狂暴（符文轉紅、速度 +25%、施放 dark-lightning）；
+   * - HP 歸零進入死亡崩塌（施放 colorful-big-explosion）。
+   */
+  takeHit(rawAmount: number, hitPos: Vector3, slowSec = 0): BossHitResult {
+    if (!this.alive || rawAmount <= 0) {
+      return { part: 'chest', finalDamage: 0, isWeakPoint: false, armBroken: null, enragedNow: false, killed: false };
+    }
+    const part = this.colliders.classifyHitPoint(hitPos);
+    const isWeakPoint = part === 'core';
+    const finalDamage = Math.round(rawAmount * (isWeakPoint ? BOSS_CONST.weakPointMultiplier : 1.0));
+
+    this.hp = Math.max(0, this.hp - finalDamage);
+    this.hitFlashTimer = 0.14;
+    this.hitIntensity = Math.min(1, finalDamage / 320);
+    if (slowSec > 0) this.slowTimer = Math.max(this.slowTimer, slowSec * 0.65);
+
+    // 檢查獨立手臂耐久
+    let armBroken: BossArmSide | null = null;
+    if (part === 'leftArm' && !this.leftArmBroken) {
+      this.leftArmHp = Math.max(0, this.leftArmHp - finalDamage);
+      if (this.leftArmHp === 0) armBroken = this.breakArm('left');
+    } else if (part === 'rightArm' && !this.rightArmBroken) {
+      this.rightArmHp = Math.max(0, this.rightArmHp - finalDamage);
+      if (this.rightArmHp === 0) armBroken = this.breakArm('right');
+    }
+
+    let enragedNow = false;
+    let killed = false;
+    if (this.hp === 0) {
+      killed = true;
+      this.enterDeathState();
+    } else if (!this.enraged && this.hp <= this.maxHp * BOSS_CONST.enrageRatio) {
+      enragedNow = true;
+      this.enterEnrageState();
+    } else if (finalDamage >= 220 || isWeakPoint) {
+      this.ai.triggerHitReact();
+    }
+
+    return { part, finalDamage, isWeakPoint, armBroken, enragedNow, killed };
+  }
+
+  private breakArm(side: BossArmSide): BossArmSide {
+    if (side === 'left') this.leftArmBroken = true;
+    else this.rightArmBroken = true;
+    this.colliders.setArmEnabled(side, false);
+    const rockPositions = this.rig.setArmIntact(side, false);
+    for (const wp of rockPositions) {
+      this.debris.spawnBurst(wp, 3, 7.2, 0.85, 1.5);
+      this.vfx.spawn('presets/smoke-puff', { position: wp, size: 1.4, color: '#c8bfb2' });
+    }
+    const center = rockPositions[0] ?? this.position;
+    this.onImpact?.('armBreak', center, 4.0);
+    // 若雙臂皆已摧毀且正施放手臂招式，立即中斷
+    if (this.leftArmBroken && this.rightArmBroken && this.ai.activeAttack && this.ai.activeAttack !== 'beam') {
+      this.attacks.cancel();
+    }
+    return side;
+  }
+
+  private enterEnrageState(): void {
+    this.enraged = true;
+    this.attacks.cancel();
+    const prev = this.ai.state;
+    this.ai.enterEnrage();
+    this.onStateChange?.(prev, 'enraged');
+    this.bossVfx.enrage(this.position, 1.65);
+    this.onImpact?.('enrage', this.position, 9.0);
+  }
+
+  private enterDeathState(): void {
+    this.attacks.cancel();
+    this.colliders.setAllEnabled(false);
+    this.groundRing.stop();
+    const prev = this.ai.state;
+    this.ai.enterDeath();
+    this.onStateChange?.(prev, 'death');
+    this.tmpImpactPos.copy(this.position).setY(this.position.y + 4.5);
+    this.bossVfx.death(this.position, 2.0);
+    this.onImpact?.('death', this.tmpImpactPos, 12.0);
+  }
+
+  /** 除錯觸發指定 Boss 招式（供 window.__game.debugBoss 使用） */
+  forceDebugAction(
+    action: BossDebugAction,
+    playerPos: Vector3,
+    playerAlive: boolean,
+    onDamage: (ev: DamageEvent) => void,
+  ): boolean {
+    if (!this.alive) return false;
+    const prev = this.ai.state;
+    this.attacks.cancel();
+    const ok = this.ai.forceAction(action, this.leftArmBroken, this.rightArmBroken, this.enraged);
+    if (!ok) return false;
+    if (this.ai.state !== prev) this.onStateChange?.(prev, this.ai.state);
+    if (action !== 'idle') {
+      // 立即對準玩家方便展示與截圖
+      this.yaw = Math.atan2(-(playerPos.x - this.position.x), -(playerPos.z - this.position.z));
+      this.desiredYaw = this.yaw;
+      this.root.rotation.set(0, this.yaw, 0);
+      this.attacks.begin(action, {
+        bossPos: this.position,
+        bossYaw: this.yaw,
+        playerPos,
+        playerAlive,
+        enraged: this.enraged,
+        activeArm: this.ai.activeArm,
+        onDamage,
+        onImpact: (kind, pos, radius) => this.onImpact?.(kind, pos, radius),
+      });
+    }
+    return true;
+  }
+
+  /** 每幀同步 Boss 血量、狂暴、雙臂耐久、當前狀態與預警進度至 UiState */
+  syncUiState(uiState: UiState): void {
+    uiState.bossName = BOSS_CONST.name;
+    uiState.bossHp = this.hp;
+    uiState.bossMaxHp = this.maxHp;
+    uiState.bossAlive = this.alive;
+    uiState.bossEnraged = this.enraged;
+    uiState.bossLeftArmHp = this.leftArmHp;
+    uiState.bossLeftArmMaxHp = BOSS_CONST.armMaxHp;
+    uiState.bossLeftArmBroken = this.leftArmBroken;
+    uiState.bossRightArmHp = this.rightArmHp;
+    uiState.bossRightArmMaxHp = BOSS_CONST.armMaxHp;
+    uiState.bossRightArmBroken = this.rightArmBroken;
+    uiState.bossState = this.ai.state;
+    uiState.bossAttackKind = this.ai.activeAttack ?? 'none';
+    uiState.bossTelegraphProgress = this.attacks.telegraphProgress;
+  }
+
+  getCoreWorldPos(out: Vector3): Vector3 {
+    this.rig.root.updateMatrixWorld(true);
+    return this.rig.getCoreWorldPos(out);
+  }
+
+  getRenderStats(): CharacterRenderStats {
+    return measureCharacterRenderStats(this.root);
+  }
+
+  dispose(): void {
+    this.attacks.cancel();
+    this.colliders.dispose();
+    this.debris.dispose();
+    this.groundRing.dispose();
+    this.rig.dispose();
+    this.materials.dispose();
+    this.root.clear();
+  }
+}

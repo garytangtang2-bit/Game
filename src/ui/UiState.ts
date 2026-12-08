@@ -39,6 +39,14 @@ export interface UiSkillSlotState {
   readonly available: boolean;
 }
 
+/** Boss 狀態摘要（與 src/gameplay/boss/types.ts 對應，避免 UI 層反向依賴 gameplay） */
+export type UiBossState =
+  | 'idle' | 'walk' | 'turn' | 'smash' | 'sweep' | 'throw' | 'beam'
+  | 'hitReact' | 'enraged' | 'death' | 'rise';
+
+/** Boss 當前攻擊招式識別 */
+export type UiBossAttackKind = 'none' | 'smash' | 'sweep' | 'throw' | 'beam';
+
 /** 供 UI 層唯讀讀取的完整 HUD／操控狀態快照 */
 export interface ReadonlyUiState {
   readonly aimTarget: AimTargetKind;
@@ -65,6 +73,22 @@ export interface ReadonlyUiState {
   readonly playerMaxHp: number;
   readonly opponentHp: number;
   readonly opponentMaxHp: number;
+  /** Boss 專屬狀態欄位（供 Boss 血條、雙臂耐久與預警箭頭 UI 讀取） */
+  readonly bossName: string;
+  readonly bossHp: number;
+  readonly bossMaxHp: number;
+  readonly bossAlive: boolean;
+  readonly bossEnraged: boolean;
+  readonly bossLeftArmHp: number;
+  readonly bossLeftArmMaxHp: number;
+  readonly bossLeftArmBroken: boolean;
+  readonly bossRightArmHp: number;
+  readonly bossRightArmMaxHp: number;
+  readonly bossRightArmBroken: boolean;
+  readonly bossState: UiBossState;
+  readonly bossAttackKind: UiBossAttackKind;
+  /** 當前招式預警進度（0..1，0 表示無預警中） */
+  readonly bossTelegraphProgress: number;
   onHit(listener: UiHitListener): () => void;
 }
 
@@ -108,8 +132,22 @@ export class UiState implements ReadonlyUiState {
   helpVisible = false;
   playerHp = 4200;
   playerMaxHp = 4200;
-  opponentHp = 4200;
-  opponentMaxHp = 4200;
+  opponentHp = 3000;
+  opponentMaxHp = 3000;
+  bossName = '古岩守衛';
+  bossHp = 3000;
+  bossMaxHp = 3000;
+  bossAlive = true;
+  bossEnraged = false;
+  bossLeftArmHp = 650;
+  bossLeftArmMaxHp = 650;
+  bossLeftArmBroken = false;
+  bossRightArmHp = 650;
+  bossRightArmMaxHp = 650;
+  bossRightArmBroken = false;
+  bossState: UiBossState = 'rise';
+  bossAttackKind: UiBossAttackKind = 'none';
+  bossTelegraphProgress = 0;
 
   private readonly _skills: MutableSkillSlot[];
   private readonly hitListeners = new Set<UiHitListener>();

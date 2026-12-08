@@ -10,10 +10,8 @@ import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
 import { IntroSequence } from './gameplay/camera/IntroCamera';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
-import { resolveCharacterPairSeparation } from './gameplay/character/CharacterPhysics';
+import { StoneGolemBoss, type BossDebugAction } from './gameplay/boss';
 import { COMBAT_CONST, type CombatSkillKind, type CombatTarget, type DamageEvent } from './gameplay/combat/types';
-import { Opponent } from './gameplay/opponent/Opponent';
-import { bindOpponentDebugGui } from './gameplay/opponent/OpponentTuning';
 import { runDebugClipTest, type ClipTestReport } from './gameplay/player/ClipTestRunner';
 import { MageAvatar } from './gameplay/player/MageAvatar';
 import { PlayerController } from './gameplay/player/PlayerController';
@@ -127,7 +125,7 @@ export class Game {
   readonly level: ArenaLevel;
   readonly player: PlayerController;
   readonly avatar: MageAvatar;
-  readonly opponent: Opponent;
+  readonly opponent: StoneGolemBoss;
   readonly vfx: VfxManager;
   readonly bossVfx: BossVfx;
   readonly skills: SkillManager;
@@ -157,6 +155,8 @@ export class Game {
   private readonly look = { x: 0, y: 0 };
   private readonly tmpCamLook = new Vector3();
   private readonly tmpProj = new Vector3();
+  private readonly tmpCorePos = new Vector3();
+  private readonly bossStartPos = new Vector3();
   private debugFallbackActive = false;
   private readonly canvasEl: HTMLCanvasElement;
   private debugGui: DebugGuiHandle | null = null;
@@ -197,16 +197,29 @@ export class Game {
     this.level = new ArenaLevel(this.scene, physics, this.tuning, this.atmosphere.sunDiscDirection);
     this.avatar = new MageAvatar(physics);
     this.scene.add(this.avatar.root);
-    this.opponent = new Opponent(
-      physics, this.level.opponentStart, this.level.playerStart,
-      this.tuning.move, this.tuning.skills, this.tuning.ai,
-    );
-    this.scene.add(this.opponent.root);
     this.player = new PlayerController(physics, this.level.playerStart, this.level.playerStartYaw, this.tuning.move);
     physics.bind(this.player.body, this.avatar.root);
     this.vfx = new VfxManager();
     this.bossVfx = new BossVfx(this.vfx);
     this.scene.add(this.vfx.group);
+    // 開局 Boss 位於玩家前方約 35 m（北側高台軸線）由地面破土組裝升起
+    this.bossStartPos.set(0, sampleIslandHeight(0, -25.0), -25.0);
+    this.opponent = new StoneGolemBoss(
+      physics, this.atmosphere.sunDiscDirection, this.bossVfx, this.vfx,
+      this.level.destruction, this.level.terrain.deformer,
+      this.bossStartPos, this.level.playerStart,
+    );
+    this.scene.add(this.opponent.root, this.opponent.worldDebrisGroup);
+    this.opponent.onStomp = (footPos) => {
+      const dist = footPos.distanceTo(this.player.position);
+      if (dist < 28) this.camera.addTrauma(Math.max(0.04, (1 - dist / 28) * 0.24));
+    };
+    this.opponent.onImpact = (kind, pos, radius) => {
+      const dist = pos.distanceTo(this.player.position);
+      const scale = Math.max(0.18, 1 - dist / Math.max(18, radius * 4));
+      const base = kind === 'smash' || kind === 'death' ? 0.58 : kind === 'enrage' ? 0.45 : 0.32;
+      this.camera.addTrauma(base * scale);
+    };
     this.skills = new SkillManager(
       physics, this.time, this.camera, this.pipeline, this.player,
       this.avatar, this.level.destruction, this.tuning.skills, this.vfx,
@@ -340,7 +353,8 @@ export class Game {
     this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
     this.player.controlsEnabled = false;
     this.avatar.reset();
-    this.opponent.reset(this.level.opponentStart, this.level.playerStart);
+    this.bossStartPos.set(0, sampleIslandHeight(0, -25.0), -25.0);
+    this.opponent.reset(this.bossStartPos, this.level.playerStart, true);
     this.opponent.aiEnabled = false;
     this.camera.reset(this.level.playerStartYaw);
     this.intro.reset(
@@ -349,6 +363,7 @@ export class Game {
       this.tuning.camera.shoulderOffset,
       this.tuning.camera.distance,
       this.level.playerStartYaw,
+      this.bossStartPos,
     );
     this.pause.close();
     this.hud.setVisible(true);
@@ -374,6 +389,7 @@ export class Game {
 
   private syncHud(): void {
     this.skills.syncUiState(this.uiState);
+    this.opponent.syncUiState(this.uiState);
     this.uiState.playerHp = this.playerHp;
     this.uiState.playerMaxHp = this.playerMaxHp;
     this.uiState.opponentHp = this.opponent.hp;
@@ -455,10 +471,10 @@ export class Game {
     const oppTarget: CombatTarget = {
       id: 'opponent',
       get position() { return self.opponent.position; },
-      get velocity() { return self.opponent.mover.velocity; },
+      get velocity() { return self.opponent.velocity; },
       get alive() { return self.opponent.alive; },
-      radius: 0.42,
-      height: 1.25,
+      radius: self.opponent.radius,
+      height: self.opponent.height,
     };
     this.skills.setCombatCallbacks(
       [playerTarget, oppTarget],
@@ -489,10 +505,11 @@ export class Game {
     if (this.state !== 'playing' || this.endDelayTimer >= 0) return;
     if (ev.targetId === 'opponent') {
       if (!this.opponent.alive) return;
-      this.opponent.takeDamage(ev.amount, ev.knockback, ev.slowSec);
+      const hitRes = this.opponent.takeHit(ev.amount, ev.hitPos, ev.slowSec);
+      const dmg = hitRes.finalDamage;
       const hitKind = ev.isBasic ? 'basic' : 'skill';
       if (ev.attackerId === 'player') {
-        this.uiState.emitHit(hitKind, ev.amount, true, this.projectToScreen(ev.hitPos));
+        this.uiState.emitHit(hitKind, dmg, true, this.projectToScreen(ev.hitPos));
       }
       if (
         this.skillDemoWatch
@@ -502,24 +519,22 @@ export class Game {
           : ev.kind === this.skillDemoWatch.element)
       ) {
         this.skillDemoWatch.hitCount++;
-        this.skillDemoWatch.totalDamage += ev.amount;
+        this.skillDemoWatch.totalDamage += dmg;
       }
       if (ev.kind !== 'ultimate') {
-        this.ultCharge = Math.min(100, this.ultCharge + ev.amount * COMBAT_CONST.ultChargeDamageScale);
-        this.opponent.addUltCharge(ev.amount * COMBAT_CONST.ultChargeTakenScale);
+        this.ultCharge = Math.min(100, this.ultCharge + dmg * COMBAT_CONST.ultChargeDamageScale);
       }
-      this.damageNumbers.spawn(ev.hitPos, ev.amount, ev.kind, false);
-      const hitTrauma = ev.kind === 'ultimate' ? 0.34 : ev.kind === 'earth' ? 0.42
-        : ev.kind === 'lightning' ? 0.30 : ev.kind === 'ice' ? 0.22 : ev.kind === 'wind' ? 0.18 : 0.1;
+      this.damageNumbers.spawn(ev.hitPos, dmg, ev.kind, false, hitRes.isWeakPoint);
+      const hitTrauma = (ev.kind === 'ultimate' ? 0.34 : ev.kind === 'earth' ? 0.42
+        : ev.kind === 'lightning' ? 0.30 : ev.kind === 'ice' ? 0.22 : ev.kind === 'wind' ? 0.18 : 0.1)
+        * (hitRes.isWeakPoint ? 1.35 : 1.0);
       this.camera.addTrauma(hitTrauma);
       if (!this.opponent.alive) this.beginMatchEnd(true);
     } else {
       if (this.playerHp <= 0) return;
       this.playerHp = Math.max(0, this.playerHp - ev.amount);
       if (ev.kind !== 'ultimate') {
-        // 受傷亦會累積玩家大招能量，同時替對手累積造成傷害的大招能量
         this.ultCharge = Math.min(100, this.ultCharge + ev.amount * COMBAT_CONST.ultChargeTakenScale);
-        this.opponent.addUltCharge(ev.amount * COMBAT_CONST.ultChargeDamageScale);
       }
       this.player.applyKnockback(ev.knockback);
       if (ev.slowSec > 0) this.player.applySlow(ev.slowSec);
@@ -620,10 +635,7 @@ export class Game {
 
     if (simulating) {
       if (this.state === 'playing' && this.endDelayTimer < 0) {
-        const hazards = this.skills.getIncomingHazards('opponent');
-        this.opponent.think(gameDt, this.player.position, hazards, (elem, cPos, hPos, tPos, onFloat) => {
-          this.skills.castForOpponent(elem, cPos, hPos, tPos, onFloat);
-        });
+        this.opponent.think(gameDt, this.player.position, this.playerHp > 0, (ev) => this.handleDamage(ev));
       }
       for (let i = 0; i < steps; i++) {
         this.camera.getLookDirection(this.tmpCamLook);
@@ -649,10 +661,10 @@ export class Game {
         if (this.player.position.y < this.level.fallRespawnY) {
           this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
         }
-        if (this.opponent.position.y < this.level.fallRespawnY) {
-          this.opponent.mover.reset(this.level.opponentStart, 0);
-        }
       }
+    } else if (this.state === 'intro') {
+      // 開局過場中同步推進 Boss 破土升起狀態（不攻擊）
+      this.opponent.think(realDt, this.player.position, true, () => {});
     }
     this.physics.interpolate(this.time.alpha);
     this.avatar.update(simulating || this.state === 'ended' ? gameDt : realDt, {
@@ -831,7 +843,6 @@ export class Game {
       onSkillBurstTest: () => this.skills.triggerBurstTest(this.camera.camera),
       onCameraChange: () => this.applyCameraTuning(),
     });
-    bindOpponentDebugGui(panel.gui, this.opponent.pace, this.tuning.ai);
     bindChargeDebugGui(panel.gui, this.skills.chargeTuning, (k) => { this.debugCharge(k); });
   }
 
@@ -848,18 +859,12 @@ export class Game {
     if (!enabled) this.pipeline.dynamicRes.reset();
   }
 
-  /** 防止主角與對手在同一物理步長內相向移動造成膠囊重疊穿模（經 Rapier 牆體檢查絕不推入牆內） */
+  /** 防止主角穿入巨型石魔像多部位碰撞體（經 Rapier 牆體檢查絕不推入牆內） */
   private resolveFighterSeparation(): void {
-    resolveCharacterPairSeparation(
-      this.physics,
-      {
-        body: this.player.body, collider: this.player.collider,
-        controller: this.player.controller, alive: this.playerHp > 0, velocity: this.player.velocity,
-      },
-      {
-        body: this.opponent.mover.body, collider: this.opponent.mover.collider,
-        controller: this.opponent.mover.controller, alive: this.opponent.alive, velocity: this.opponent.mover.velocity,
-      },
+    if (this.playerHp <= 0) return;
+    this.opponent.colliders.resolvePlayerSeparation(
+      this.player.body, this.player.collider, this.player.controller,
+      this.player.velocity, this.opponent.position, this.opponent.alive,
     );
   }
 
@@ -978,29 +983,28 @@ export class Game {
     if (this.skillDemoWatch) this.finishSkillDemoWatch(this.skillDemoWatch);
     this.ensureDebugPlaying(true);
     if (!this.opponent.alive) {
-      this.opponent.reset(this.level.opponentStart, this.player.position);
+      this.opponent.reset(this.bossStartPos, this.player.position, false);
       this.opponent.aiEnabled = false;
     }
 
-    // 迭代求解過肩鏡頭偏移下的精準 (yaw, pitch)，令準星射線直指對手胸口（無吸附）
+    // 迭代求解過肩鏡頭偏移下的精準 (yaw, pitch)，令準星射線直指巨型石魔像胸口核心（無吸附）
     const pPos = this.player.position;
-    const oPos = this.opponent.position;
-    const targetY = oPos.y + 0.68;
-    let yaw = Math.atan2(-(oPos.x - pPos.x), -(oPos.z - pPos.z));
-    let pitch = 0.08;
+    this.opponent.getCoreWorldPos(this.tmpCorePos);
+    let yaw = Math.atan2(-(this.tmpCorePos.x - pPos.x), -(this.tmpCorePos.z - pPos.z));
+    let pitch = -0.18;
     for (let iter = 0; iter < 4; iter++) {
       this.debugAim(yaw, pitch);
       const camPos = this.camera.camera.position;
-      const vx = oPos.x - camPos.x;
-      const vy = targetY - camPos.y;
-      const vz = oPos.z - camPos.z;
+      const vx = this.tmpCorePos.x - camPos.x;
+      const vy = this.tmpCorePos.y - camPos.y;
+      const vz = this.tmpCorePos.z - camPos.z;
       yaw = Math.atan2(-vx, -vz);
       pitch = Math.atan2(-vy, Math.hypot(vx, vz));
     }
     this.debugAim(yaw, pitch);
 
     const hpBefore = this.opponent.hp;
-    const dist = Math.hypot(oPos.x - pPos.x, oPos.z - pPos.z);
+    const dist = Math.hypot(this.tmpCorePos.x - pPos.x, this.tmpCorePos.z - pPos.z);
     if (skill === 'ultimate') {
       this.ultCharge = 100;
       this.syncHud();
@@ -1037,7 +1041,7 @@ export class Game {
     const oppStart = new Vector3(0, sampleIslandHeight(0, -7.5), -7.5);
     const playerStart = new Vector3(0, sampleIslandHeight(0, 7.5), 7.5);
     this.player.teleport(playerStart, 0);
-    this.opponent.reset(oppStart, playerStart);
+    this.opponent.reset(oppStart, playerStart, false);
     this.opponent.aiEnabled = true;
     this.skills.reset();
     this.playerHp = this.playerMaxHp;
@@ -1052,16 +1056,15 @@ export class Game {
 
     const aimAtOpponentNow = (): void => {
       const pPos = this.player.position;
-      const oPos = this.opponent.position;
-      const targetY = oPos.y + 0.72;
-      let yaw = Math.atan2(-(oPos.x - pPos.x), -(oPos.z - pPos.z));
-      let pitch = 0.06;
+      this.opponent.getCoreWorldPos(this.tmpCorePos);
+      let yaw = Math.atan2(-(this.tmpCorePos.x - pPos.x), -(this.tmpCorePos.z - pPos.z));
+      let pitch = -0.18;
       for (let iter = 0; iter < 3; iter++) {
         this.debugAim(yaw, pitch);
         const camPos = this.camera.camera.position;
-        const vx = oPos.x - camPos.x;
-        const vy = targetY - camPos.y;
-        const vz = oPos.z - camPos.z;
+        const vx = this.tmpCorePos.x - camPos.x;
+        const vy = this.tmpCorePos.y - camPos.y;
+        const vz = this.tmpCorePos.z - camPos.z;
         yaw = Math.atan2(-vx, -vz);
         pitch = Math.atan2(-vy, Math.hypot(vx, vz));
       }
@@ -1071,7 +1074,7 @@ export class Game {
     const prevHook = this.frameHook;
     this.frameHook = (dt: number) => {
       prevHook?.(dt);
-      const v = this.opponent.mover.velocity;
+      const v = this.opponent.velocity;
       const spd = Math.hypot(v.x, v.z);
       speedSum += spd;
       speedSamples++;
@@ -1348,6 +1351,33 @@ export class Game {
     console.log('renderer.info:', report.rendererInfo);
     console.groupEnd();
     return report;
+  }
+
+  /**
+   * 除錯 Boss 招式觸發（?debug 下呼叫 window.__game.debugBoss('smash'|'sweep'|'throw'|'beam'|'idle')）：
+   * 立即令巨型石魔像對準玩家並施放指定招式（含完整預警、特效、建築破壞與地形裂縫），或切回待機。
+   */
+  debugBoss(action: BossDebugAction = 'smash'): { ok: boolean; action: BossDebugAction; state: string; hp: number } {
+    this.ensureDebugPlaying(action === 'idle');
+    if (!this.opponent.alive) {
+      this.opponent.reset(this.bossStartPos, this.player.position, false);
+    }
+    this.opponent.aiEnabled = false;
+    const ok = this.opponent.forceDebugAction(
+      action,
+      this.player.position,
+      this.playerHp > 0,
+      (ev) => this.handleDamage(ev),
+    );
+    this.syncHud();
+    const res = { ok, action, state: this.opponent.state, hp: this.opponent.hp };
+    console.log(`[debugBoss] action=${action} | state=${res.state} | hp=${res.hp}`, res);
+    return res;
+  }
+
+  /** 巨型石魔像 Boss 別名（與 opponent 指向同一實例，方便 T9c2 與外部檢視） */
+  get boss(): StoneGolemBoss {
+    return this.opponent;
   }
 
   get uiRoot(): HTMLElement {

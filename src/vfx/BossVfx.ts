@@ -111,12 +111,13 @@ export class BossVfx {
    * 核心光束：黑暗死滅光（dark-annihilation-beam）。emitter＝胸口核心、target＝地面落點（世界座標）。
    * 掃射時每幀呼叫 handle.setAim(世界座標)；提早收招呼叫 handle.stop()。
    */
-  coreBeam(emitter: Vector3, target: Vector3, size = 1.0, beamDuration = 3.8): VfxHandle {
+  coreBeam(emitter: Vector3, target: Vector3, size = 1.0, beamDuration = 3.8, speed = 1.0): VfxHandle {
     return this.vfx.spawn('standalone/dark-annihilation-beam', {
       position: new Vector3(target.x, target.y, target.z),
       endpoints: [emitter, target],
       size,
       beamDuration,
+      speed,
     });
   }
 

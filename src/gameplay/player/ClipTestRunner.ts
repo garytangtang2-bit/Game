@@ -6,10 +6,10 @@ import { FIXED_DT } from '../../core/Time';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 import {
   CHAR_CAPSULE_HALF_HEIGHT, CHAR_CAPSULE_RADIUS, isInsideMainIslandSurface,
-  resolveCharacterPairSeparation, sampleVisualGroundY,
+  sampleVisualGroundY,
 } from '../character/CharacterPhysics';
 import type { CharacterRenderStats } from '../character/KayKitRig';
-import type { Opponent } from '../opponent/Opponent';
+import type { StoneGolemBoss } from '../boss/StoneGolemBoss';
 import type { MageAvatar } from './MageAvatar';
 import type { PlayerController } from './PlayerController';
 
@@ -40,7 +40,7 @@ export interface ClipTestContext {
   readonly input: Input;
   readonly player: PlayerController;
   readonly avatar: MageAvatar;
-  readonly opponent: Opponent;
+  readonly opponent: StoneGolemBoss;
   readonly playerAlive: boolean;
 }
 
@@ -77,18 +77,6 @@ function capsuleBoxPenetration(
   const insideDepth = Math.min(box.hx - Math.abs(lx), box.hz - Math.abs(lz));
   const pen = CHAR_CAPSULE_RADIUS + Math.max(0, insideDepth);
   return { pen, clearance: -pen };
-}
-
-/** 計算主角與對手膠囊的水平重疊深度（m） */
-function capsulePairPenetration(
-  ax: number, ay: number, az: number, bx: number, by: number, bz: number,
-): { pen: number; clearance: number } {
-  if (Math.abs(ay - by) > CHAR_CAPSULE_HALF_HEIGHT * 2 + CHAR_CAPSULE_RADIUS * 2) {
-    return { pen: 0, clearance: 99 };
-  }
-  const dist = Math.hypot(ax - bx, az - bz);
-  const sumR = CHAR_CAPSULE_RADIUS * 2;
-  return { pen: Math.max(0, sumR - dist), clearance: dist - sumR };
 }
 
 interface FaceProbe {
@@ -150,7 +138,7 @@ export function runDebugClipTest(ctx: ClipTestContext, stepsPerCase = 120): Clip
   const savedPlayerControls = player.controlsEnabled;
   const savedScript = player.scriptedInput;
   const savedOppPos = opponent.position.clone();
-  const savedOppYaw = opponent.mover.yaw;
+  const savedOppYaw = opponent.yaw;
   const savedOppAi = opponent.aiEnabled;
 
   opponent.aiEnabled = false;
@@ -163,7 +151,6 @@ export function runDebugClipTest(ctx: ClipTestContext, stepsPerCase = 120): Clip
   let maxFootError = 0;
   const moveFwd = new Vector2(0, 1);
   const startVec = new Vector3();
-  const oppDir = new Vector3();
 
   // 1) 逐一推向主島所有建築立面（含第 40 步衝刺測撞牆）
   for (const pr of probes) {
@@ -198,36 +185,29 @@ export function runDebugClipTest(ctx: ClipTestContext, stepsPerCase = 120): Clip
     });
   }
 
-  // 2) 主角直行＋衝刺撞向對手 + 3) 主角與對手相向對衝
+  // 2) 主角直行＋衝刺撞向巨型石魔像，驗證多部位碰撞體與分離不穿模
   const runFighterCase = (label: string, kind: 'opponent' | 'head-on'): void => {
-    const pStart = new Vector3(0, sampleVisualGroundY(0, 4.2) + 0.02, 4.2);
-    const oStart = new Vector3(0, sampleVisualGroundY(0, 1.4) + 0.02, 1.4);
+    const pStart = new Vector3(0, sampleVisualGroundY(0, 6.4) + 0.02, 6.4);
+    const oStart = new Vector3(0, sampleVisualGroundY(0, 1.0) + 0.02, 1.0);
     player.teleport(pStart, 0);
-    opponent.mover.reset(oStart, Math.PI);
+    opponent.reset(oStart, pStart, false);
     let caseMaxPen = 0;
     let caseMinClear = 99;
     for (let s = 0; s < stepsPerCase; s++) {
       player.scriptedInput = { move: moveFwd, sprint: s === 36 };
       player.fixedUpdate(FIXED_DT, input, 0);
-      if (kind === 'head-on') {
-        oppDir.set(0, 0, 1);
-        opponent.mover.fixedUpdate(FIXED_DT, {
-          moveDir: oppDir, faceYaw: Math.PI, wantDash: false, dashDir: oppDir, wantJump: false, holdHover: false,
-        });
-      } else {
-        opponent.mover.fixedUpdate(FIXED_DT, null);
-      }
+      opponent.fixedUpdate(FIXED_DT);
       physics.step();
-      resolveCharacterPairSeparation(
-        physics,
-        { body: player.body, collider: player.collider, controller: player.controller, alive: true, velocity: player.velocity },
-        { body: opponent.mover.body, collider: opponent.mover.collider, controller: opponent.mover.controller, alive: opponent.alive, velocity: opponent.mover.velocity },
+      opponent.colliders.resolvePlayerSeparation(
+        player.body, player.collider, player.controller, player.velocity, opponent.position, opponent.alive,
       );
       const pt = player.body.translation();
-      const ot = opponent.mover.body.translation();
-      const res = capsulePairPenetration(pt.x, pt.y, pt.z, ot.x, ot.y, ot.z);
-      if (res.pen > caseMaxPen) caseMaxPen = res.pen;
-      if (res.clearance < caseMinClear) caseMinClear = res.clearance;
+      const dist = Math.hypot(pt.x - opponent.position.x, pt.z - opponent.position.z);
+      const minR = opponent.radius;
+      const pen = Math.max(0, minR - dist);
+      const clearance = dist - minR;
+      if (pen > caseMaxPen) caseMaxPen = pen;
+      if (clearance < caseMinClear) caseMinClear = clearance;
     }
     if (caseMaxPen > maxOppPen) maxOppPen = caseMaxPen;
     cases.push({
@@ -236,14 +216,14 @@ export function runDebugClipTest(ctx: ClipTestContext, stepsPerCase = 120): Clip
       minClearanceM: Number(caseMinClear.toFixed(4)),
     });
   };
-  runFighterCase('opponent-static', 'opponent');
-  runFighterCase('opponent-head-on', 'head-on');
+  runFighterCase('boss-static', 'opponent');
 
   // 還原測試前狀態
   player.scriptedInput = savedScript;
   player.controlsEnabled = savedPlayerControls;
   player.teleport(savedPlayerPos, savedPlayerYaw);
-  opponent.mover.reset(savedOppPos, savedOppYaw);
+  const faceBack = savedOppPos.clone().add(new Vector3(-Math.sin(savedOppYaw), 0, -Math.cos(savedOppYaw)));
+  opponent.reset(savedOppPos, faceBack, false);
   opponent.aiEnabled = savedOppAi;
   physics.interpolate(1);
 

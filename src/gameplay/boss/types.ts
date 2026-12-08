@@ -1,0 +1,147 @@
+import type { Vector3 } from 'three';
+import type { BossRig } from './BossRig';
+
+/** Boss AI 與姿勢系統共用的 11 種狀態 */
+export type BossState =
+  | 'idle'
+  | 'walk'
+  | 'turn'
+  | 'smash'
+  | 'sweep'
+  | 'throw'
+  | 'beam'
+  | 'hitReact'
+  | 'enraged'
+  | 'death'
+  | 'rise';
+
+/** Boss 四大攻擊招式 */
+export type BossAttackKind = 'smash' | 'sweep' | 'throw' | 'beam';
+
+/** debugBoss() 支援的手動觸發指令 */
+export type BossDebugAction = BossAttackKind | 'idle';
+
+/** 供動畫／鏡頭／音效系統訂閱的撞擊事件類型 */
+export type BossImpactKind =
+  | 'smash'
+  | 'sweep'
+  | 'throw'
+  | 'beam'
+  | 'stomp'
+  | 'armBreak'
+  | 'enrage'
+  | 'death';
+
+/** 多碰撞體對應的身體部位識別 */
+export type BossPartId =
+  | 'core'
+  | 'head'
+  | 'chest'
+  | 'pelvis'
+  | 'leftArm'
+  | 'rightArm'
+  | 'leftLeg'
+  | 'rightLeg';
+
+export type BossArmSide = 'left' | 'right';
+
+/** 單次受擊結算結果（區分弱點 ×2 與手臂破壞） */
+export interface BossHitResult {
+  readonly part: BossPartId;
+  readonly finalDamage: number;
+  readonly isWeakPoint: boolean;
+  readonly armBroken: BossArmSide | null;
+  readonly enragedNow: boolean;
+  readonly killed: boolean;
+}
+
+/** Boss 姿勢驅動輸入快照（由 AI 狀態與正規化進度 0..1 驅動，供動畫 agent 打磨） */
+export interface BossPoseInput {
+  readonly state: BossState;
+  /** 當前狀態正規化進度（0..1） */
+  readonly progress: number;
+  readonly dt: number;
+  readonly elapsed: number;
+  /** 步行週期相位（弧度，每 2π 完成左右各一步） */
+  readonly walkPhase: number;
+  readonly enraged: boolean;
+  /** 剩餘轉向角差（弧度，正＝左轉、負＝右轉） */
+  readonly turnDelta: number;
+  /** 受擊抖動強度（0..1） */
+  readonly hitIntensity: number;
+  readonly leftArmBroken: boolean;
+  readonly rightArmBroken: boolean;
+  /** 慣用手（重拳與掃擊用，若斷臂則自動切換至完好一側） */
+  readonly activeArm: BossArmSide;
+  /** 玩家相對 Boss 本地空間位置（供頭部望向與光束對準） */
+  readonly playerLocalPos: Vector3;
+}
+
+/**
+ * Boss 姿勢驅動介面（T9c2 動畫 agent 可直接替換或強化此實作，無需改 AI 與物理）：
+ * 接收骨架與當前狀態進度，輸出各關節旋轉、位移與觸地腳步事件。
+ */
+export interface BossPoseDriver {
+  applyPose(
+    rig: BossRig,
+    input: BossPoseInput,
+    onFootStomp?: (footSide: BossArmSide) => void,
+  ): void;
+  reset(): void;
+}
+
+/** Boss 事件回呼集合（供動畫、塵土、鏡頭震動與音效接駁） */
+export interface BossEvents {
+  onStomp: ((footPos: Vector3) => void) | null;
+  onImpact: ((kind: BossImpactKind, pos: Vector3, radius: number) => void) | null;
+  onStateChange: ((from: BossState, to: BossState) => void) | null;
+}
+
+/** 巨型石魔像數值規格 */
+export const BOSS_CONST = {
+  name: '古岩守衛',
+  maxHp: 3000,
+  enrageRatio: 0.30,
+  enrageSpeedMul: 1.25,
+  armMaxHp: 650,
+  weakPointMultiplier: 2.0,
+  /** 企直高度約 15.0 m（主角 1.8 m 的 8.3 倍） */
+  height: 15.0,
+  bodyRadius: 3.1,
+  /** 沉重步行速度 2.2 m/s（狂暴 +25% = 2.75 m/s） */
+  walkSpeed: 2.2,
+  /** 帶慣性轉身角速度（rad/s） */
+  turnSpeed: 1.15,
+  turnAccel: 3.2,
+  /** 同一招式最短冷卻間隔 6 秒 */
+  sameSkillCooldown: 6.0,
+  /** 招式間最短停頓（秒） */
+  globalAttackGap: 1.35,
+  /** 開局破土升起時長（秒） */
+  riseDuration: 2.6,
+  /** 招式時長、預警與判定常數 */
+  smashWindup: 1.0,
+  smashDuration: 1.75,
+  smashRadius: 6.0,
+  smashDamage: 420,
+  sweepWindup: 0.8,
+  sweepDuration: 1.55,
+  sweepAngleDeg: 120,
+  sweepReach: 10.8,
+  sweepDamage: 340,
+  throwWindup: 1.15,
+  throwFlight: 1.05,
+  throwDuration: 2.65,
+  throwRadius: 4.8,
+  throwDamage: 360,
+  beamWindup: 1.5,
+  beamSustain: 2.0,
+  beamDuration: 3.95,
+  beamTickInterval: 0.25,
+  beamTickDamage: 110,
+  beamWidth: 2.4,
+  beamMaxRange: 44.0,
+  beamTrackSpeed: 7.5,
+  enrageDuration: 1.35,
+  deathDuration: 3.2,
+} as const;

@@ -23,7 +23,7 @@ export class EnemyMarker {
   private readonly tmpToEnemy = new Vector3();
   private visible = false;
 
-  constructor(parent: HTMLElement, enemyName = '紫袍法師') {
+  constructor(parent: HTMLElement, enemyName = '古岩守衛') {
     this.hpFill = h('div', { class: 'enemy-overhead-hp-fill' });
     this.headEl = h(
       'div',
@@ -50,6 +50,7 @@ export class EnemyMarker {
     hp: number,
     maxHp: number,
     alive: boolean,
+    headHeight = 15.8,
   ): void {
     if (!this.visible || !alive) {
       this.headEl.style.opacity = '0';
@@ -63,7 +64,8 @@ export class EnemyMarker {
     this.hpFill.style.transform = `scaleX(${hpRatio.toFixed(4)})`;
 
     camera.getWorldPosition(this.tmpCamPos);
-    this.tmpHead.set(enemyFootPos.x, enemyFootPos.y + 2.18, enemyFootPos.z);
+    // 依 Boss 體型將頭頂標記抬升至 15.8 m 處，確保巨大身軀與血條互不遮擋
+    this.tmpHead.set(enemyFootPos.x, enemyFootPos.y + headHeight, enemyFootPos.z);
     const dist = this.tmpCamPos.distanceTo(enemyFootPos);
 
     this.tmpProj.copy(this.tmpHead).project(camera);
@@ -74,10 +76,9 @@ export class EnemyMarker {
     const onScreen = inFront && sx >= pad && sx <= w - pad && sy >= pad && sy <= hPx - pad;
 
     if (onScreen) {
-      // 距離 3 m 以下完全淡出，3–6 m 平滑淡入，避免貼臉擋住模型
-      const nearFade = Math.max(0, Math.min(1, (dist - 3.0) / 3.0));
-      // 隨距離微調縮放，遠距不縮太細、近距不撐爆
-      const scale = Math.max(0.78, Math.min(1.06, 1.08 - dist * 0.006));
+      // 巨型 Boss 近距寬容淡出（8 m 以下漸隱、8–13 m 平滑淡入），遠距維持清楚可讀放大比例
+      const nearFade = Math.max(0, Math.min(1, (dist - 8.0) / 5.0));
+      const scale = Math.max(0.92, Math.min(1.28, 1.30 - dist * 0.0055));
       this.headEl.style.opacity = nearFade.toFixed(3);
       this.headEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(2)})`;
       this.offscreenEl.style.opacity = '0';

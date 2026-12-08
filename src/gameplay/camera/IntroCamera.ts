@@ -24,8 +24,21 @@ export class IntroSequence {
   private readonly curPos = new Vector3();
   private readonly curLook = new Vector3();
 
-  reset(playerStart: Vector3, pivotHeight: number, shoulderOffset: number, distance: number, yaw = 0): void {
+  reset(
+    playerStart: Vector3,
+    pivotHeight: number,
+    shoulderOffset: number,
+    distance: number,
+    yaw = 0,
+    bossStart?: Vector3,
+  ): void {
     this.elapsed = 0;
+    if (bossStart) {
+      // 開局鏡頭先對準約 35 m 外破土升起的巨型石魔像，讓玩家完整看見岩石合體登場
+      this.startPos.set(playerStart.x + 15, playerStart.y + 13, playerStart.z + 10);
+      this.midPos.set(playerStart.x - 10, playerStart.y + 9, playerStart.z + 6);
+      this.lookStart.set(bossStart.x, bossStart.y + 8.5, bossStart.z);
+    }
     const rx = Math.cos(yaw);
     const rz = -Math.sin(yaw);
     const fx = Math.sin(yaw);
