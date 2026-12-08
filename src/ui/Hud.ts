@@ -31,8 +31,8 @@ export class Hud {
     this.energyFill = h('div', { class: 'hud-bar-fill mana' });
     this.energyLabel = h('span', { class: 'hud-mana-val' }, '100 / 100');
     this.dashLabel = h('span', { class: 'hud-dash-status' }, '衝刺 就緒');
-    this.leftSlot = this.buildHandSlot('L · Q切');
-    this.rightSlot = this.buildHandSlot('R · E切');
+    this.leftSlot = this.buildHandSlot('L · Q切', 'fire');
+    this.rightSlot = this.buildHandSlot('R · E切', 'ice');
 
     const badges = ELEMENT_ORDER.map((id) => {
       const m = ELEMENT_META[id];
@@ -71,9 +71,10 @@ export class Hud {
     parent.append(this.el);
   }
 
-  private buildHandSlot(keyHint: string): HandSlotDom {
-    const elem = h('span', { class: 'hud-hand-elem' }, '火');
-    const skill = h('span', { class: 'hud-hand-skill' }, '火龍捲');
+  private buildHandSlot(keyHint: string, initElem: SkillsHudSnapshot['left']['element']): HandSlotDom {
+    const m = ELEMENT_META[initElem];
+    const elem = h('span', { class: 'hud-hand-elem' }, m.name);
+    const skill = h('span', { class: 'hud-hand-skill' }, m.skillName);
     const cd = h('span', { class: 'hud-hand-cd' }, '');
     const root = h(
       'div',
@@ -83,6 +84,7 @@ export class Hud {
       skill,
       cd,
     );
+    root.style.setProperty('--elem-col', m.color);
     return { root, elem, skill, cd };
   }
 

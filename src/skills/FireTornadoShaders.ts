@@ -54,23 +54,28 @@ float fbm(vec2 p) {
 }
 
 void main() {
-  // 螺旋 UV 滾動：模擬高速旋轉上升火焰帶
-  vec2 suv = vec2(vUv.x * 4.0 + vUv.y * 2.6 - uTime * 2.1, vUv.y * 3.6 - uTime * 3.8);
+  // 螺旋 UV 滾動：模擬高速旋轉上升火焰帶與黑紅焦邊火舌
+  vec2 suv = vec2(vUv.x * 4.5 + vUv.y * 2.8 - uTime * 2.3, vUv.y * 4.0 - uTime * 4.2);
   float n1 = fbm(suv);
-  float n2 = fbm(suv * 1.9 + vec2(3.7, -uTime * 2.4));
-  float flame = n1 * 0.65 + n2 * 0.45;
-  float edgeFade = smoothstep(0.0, 0.14, vHeight) * smoothstep(1.0, 0.72, vHeight);
-  float cut = smoothstep(0.28 + uLayer * 0.14, 0.78, flame) * edgeFade;
-  if (cut < 0.02) discard;
+  float n2 = fbm(suv * 2.1 + vec2(3.7, -uTime * 2.8));
+  float flame = n1 * 0.62 + n2 * 0.48;
+  float edgeFade = smoothstep(0.0, 0.12, vHeight) * smoothstep(1.0, 0.70, vHeight);
+  // 內核較飽滿不透明、外層呈撕裂火舌
+  float cutLow = 0.20 + uLayer * 0.14;
+  float cut = smoothstep(cutLow, cutLow + 0.36, flame) * edgeFade;
+  if (cut < 0.03) discard;
 
-  // 白黃核心 → 鮮橙紅中層 → 暗紅外緣（HDR > 1.0 觸發 Bloom）
-  vec3 cDark = vec3(0.95, 0.12, 0.02);
-  vec3 cMid = vec3(2.35, 0.72, 0.10);
-  vec3 cCore = vec3(2.85, 2.35, 1.25);
-  float heat = clamp(flame * 1.15 - vHeight * 0.28 - uLayer * 0.25, 0.0, 1.0);
-  vec3 col = mix(cDark, cMid, smoothstep(0.12, 0.58, heat));
-  col = mix(col, cCore, smoothstep(0.55, 0.92, heat));
-  gl_FragColor = vec4(col, cut * uOpacity);
+  // 目標圖配色：邊緣黑紅焦色 → 深橙紅外焰 → 飽和橙紅中層 → 中心白熱（控制 HDR 防 Bloom 過曝變白）
+  vec3 cChar = vec3(0.16, 0.02, 0.01);
+  vec3 cDark = vec3(0.88, 0.13, 0.02);
+  vec3 cMid = vec3(1.42, 0.38, 0.04);
+  vec3 cCore = vec3(1.78, 1.32, 0.52);
+  float heat = clamp(flame * 1.18 - vHeight * 0.24 - uLayer * 0.28, 0.0, 1.0);
+  vec3 col = mix(cChar, cDark, smoothstep(0.05, 0.28, heat));
+  col = mix(col, cMid, smoothstep(0.28, 0.64, heat));
+  col = mix(col, cCore, smoothstep(0.66, 0.95, heat));
+  float alpha = clamp(cut * uOpacity, 0.0, 0.94);
+  gl_FragColor = vec4(col, alpha);
 }
 `;
 
@@ -81,13 +86,13 @@ varying vec2 vUv;
 varying float vHeight;
 
 void main() {
-  // 圍繞火柱高速旋轉的白金色螺旋氣流絲帶
-  float band = fract(vUv.y * 3.5 + vUv.x * 2.0 - uTime * 2.6);
-  float streak = smoothstep(0.08, 0.22, band) * smoothstep(0.42, 0.24, band);
-  float fade = smoothstep(0.0, 0.15, vHeight) * smoothstep(1.0, 0.8, vHeight);
+  // 細長暖金氣流絲帶，只作外圍高速旋轉點綴，不搶主體橙紅
+  float band = fract(vUv.y * 4.2 + vUv.x * 2.0 - uTime * 2.9);
+  float streak = smoothstep(0.04, 0.11, band) * smoothstep(0.20, 0.12, band);
+  float fade = smoothstep(0.04, 0.18, vHeight) * smoothstep(1.0, 0.78, vHeight);
   float alpha = streak * fade * uOpacity;
   if (alpha < 0.02) discard;
-  vec3 col = mix(vec3(2.2, 1.2, 0.45), vec3(2.8, 2.6, 2.1), streak);
+  vec3 col = mix(vec3(1.35, 0.62, 0.18), vec3(1.75, 1.45, 0.92), streak);
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -107,7 +112,7 @@ void main() {
 }
 `;
 
-/** 建立火龍捲火焰層 ShaderMaterial（layer 0 = 熾熱內核、1 = 外層火幕） */
+/** 建立火龍捲火焰層 ShaderMaterial（NormalBlending 保留厚重飽和橙紅與黑紅焦邊，不致過曝變白） */
 export function createFlameMaterial(layer: number): ShaderMaterial {
   return new ShaderMaterial({
     vertexShader: TORNADO_VERT,
@@ -115,17 +120,17 @@ export function createFlameMaterial(layer: number): ShaderMaterial {
     transparent: true,
     depthWrite: false,
     side: DoubleSide,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
     uniforms: {
       uTime: { value: 0 },
-      uTwist: { value: layer === 0 ? 5.0 : 3.6 },
-      uOpacity: { value: layer === 0 ? 0.92 : 0.72 },
+      uTwist: { value: layer === 0 ? 5.2 : 3.8 },
+      uOpacity: { value: layer === 0 ? 0.90 : 0.78 },
       uLayer: { value: layer },
     },
   });
 }
 
-/** 建立外圍白金氣流螺旋帶 ShaderMaterial */
+/** 建立外圍細暖金氣流螺旋帶 ShaderMaterial（低不透明度僅作點綴） */
 export function createWindRibbonMaterial(): ShaderMaterial {
   return new ShaderMaterial({
     vertexShader: TORNADO_VERT,
@@ -134,7 +139,7 @@ export function createWindRibbonMaterial(): ShaderMaterial {
     depthWrite: false,
     side: DoubleSide,
     blending: AdditiveBlending,
-    uniforms: { uTime: { value: 0 }, uTwist: { value: 4.4 }, uOpacity: { value: 0.7 } },
+    uniforms: { uTime: { value: 0 }, uTwist: { value: 4.6 }, uOpacity: { value: 0.26 } },
   });
 }
 

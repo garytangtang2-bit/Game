@@ -106,6 +106,15 @@ export interface SkillTuning {
   bloomFlashPeak: number;
 }
 
+export interface CameraTuning {
+  /** 過肩鏡頭向右偏移量（m） */
+  shoulderOffset: number;
+  /** 鏡頭樞軸高度（m，略高於角色肩線） */
+  pivotHeight: number;
+  /** 鏡頭跟隨距離（m） */
+  distance: number;
+}
+
 export interface ArenaTuning {
   move: MoveTuning;
   light: LightTuning;
@@ -114,6 +123,7 @@ export interface ArenaTuning {
   clouds: CloudTuning;
   destruction: DestructionTuning;
   skills: SkillTuning;
+  camera: CameraTuning;
 }
 
 /** T1 預設調參值 */
@@ -186,7 +196,12 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
     hitstopSec: 0.07,
     slowMoEnabled: true,
     slowMoBrickThreshold: 12,
-    bloomFlashPeak: 0.95,
+    bloomFlashPeak: 0.42,
+  },
+  camera: {
+    shoulderOffset: 0.7,
+    pivotHeight: 1.5,
+    distance: 5.2,
   },
 };
 
@@ -200,6 +215,7 @@ export function createTuning(): ArenaTuning {
     clouds: { ...DEFAULT_TUNING.clouds },
     destruction: { ...DEFAULT_TUNING.destruction },
     skills: { ...DEFAULT_TUNING.skills },
+    camera: { ...DEFAULT_TUNING.camera },
   };
 }
 

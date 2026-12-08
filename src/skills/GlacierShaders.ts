@@ -27,16 +27,17 @@ varying float vHeight;
 void main() {
   vec3 n = normalize(vNormalW);
   vec3 v = normalize(vViewDir);
-  float fresnel = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 2.3);
-  float facet = 0.65 + 0.35 * max(0.0, dot(n, normalize(vec3(0.4, 0.85, 0.3))));
-  float pulse = 0.85 + 0.15 * sin(uTime * 6.0 + vHeight * 5.0);
+  float ndv = clamp(abs(dot(n, v)), 0.0, 1.0);
+  float fresnel = pow(1.0 - ndv, 2.6);
+  float facet = 0.58 + 0.42 * max(0.0, dot(n, normalize(vec3(0.45, 0.85, 0.3))));
+  float pulse = 0.88 + 0.12 * sin(uTime * 5.5 + vHeight * 5.0);
 
-  // 半透明冰藍本體 + 內部亮光 + HDR Fresnel 白邊（觸發 Bloom）
-  vec3 deepIce = vec3(0.14, 0.56, 0.96) * facet;
-  vec3 innerGlow = vec3(0.45, 0.95, 1.45) * (0.45 + vHeight * 0.55) * pulse;
-  vec3 rimWhite = vec3(2.15, 2.55, 2.95) * fresnel;
-  vec3 col = mix(deepIce, innerGlow, 0.48) + rimWhite;
-  float alpha = clamp(0.62 + fresnel * 0.34, 0.0, 0.96);
+  // 目標圖冰晶配色：飽和深冰藍本體 + 內部青藍發光 + 邊緣白光 Fresnel（控制 HDR 防過曝變白）
+  vec3 deepIce = vec3(0.03, 0.28, 0.78) * facet;
+  vec3 innerGlow = vec3(0.12, 0.76, 1.18) * (0.42 + vHeight * 0.58) * pulse;
+  vec3 rimWhite = vec3(1.38, 1.68, 1.98) * fresnel;
+  vec3 col = mix(deepIce, innerGlow, 0.44 + (1.0 - ndv) * 0.16) + rimWhite;
+  float alpha = clamp(0.68 + fresnel * 0.28, 0.0, 0.94);
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -107,7 +108,7 @@ interface ShardItem {
   life: number;
 }
 
-const MAX_SHARDS = 220;
+const MAX_SHARDS = 380;
 
 /** 冰柱碎裂後的立體多面體碎冰塊物件池（1 draw call InstancedMesh） */
 export class IceShardPool {

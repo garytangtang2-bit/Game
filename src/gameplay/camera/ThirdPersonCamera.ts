@@ -21,9 +21,14 @@ export class ThirdPersonCamera {
   shakeScale = 1;
   /** 額外距離（戰鬥中依 Boss 距離拉遠，里程碑 3–4 使用） */
   extraDistance = 0;
+  /** 過肩鏡頭參數（可於 ?debug 調參面板即時修改） */
+  shoulderOffset = data.shoulderOffset;
+  pivotHeight = data.pivotHeight;
+  distance = data.distance;
 
   private readonly pivot = new Vector3();
   private readonly pivotTarget = new Vector3();
+  private readonly shoulderPivot = new Vector3();
   private currentDistance = data.distance;
   private trauma = 0;
   private shakeTime = 0;
@@ -58,10 +63,10 @@ export class ThirdPersonCamera {
     this.pitch += lookDelta.y * sens * (this.invertY ? -1 : 1);
     this.pitch = clamp(this.pitch, data.pitchMin, data.pitchMax);
 
-    this.pivotTarget.set(target.x, target.y + data.pivotHeight, target.z);
+    this.pivotTarget.set(target.x, target.y + this.pivotHeight, target.z);
     if (!this.initialized) {
       this.pivot.copy(this.pivotTarget);
-      this.currentDistance = data.distance + this.extraDistance;
+      this.currentDistance = this.distance + this.extraDistance;
       this.initialized = true;
     } else {
       const kx = damp(data.followSharpnessXZ, realDt);
@@ -71,10 +76,17 @@ export class ThirdPersonCamera {
       this.pivot.y += (this.pivotTarget.y - this.pivot.y) * ky;
     }
 
-    // 鏡頭方向：從樞軸指向鏡頭
+    // 過肩偏移：樞軸與鏡頭同步沿鏡頭右方向偏移，讓主角位於畫面偏左、畫面正中準星不被遮擋
+    this.shoulderPivot.copy(this.pivot);
+    if (this.shoulderOffset !== 0) {
+      this.shoulderPivot.x += Math.cos(this.yaw) * this.shoulderOffset;
+      this.shoulderPivot.z -= Math.sin(this.yaw) * this.shoulderOffset;
+    }
+
+    // 鏡頭方向：從過肩樞軸指向鏡頭
     const cp = Math.cos(this.pitch);
     this.dir.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
-    const desired = data.distance + this.extraDistance;
+    const desired = this.distance + this.extraDistance;
     const allowed = this.probe(desired);
     const k = allowed < this.currentDistance ? damp(data.collisionPullIn, realDt) : damp(data.collisionEaseOut, realDt);
     this.currentDistance += (allowed - this.currentDistance) * k;
@@ -82,20 +94,15 @@ export class ThirdPersonCamera {
     this.currentDistance = Math.min(this.currentDistance, allowed);
 
     const cam = this.camera;
-    cam.position.copy(this.pivot).addScaledVector(this.dir, this.currentDistance);
-    // 肩膀偏移（沿鏡頭右方）
-    if (data.shoulderOffset !== 0) {
-      cam.position.x += Math.cos(this.yaw) * data.shoulderOffset;
-      cam.position.z -= Math.sin(this.yaw) * data.shoulderOffset;
-    }
-    cam.lookAt(this.pivot);
+    cam.position.copy(this.shoulderPivot).addScaledVector(this.dir, this.currentDistance);
+    cam.lookAt(this.shoulderPivot);
     this.applyShake(realDt);
   }
 
   /** 球體掃掠：回傳鏡頭可到達的最遠距離 */
   private probe(maxDist: number): number {
     const hit = this.physics.world.castShape(
-      { x: this.pivot.x, y: this.pivot.y, z: this.pivot.z },
+      { x: this.shoulderPivot.x, y: this.shoulderPivot.y, z: this.shoulderPivot.z },
       { x: 0, y: 0, z: 0, w: 1 },
       { x: this.dir.x, y: this.dir.y, z: this.dir.z },
       this.ball,

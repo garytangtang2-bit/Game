@@ -23,9 +23,10 @@ interface TornadoInstance {
 }
 
 const MAX_ACTIVE = 5;
-const SPARK_HOT = new Color(2.7, 2.1, 0.9);
-const SPARK_MID = new Color(2.4, 0.78, 0.12);
-const SPARK_EMBER = new Color(1.6, 0.25, 0.05);
+const GROW_SEC = 0.3;
+const SPARK_HOT = new Color(2.1, 1.45, 0.45);
+const SPARK_MID = new Color(1.95, 0.55, 0.06);
+const SPARK_EMBER = new Color(1.45, 0.22, 0.03);
 
 /**
  * 火龍捲（火元素，左手）：
@@ -90,12 +91,24 @@ export class FireTornadoSkill implements SkillEffect {
     inst.scorchTimer = 0;
     inst.sparkTimer = 0;
     inst.ctx = ctx;
-    inst.dir.copy(ctx.aim.flatDirection);
-    // 由主角手部前方 1.6 m 生成並貼齊地形高度
-    inst.pos.copy(ctx.handPos).addScaledVector(inst.dir, 1.6);
+
+    // 由主角手部指向準星落點的水平方向發射（過近時回退至鏡頭水平前向）
+    inst.dir.set(
+      ctx.aim.point.x - ctx.handPos.x,
+      0,
+      ctx.aim.point.z - ctx.handPos.z,
+    );
+    if (inst.dir.lengthSq() < 3.5 * 3.5) {
+      inst.dir.copy(ctx.aim.flatDirection);
+    } else {
+      inst.dir.normalize();
+    }
+
+    // 由主角手前 2.0 m 生成並貼齊地形高度，確保第一／過肩視角清楚看見向前衝出
+    inst.pos.copy(ctx.handPos).addScaledVector(inst.dir, 2.0);
     inst.pos.y = sampleIslandHeight(inst.pos.x, inst.pos.z);
     inst.root.position.copy(inst.pos);
-    inst.root.scale.setScalar(0.35);
+    inst.root.scale.setScalar(0.24);
     inst.root.visible = true;
   }
 
@@ -115,15 +128,18 @@ export class FireTornadoSkill implements SkillEffect {
       inst.pos.y = sampleIslandHeight(inst.pos.x, inst.pos.z);
       inst.root.position.copy(inst.pos);
 
-      // 起手急速展開、尾段收細淡出
-      const grow = Math.min(1, p * 5.5);
-      const shrink = 1 - Math.max(0, (p - 0.78) / 0.22);
-      const sc = (0.45 + grow * 0.75) * (0.4 + shrink * 0.6);
-      inst.root.scale.set(sc, 0.6 + grow * 0.55, sc);
-      inst.root.rotation.y += dt * 4.5;
+      // 首 0.3 秒由細變大展開，尾段收細淡出
+      const growT = Math.min(1, inst.age / GROW_SEC);
+      const grow = 1 - Math.pow(1 - growT, 2.2);
+      const shrink = 1 - Math.max(0, (p - 0.80) / 0.20);
+      const scXZ = (0.24 + grow * 0.82) * (0.35 + shrink * 0.65);
+      const scY = (0.28 + grow * 0.82) * (0.45 + shrink * 0.55);
+      inst.root.scale.set(scXZ, scY, scXZ);
+      inst.root.rotation.y += dt * 4.8;
 
-      const fade = Math.min(1, p * 6) * shrink;
-      const baseOp = [0.95, 0.74, 0.72, 0.13];
+      const fade = Math.min(1, growT * 1.4) * shrink;
+      // 火焰主體保持高不透明度（0.90 / 0.80），氣流帶僅作微弱點綴（0.26）
+      const baseOp = [0.90, 0.80, 0.26, 0.08];
       for (let l = 0; l < inst.mats.length; l++) {
         inst.mats[l]!.uniforms['uTime']!.value = elapsed;
         inst.mats[l]!.uniforms['uOpacity']!.value = baseOp[l]! * fade;
@@ -137,44 +153,44 @@ export class FireTornadoSkill implements SkillEffect {
         const broken = inst.ctx.destruction.explode(hitCenter, 2.8, 10.2, 0.55);
         inst.ctx.destruction.swirlDebris(hitCenter, 4.8, 9.6, 5.4, -1.5);
         if (broken > 0) {
-          inst.ctx.onImpact(broken, Math.min(0.45, 0.14 + broken * 0.014), 0.35);
+          inst.ctx.onImpact(broken, Math.min(0.45, 0.14 + broken * 0.014), 0.22);
         }
       }
 
-      // 沿途留低草地燒焦痕（3 秒淡出）
+      // 沿推進路徑留低地面燒焦痕與小火苗（3 秒淡出）
       inst.scorchTimer -= dt;
       if (inst.scorchTimer <= 0) {
-        inst.scorchTimer = 0.17;
-        this.scorch.spawn(inst.pos.x, inst.pos.z, 2.6);
+        inst.scorchTimer = 0.12;
+        this.scorch.spawn(inst.pos.x, inst.pos.z, 2.7);
       }
 
-      // 持續噴出切向火星與上升餘燼
+      // 持續大量噴出 additive 切向火星與上升餘燼
       inst.sparkTimer -= dt;
       if (inst.sparkTimer <= 0) {
-        inst.sparkTimer = 0.025;
-        this.emitTornadoSparks(inst.pos);
+        inst.sparkTimer = 0.016;
+        this.emitTornadoSparks(inst.pos, scXZ);
       }
     }
   }
 
-  private emitTornadoSparks(origin: Vector3): void {
-    for (let k = 0; k < 3; k++) {
+  private emitTornadoSparks(origin: Vector3, scaleMul: number): void {
+    for (let k = 0; k < 6; k++) {
       const a = Math.random() * Math.PI * 2;
-      const h = Math.random() * 5.6;
-      const r = 0.7 + h * 0.32 + Math.random() * 0.6;
+      const h = Math.random() * 6.2 * Math.max(0.4, scaleMul);
+      const r = (0.55 + h * 0.34 + Math.random() * 0.9) * Math.max(0.45, scaleMul);
       const ca = Math.cos(a);
       const sa = Math.sin(a);
-      const col = k === 0 ? SPARK_HOT : k === 1 ? SPARK_MID : SPARK_EMBER;
+      const col = k === 0 ? SPARK_HOT : k < 4 ? SPARK_MID : SPARK_EMBER;
       this.sparks.spawn(
-        origin.x + ca * r, origin.y + 0.3 + h, origin.z + sa * r,
-        -sa * (5.5 + Math.random() * 4.5) + ca * 1.4,
-        3.2 + Math.random() * 4.2,
-        ca * (5.5 + Math.random() * 4.5) + sa * 1.4,
+        origin.x + ca * r, origin.y + 0.2 + h, origin.z + sa * r,
+        -sa * (5.2 + Math.random() * 5.2) + ca * (1.2 + Math.random() * 1.8),
+        2.8 + Math.random() * 4.8,
+        ca * (5.2 + Math.random() * 5.2) + sa * (1.2 + Math.random() * 1.8),
         col,
-        0.26 + Math.random() * 0.28,
-        0.45 + Math.random() * 0.45,
-        -0.6,
-        0.9,
+        0.22 + Math.random() * 0.32,
+        0.48 + Math.random() * 0.55,
+        -0.5,
+        0.85,
       );
     }
   }

@@ -52,6 +52,8 @@ export class DestructionSystem {
   private readonly buildings: BuildingData[];
   private readonly bricks: BrickRuntime[] = [];
   private readonly buildingBricks: number[][] = [];
+  /** 各建築每一層的原始磚塊數，用於支撐面積比例檢查 */
+  private readonly buildingLayerTotals: Map<number, number>[] = [];
   private readonly staticColliders: StaticColliderRuntime[] = [];
   private readonly meshes: Record<BrickMaterialKind, InstancedMesh>;
   private readonly brickGeo: BoxGeometry;
@@ -86,10 +88,13 @@ export class DestructionSystem {
     const counts: Record<BrickMaterialKind, number> = { stone: 0, moss: 0, trim: 0 };
     for (const b of this.buildings) {
       this.buildingBricks[b.id] = [];
+      const layerTotals = new Map<number, number>();
+      this.buildingLayerTotals[b.id] = layerTotals;
       for (const spec of b.bricks) {
         const brickIndex = this.bricks.length;
         this.bricks.push({ spec, meshIdx: counts[spec.material]++, state: 0 });
         this.buildingBricks[b.id]!.push(brickIndex);
+        layerTotals.set(spec.layer, (layerTotals.get(spec.layer) ?? 0) + 1);
       }
     }
 
@@ -363,12 +368,16 @@ export class DestructionSystem {
       }
     }
 
-    // 2) 層級支撐檢查：下方 1.1 m 水平半徑內無靜止磚承托時，給予微弱傾倒速度並交由重力塌落
+    // 2) 層級支撐面積＋單磚承托檢查：
+    //    - 若某層剩餘支撐面積低於原本 35%，其上方整截直接傾側倒塌，杜絕切穿塔腳後上半截懸空
+    //    - 單塊磚下方 0.85 m 內無靜止磚承托時亦同步倒塌
     if (this.tuning.supportCheck) {
-      const supportR2 = 1.1 * 1.1;
+      const supportR2 = 0.85 * 0.85;
+      const minLayerSupportRatio = 0.35;
       for (const bid of affectedBuildings) {
         const indices = this.buildingBricks[bid];
-        if (!indices) continue;
+        const layerTotals = this.buildingLayerTotals[bid];
+        if (!indices || !layerTotals) continue;
         const byLayer = new Map<number, number[]>();
         let maxLayer = 0;
         let sumX = 0;
@@ -409,34 +418,54 @@ export class DestructionSystem {
           }
         }
 
-        const startL = Math.max(1, (minDamagedLayer.get(bid) ?? 0) + 1);
-        for (let l = startL; l <= maxLayer; l++) {
+        // 由底層向上掃描，偵測任一層支撐面積不足三成五時觸發上層整截倒塌
+        let collapseAbove = false;
+        const baseLayer = Math.max(0, minDamagedLayer.get(bid) ?? 0);
+        for (let l = 1; l <= maxLayer; l++) {
           const curr = byLayer.get(l);
-          if (!curr) continue;
+          if (!curr || curr.length === 0) continue;
+
+          if (!collapseAbove) {
+            const below = byLayer.get(l - 1) ?? [];
+            let belowAlive = 0;
+            for (const bIdx of below) {
+              if (this.bricks[bIdx]!.state === 0) belowAlive++;
+            }
+            const belowOrig = layerTotals.get(l - 1) ?? 0;
+            if (belowOrig > 0 && belowAlive / belowOrig < minLayerSupportRatio) {
+              collapseAbove = true;
+            }
+          }
+
+          if (!collapseAbove && l <= baseLayer) continue;
+
           const below = byLayer.get(l - 1) ?? [];
-          // 越高層傾倒的水平分量略大（0.5–2.2 m/s），呈現整截傾側向下塌的效果
-          const heightRatio = (l - startL + 1) / Math.max(1, maxLayer - startL + 1);
-          const tiltSpeed = 0.45 + heightRatio * 1.75;
+          // 越高層傾倒的水平分量略大（0.6–2.6 m/s），呈現整截傾側向下塌的效果
+          const heightRatio = (l - baseLayer) / Math.max(1, maxLayer - baseLayer);
+          const tiltSpeed = 0.6 + Math.max(0, heightRatio) * 2.0;
+
           for (const idx of curr) {
             const br = this.bricks[idx]!;
             if (br.state !== 0) continue;
-            const s = br.spec;
             let supported = false;
-            for (const bIdx of below) {
-              const bBr = this.bricks[bIdx]!;
-              if (bBr.state !== 0) continue;
-              const dx = s.x - bBr.spec.x;
-              const dz = s.z - bBr.spec.z;
-              if (dx * dx + dz * dz <= supportR2) {
-                supported = true;
-                break;
+            if (!collapseAbove) {
+              const s = br.spec;
+              for (const bIdx of below) {
+                const bBr = this.bricks[bIdx]!;
+                if (bBr.state !== 0) continue;
+                const dx = s.x - bBr.spec.x;
+                const dz = s.z - bBr.spec.z;
+                if (dx * dx + dz * dz <= supportR2) {
+                  supported = true;
+                  break;
+                }
               }
             }
             if (!supported) {
               this.tmpVec.set(
-                tiltX * tiltSpeed + (Math.random() - 0.5) * 0.55,
-                -0.15 + (Math.random() - 0.5) * 0.35,
-                tiltZ * tiltSpeed + (Math.random() - 0.5) * 0.55,
+                tiltX * tiltSpeed + (Math.random() - 0.5) * 0.6,
+                -0.2 + (Math.random() - 0.5) * 0.35,
+                tiltZ * tiltSpeed + (Math.random() - 0.5) * 0.6,
               );
               this.activateBrick(idx, this.tmpVec, false, true);
             }

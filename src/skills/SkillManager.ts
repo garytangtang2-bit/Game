@@ -34,7 +34,7 @@ interface HandSlot {
 export class SkillManager {
   readonly group = new Group();
   readonly juice: CastJuice;
-  readonly sparks = new SparkParticlePool(560);
+  readonly sparks = new SparkParticlePool(960);
   private readonly aim: AimRaycaster;
   private readonly magicCircle = new MagicCircle();
   private readonly skills = new Map<ElementId, SkillEffect>();

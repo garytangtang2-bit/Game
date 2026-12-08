@@ -33,11 +33,11 @@ interface GlacierWave {
   ctx: SkillCastContext;
 }
 
-const MAX_SPIKES = 64;
-const SPAWN_INTERVAL = 0.06;
+const MAX_SPIKES = 180;
+const SPAWN_INTERVAL = 0.055;
 const SHATTER_DELAY = 1.5;
-const ICE_SPARK_COL = new Color(1.1, 2.1, 2.8);
-const ICE_CORE_COL = new Color(2.2, 2.6, 2.9);
+const ICE_SPARK_COL = new Color(0.25, 1.15, 1.95);
+const ICE_CORE_COL = new Color(1.45, 1.85, 2.15);
 
 /**
  * 冰川突刺（冰元素，右手）：
@@ -91,11 +91,15 @@ export class GlacierSpikeSkill implements SkillEffect {
   }
 
   cast(ctx: SkillCastContext): void {
-    const dir = ctx.aim.flatDirection.clone();
+    // 由主角手部指向準星落點的水平方向延伸（過近時回退鏡頭前向）
+    const dir = new Vector3(ctx.aim.point.x - ctx.handPos.x, 0, ctx.aim.point.z - ctx.handPos.z);
+    if (dir.lengthSq() < 3.5 * 3.5) dir.copy(ctx.aim.flatDirection);
+    else dir.normalize();
+
     const perp = new Vector3(-dir.z, 0, dir.x);
     const count = Math.max(4, Math.round(ctx.tuning.iceCount));
     const range = Math.max(6, ctx.tuning.iceRange);
-    const origin = ctx.casterPos.clone().addScaledVector(dir, 1.4);
+    const origin = ctx.handPos.clone().addScaledVector(dir, 2.0);
     origin.y = sampleIslandHeight(origin.x, origin.z);
 
     this.waves.push({
@@ -168,54 +172,67 @@ export class GlacierSpikeSkill implements SkillEffect {
   }
 
   private spawnNextSpike(wave: GlacierWave): void {
-    const idx = this.slotCursor;
-    this.slotCursor = (this.slotCursor + 1) % MAX_SPIKES;
-    const slot = this.slots[idx]!;
     const n = wave.spawned;
     const frac = n / Math.max(1, wave.count - 1);
-    const sideJitter = (n % 2 === 0 ? 1 : -1) * (0.28 + Math.random() * 0.45);
-    const px = wave.origin.x + wave.dir.x * (n + 0.5) * wave.stepDist + wave.perp.x * sideJitter;
-    const pz = wave.origin.z + wave.dir.z * (n + 0.5) * wave.stepDist + wave.perp.z * sideJitter;
-    const py = sampleIslandHeight(px, pz);
+    const sideJitter = (n % 2 === 0 ? 1 : -1) * (0.22 + Math.random() * 0.35);
+    const baseX = wave.origin.x + wave.dir.x * (n + 0.5) * wave.stepDist + wave.perp.x * sideJitter;
+    const baseZ = wave.origin.z + wave.dir.z * (n + 0.5) * wave.stepDist + wave.perp.z * sideJitter;
+    const baseY = sampleIslandHeight(baseX, baseZ);
 
-    slot.active = true;
-    slot.pos.set(px, py - 0.15, pz);
-    // 前矮後高再到頂峰（2.0–5.0 m），配合隨機大小
-    slot.height = 2.0 + Math.sin(frac * Math.PI * 0.85 + 0.2) * 2.1 + Math.random() * 0.9;
-    slot.radius = 0.85 + Math.random() * 0.75;
-    slot.frostRadius = 2.2 + slot.radius * 1.15;
-    slot.growAge = 0;
-
-    // 沿前進方向略前傾並帶隨機偏斜
+    // 近處主冰柱 ~2.5 m，隨距離遞增至 4.2–5.2 m；每個位置 2–3 支一簇形成連排冰晶牆
+    const mainHeight = 2.5 + frac * 2.1 + Math.random() * 0.6;
+    const clusterSize = n % 2 === 0 ? 3 : 2;
     const forwardYaw = Math.atan2(wave.dir.x, wave.dir.z);
-    this.euler.set(
-      0.14 + Math.random() * 0.16,
-      forwardYaw + (Math.random() - 0.5) * 0.7,
-      (Math.random() - 0.5) * 0.24,
-      'YXZ',
-    );
-    slot.quat.setFromEuler(this.euler);
-    wave.slotIndices.push(idx);
+
+    for (let c = 0; c < clusterSize; c++) {
+      const idx = this.slotCursor;
+      this.slotCursor = (this.slotCursor + 1) % MAX_SPIKES;
+      const slot = this.slots[idx]!;
+      const isMain = c === 0;
+      const latSign = c === 1 ? -1 : 1;
+      const latOff = isMain ? 0 : latSign * (0.45 + Math.random() * 0.45);
+      const fwdOff = isMain ? 0 : (Math.random() - 0.5) * 0.55;
+      const px = baseX + wave.perp.x * latOff + wave.dir.x * fwdOff;
+      const pz = baseZ + wave.perp.z * latOff + wave.dir.z * fwdOff;
+      const py = sampleIslandHeight(px, pz);
+
+      slot.active = true;
+      slot.pos.set(px, py - 0.2, pz);
+      slot.height = isMain ? mainHeight : mainHeight * (0.56 + Math.random() * 0.28);
+      slot.radius = isMain ? (1.05 + frac * 0.45 + Math.random() * 0.25) : (0.65 + Math.random() * 0.35);
+      slot.frostRadius = isMain ? (2.6 + slot.radius * 1.2) : 0;
+      slot.growAge = 0;
+
+      // 主柱略向前傾，兩側副柱向外展開呈簇狀晶體
+      this.euler.set(
+        (isMain ? 0.12 : 0.22) + Math.random() * 0.14,
+        forwardYaw + (Math.random() - 0.5) * 0.85,
+        isMain ? (Math.random() - 0.5) * 0.16 : -latSign * (0.22 + Math.random() * 0.18),
+        'YXZ',
+      );
+      slot.quat.setFromEuler(this.euler);
+      wave.slotIndices.push(idx);
+    }
     wave.spawned++;
 
     // 沿線切割建築（slice），將磚塊向上與向兩側轟開
-    const currSlicePos = new Vector3(px, py + 1.5, pz);
-    const broken = wave.ctx.destruction.slice(wave.prevSlicePos, currSlicePos, 2.6, 11.8);
+    const currSlicePos = new Vector3(baseX, baseY + 1.5, baseZ);
+    const broken = wave.ctx.destruction.slice(wave.prevSlicePos, currSlicePos, 2.8, 11.8);
     wave.prevSlicePos.copy(currSlicePos);
     if (broken > 0) {
-      wave.ctx.onImpact(broken, Math.min(0.45, 0.16 + broken * 0.015), 0.42);
+      wave.ctx.onImpact(broken, Math.min(0.45, 0.16 + broken * 0.015), 0.28);
     }
 
-    // 接觸位置爆出細冰碎粒子
-    for (let k = 0; k < 6; k++) {
+    // 破土位置爆出藍白冰晶碎粒子
+    for (let k = 0; k < 8; k++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = 2.2 + Math.random() * 4.5;
+      const spd = 2.4 + Math.random() * 4.8;
       this.sparks.spawn(
-        px, py + 0.35, pz,
-        Math.cos(a) * spd, 2.8 + Math.random() * 4.5, Math.sin(a) * spd,
-        k < 2 ? ICE_CORE_COL : ICE_SPARK_COL,
-        0.24 + Math.random() * 0.22,
-        0.4 + Math.random() * 0.3,
+        baseX, baseY + 0.35, baseZ,
+        Math.cos(a) * spd, 3.0 + Math.random() * 4.8, Math.sin(a) * spd,
+        k < 3 ? ICE_CORE_COL : ICE_SPARK_COL,
+        0.24 + Math.random() * 0.24,
+        0.42 + Math.random() * 0.32,
         12,
         0.6,
       );
@@ -226,20 +243,30 @@ export class GlacierSpikeSkill implements SkillEffect {
     for (const idx of wave.slotIndices) {
       const s = this.slots[idx]!;
       if (!s.active) continue;
-      for (let k = 0; k < 5; k++) this.shardPool.spawn(s.pos, s.height);
-      for (let k = 0; k < 4; k++) {
+      // 碎裂時大量爆出立體多面體冰碎與藍白閃光粒子
+      const shardCount = s.frostRadius > 0 ? 7 : 4;
+      for (let k = 0; k < shardCount; k++) this.shardPool.spawn(s.pos, s.height);
+      const flashCount = s.frostRadius > 0 ? 8 : 4;
+      for (let k = 0; k < flashCount; k++) {
         const a = Math.random() * Math.PI * 2;
+        const spd = 3.5 + Math.random() * 6.5;
         this.sparks.spawn(
-          s.pos.x, s.pos.y + s.height * 0.5, s.pos.z,
-          Math.cos(a) * 5, 2 + Math.random() * 4, Math.sin(a) * 5,
-          ICE_CORE_COL, 0.3, 0.45, 9, 0.8,
+          s.pos.x + (Math.random() - 0.5) * 0.6,
+          s.pos.y + Math.random() * s.height * 0.85,
+          s.pos.z + (Math.random() - 0.5) * 0.6,
+          Math.cos(a) * spd, 2.2 + Math.random() * 5.2, Math.sin(a) * spd,
+          k % 2 === 0 ? ICE_CORE_COL : ICE_SPARK_COL,
+          0.32 + Math.random() * 0.35,
+          0.45 + Math.random() * 0.4,
+          8.5,
+          0.75,
         );
       }
       s.active = false;
       this.spikeMesh.setMatrixAt(idx, this.zeroMat);
       this.frostMesh.setMatrixAt(idx, this.zeroMat);
     }
-    wave.ctx.onImpact(0, 0.24, 0.38);
+    wave.ctx.onImpact(0, 0.28, 0.32);
   }
 
   reset(): void {

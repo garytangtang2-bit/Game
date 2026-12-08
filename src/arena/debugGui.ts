@@ -13,6 +13,7 @@ export interface DebugGuiCallbacks {
   onTestShake: () => void;
   onResetBuildings: () => void;
   onSkillBurstTest: () => void;
+  onCameraChange: () => void;
 }
 
 export interface DebugGuiHandle {
@@ -121,6 +122,13 @@ export function setupArenaDebugGui(
   sk.add(s, 'iceCount', 6, 20, 1).name('冰柱數量');
   sk.add(skActions, 'burst10').name('連放 10 招壓測');
   sk.close();
+
+  // ── 過肩鏡頭偏移 ──
+  const cam = gui.addFolder('鏡頭');
+  cam.add(tuning.camera, 'shoulderOffset', -1.5, 1.8, 0.05).name('肩部右偏 (m)').onChange(cb.onCameraChange);
+  cam.add(tuning.camera, 'pivotHeight', 0.8, 2.5, 0.05).name('樞軸高度 (m)').onChange(cb.onCameraChange);
+  cam.add(tuning.camera, 'distance', 2.5, 10.0, 0.1).name('跟隨距離 (m)').onChange(cb.onCameraChange);
+  cam.close();
 
   return {
     setDynamicBodyCount: (n: number) => {

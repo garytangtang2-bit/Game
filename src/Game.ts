@@ -153,6 +153,14 @@ export class Game {
     this.state = 'playing';
     this.pause.close();
     this.hud.setVisible(true);
+    // 進入遊玩畫面瞬間即同步左右手元素（火龍捲／冰川突刺）與魔力條
+    this.hud.update(
+      this.player.stamina,
+      this.tuning.move.staminaMax,
+      this.player.dashCooldownTimer,
+      this.player.hovering,
+      this.skills.getHudSnapshot(),
+    );
     this.input.setEnabled(true);
     this.time.resetClock();
     this.pipeline.dynamicRes.reset();
@@ -236,9 +244,16 @@ export class Game {
     this.camera.sensitivity = this.settings.sensitivity;
     this.camera.invertY = this.settings.invertY;
     this.camera.shakeScale = this.settings.cameraShake;
+    this.applyCameraTuning();
     const dr = this.pipeline.dynamicRes;
     dr.enabled = this.settings.dynamicResolution;
     if (!dr.enabled && dr.scale !== 1) dr.reset();
+  }
+
+  private applyCameraTuning(): void {
+    this.camera.shoulderOffset = this.tuning.camera.shoulderOffset;
+    this.camera.pivotHeight = this.tuning.camera.pivotHeight;
+    this.camera.distance = this.tuning.camera.distance;
   }
 
   private readonly frame = (now: number): void => {
@@ -365,6 +380,7 @@ export class Game {
       onTestShake: () => this.camera.addTrauma(0.6),
       onResetBuildings: () => this.level.destruction.reset(),
       onSkillBurstTest: () => this.skills.triggerBurstTest(this.camera.camera),
+      onCameraChange: () => this.applyCameraTuning(),
     });
   }
 
