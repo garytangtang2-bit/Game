@@ -12,12 +12,25 @@ The owner chose the 00GameDevs library as THE visual standard ("it matches exact
 - src/gameplay/boss/**（或報告講嘅位置）、src/ui/**、src/gameplay/camera/ThirdPersonCamera.ts
 - `git diff HEAD --stat`
 
+## 現況更新（2026-12-09，開工前必讀）
+- 最新 commit：a531049（T9a2 UI 同動作）、acd0a34（T9c_fix1 Boss 石材外形＋特效預熱）。開工前讀 assets-src/dev/agy/T9c_fix1_report.md 同 T9a2_report.md。
+- T9a2 已經做咗：新準星、命中標記、弱點暴擊（`emitHit(..., isWeakPoint)`）、技能欄、H 按鍵表、速度線、深紫夕陽金 UI 風格（src/ui/hud.css、styles.css）。Boss UI 要跟呢套風格，唔好另起一套；已有嘅頂部「古岩守衛」血條喺 Hud.ts，喺佢上面加強，唔好整第二條。
+- 已量度：`debugBossFirstUse()` 四招第一次出招最慢一幀 50 ms（瀏覽器 30 fps 節奏），做完你嘅改動之後要再跑，唔可以變差。新增嘅塵土／碎石／特效一律加入 `BossVfx.prewarm` 或開局預熱。
+- **外形仍然唔夠好（今次一齊做）**：而家 Boss 睇落似一堆圓碌碌嘅薯仔疊埋一齊，手腳係一粒粒分開嘅石。要改成：
+  1. 每個部位係一大塊有稜角嘅主岩（硬劈平面、明顯斜切面），小石只做點綴，唔好用多粒圓石砌成一條手臂；
+  2. 肩、胸、盆骨要寬厚，頭細，手臂比腳粗長（大猩猩比例），剪影一眼睇得出係巨人；
+  3. 關節位用石縫＋符文光連接，唔好露出空隙；
+  4. 肩背嘅斷柱、樹根、青苔要喺 20 米外都睇得到（而家睇唔到）。
+  - 呢部分可以改 BossRockBuilder.ts、BossDecorBuilder.ts、BossMaterials.ts；預算維持 ≤ 25 draw calls、≤ 80k 三角形。
+- **開局問題**：Boss 升起期間玩家已經喺 40 米外連續食咗 3 下 110 傷害。可以喺 BossAI 加「升起完成後 2.5 秒先開始出招」嘅開局寬限（只改呢一點，其他 AI 決策唔好掂）。
+- Game.ts 會有其他人改，改之前重新讀；只加你需要嘅接駁。
+
 ## 項目主人嘅要求
 想要「一隻好大隻嘅怪獸」，同「所有嘢都要更細緻」。Boss 要有重量感同壓迫感，每招預警清楚。
 
 ## 檔案分工
 - 你可以改：Boss 嘅姿勢／動畫檔（BossPoseDriver 嘅姿勢曲線同新增動畫檔）、Boss 外觀特效（塵土、符文發光動態）、src/ui/**（UiState.ts 只可以加欄位）、ThirdPersonCamera.ts（只限鏡頭震動）。
-- **唔好改**：Boss AI 決策、招式時間同傷害、碰撞體、src/arena/**、src/render/**、src/skills/**。如果動畫需要招式時間改變，寫入報告，唔好自己改。
+- **唔好改**：Boss AI 決策（開局寬限除外）、招式時間同傷害、碰撞體、src/arena/**、src/render/**、src/skills/**。如果動畫需要招式時間改變，寫入報告，唔好自己改。
 
 ## 任務 T9c2：Boss 動畫細節同 Boss UI
 ### A. 動畫（全部程序化，唔下載動畫檔）
