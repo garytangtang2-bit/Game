@@ -32,9 +32,9 @@ export interface BossMaterialSet {
   dispose(): void;
 }
 
-/** 熔金橙符文色（常態）與狂暴血紅符文色 */
-export const RUNE_COLOR_NORMAL = new Color('#ff9620');
-export const RUNE_COLOR_ENRAGED = new Color('#ff1c12');
+/** 暖橙金符文色（常態，#ffb24a）與狂暴血紅符文色 */
+export const RUNE_COLOR_NORMAL = new Color('#ffb24a');
+export const RUNE_COLOR_ENRAGED = new Color('#ff2214');
 
 const BOSS_NOISE_GLSL = /* glsl */ `
 float bHash3(vec3 p) {
@@ -109,11 +109,11 @@ export function createBossMaterials(sunDir: Vector3): BossMaterialSet {
   patchMossDecorShader(mossDecor, uniforms);
 
   const coreGlow = new MeshStandardMaterial({
-    color: new Color('#ffc258'),
-    emissive: new Color('#ff841a'),
-    emissiveIntensity: 1.75,
-    roughness: 0.25,
-    metalness: 0.12,
+    color: new Color('#ffb24a'),
+    emissive: new Color('#ff9a2e'),
+    emissiveIntensity: 1.35,
+    roughness: 0.28,
+    metalness: 0.10,
     vertexColors: true,
   });
   patchCoreGlowShader(coreGlow, uniforms);
@@ -210,34 +210,36 @@ ${BOSS_NOISE_GLSL}`)
   vec3 wearCol = vec3(0.62, 0.56, 0.50);
   diffuseColor.rgb = mix(diffuseColor.rgb, wearCol, wear * 0.38);
 
-  // 符文溝槽底色壓黑，襯托窄熔金線
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.04, 0.03), vStoneMeta.y * 0.85);
+  // 符文溝槽底色壓暗成暗啡石縫，邊緣自然過渡回古石色
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.055, 0.036, 0.028), smoothstep(0.15, 0.85, vStoneMeta.y) * 0.88);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), uHitFlash * 0.78);
 }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 {
-  // 發光僅嚴格限定於顯式窄符文溝槽件（vStoneMeta.y > 0.5），一般石面為 0
-  float channel = smoothstep(0.55, 0.92, vStoneMeta.y);
+  // 發光僅嚴格限定於石縫中央幼符文線（vStoneMeta.y > 0.62），一般石面與石縫邊緣為 0
+  float channel = smoothstep(0.62, 0.96, vStoneMeta.y);
   float pulseSpeed = mix(2.0, 5.2, uEnrageFactor);
-  float wave = 0.76 + 0.24 * sin(uBossTime * pulseSpeed + vBossLocalPos.y * 1.9 + vBossLocalPos.x * 1.1);
-  float fistCharge = vStoneMeta.z * uFistBoost * 1.95;
+  float wave = 0.78 + 0.22 * sin(uBossTime * pulseSpeed + vBossLocalPos.y * 1.9 + vBossLocalPos.x * 1.1);
+  float crackMod = 0.80 + 0.20 * bNoise3(vBossLocalPos * 7.5);
+  float fistCharge = vStoneMeta.z * uFistBoost * 1.45;
   // 死亡階段由腳底向頭頂逐段熄滅符文（smoothstep 2.2 m 過渡帶）
   float relH = vBossWorldPos.y - uBossBaseY;
   float deathMask = uDeathSweep < 0.0 ? 1.0 : smoothstep(uDeathSweep - 0.8, uDeathSweep + 1.6, relH);
-  float runeRaw = channel * (1.15 + fistCharge) * wave * uRunePower * deathMask;
-  // 防過曝壓縮（VISUAL_STANDARD §4：1 - exp(-x)）
-  vec3 runeCol = mix(uRuneColor, vec3(1.0, 0.93, 0.72), clamp(runeRaw * 0.32, 0.0, 0.62));
-  vec3 runeLight = runeCol * (1.0 - exp(-runeRaw * 1.35)) * 2.45;
+  float runeRaw = channel * (0.95 + fistCharge) * wave * crackMod * uRunePower * deathMask;
+  // 暖橙金符文光（狂暴自動轉血紅），避免混白過曝，HDR 強度僅令 Bloom 輕微起光
+  vec3 warmPeak = mix(vec3(1.0, 0.78, 0.36), vec3(1.0, 0.34, 0.18), uEnrageFactor);
+  vec3 runeCol = mix(uRuneColor, warmPeak, clamp(runeRaw * 0.22, 0.0, 0.35));
+  vec3 runeLight = runeCol * (1.0 - exp(-runeRaw * 1.15)) * 1.22;
 
   // 夕陽暖金輪廓光（sunset rim light）
   vec3 wn = normalize(vBossWorldNormal);
   vec3 vd = normalize(cameraPosition - vBossWorldPos);
   float fresnel = pow(1.0 - clamp(dot(wn, vd), 0.0, 1.0), 3.0);
   float sunFace = smoothstep(-0.15, 0.85, dot(wn, uSunDir));
-  vec3 sunsetRim = vec3(1.0, 0.52, 0.18) * fresnel * (0.28 + 0.72 * sunFace) * 0.44;
+  vec3 sunsetRim = vec3(1.0, 0.52, 0.18) * fresnel * (0.28 + 0.72 * sunFace) * 0.40;
   totalEmissiveRadiance += runeLight + sunsetRim + vec3(0.96, 0.97, 1.0) * uHitFlash * 1.15;
 }`);
-  }, 'boss-stone-rune-v2');
+  }, 'boss-stone-rune-v3');
 }
 
 /** 肩背古堡斷柱／石環／小灌木／草簇／垂藤修補（隨風輕擺＋水彩石紋與葉粒＋夕陽輪廓光） */
@@ -305,12 +307,13 @@ ${BOSS_NOISE_GLSL}`)
   float swirl = bFbm3(vCoreLocal * 2.8 + vec3(0.0, -uBossTime * 1.35, uBossTime * 0.75));
   float pulse = 0.82 + 0.18 * sin(uBossTime * mix(3.2, 7.2, uEnrageFactor));
   float deathFade = uDeathSweep < 0.0 ? 1.0 : smoothstep(13.5, 9.5, uDeathSweep);
-  float power = (1.35 + uCoreCharge * 2.9) * pulse * uRunePower * deathFade;
-  vec3 hot = mix(uRuneColor, vec3(1.0, 0.96, 0.80), clamp(0.38 + swirl * 0.44 + uCoreCharge * 0.45, 0.0, 1.0));
-  vec3 glow = hot * (1.0 - exp(-power * 1.2)) * 3.4;
+  float power = (1.15 + uCoreCharge * 2.4) * pulse * uRunePower * deathFade;
+  vec3 corePeak = mix(vec3(1.0, 0.84, 0.48), vec3(1.0, 0.40, 0.20), uEnrageFactor);
+  vec3 hot = mix(uRuneColor, corePeak, clamp(0.28 + swirl * 0.38 + uCoreCharge * 0.38, 0.0, 0.85));
+  vec3 glow = hot * (1.0 - exp(-power * 1.1)) * 2.05;
   totalEmissiveRadiance = glow + vec3(1.0) * (uHitFlash * 2.2 + uWeakPointFlash * 4.5);
 }`);
-  }, 'boss-core-glow-v2');
+  }, 'boss-core-glow-v3');
 }
 
 /** 碎片池石塊修補（深暖灰褐稜岩＋邊緣磨損＋夕陽邊光，無橙斑） */

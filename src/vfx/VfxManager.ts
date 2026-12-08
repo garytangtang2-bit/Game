@@ -1,5 +1,6 @@
 import {
-  Group, HalfFloatType, InstancedMesh, MathUtils, Quaternion, Vector3, WebGLRenderTarget,
+  type BufferGeometry, Group, HalfFloatType, InstancedBufferGeometry, InstancedMesh,
+  type Material, MathUtils, Mesh, Points, Line, Quaternion, Vector3, WebGLRenderTarget,
   type Camera, type Object3D, type Scene, type WebGLRenderer,
 } from 'three';
 import type { QualityLevel } from '../render/Quality';
@@ -226,6 +227,8 @@ export class VfxManager {
         g.quaternion.identity();
         g.visible = true;
         try {
+          handle.reset();
+          handle.setOptions(this.buildOptions(meta, { position: g.position }));
           if (meta.useOwnPrewarm && handle.prewarm) {
             renderer.setRenderTarget(null);
             await handle.prewarm(renderer, camera, scene);
@@ -456,9 +459,13 @@ export class VfxManager {
         renderer.render(scene, camera);
       }
 
-      // 額外強制全子網格可見一次：確保極短暫出現的閃光、碎屑與收尾侵蝕層全部完成 GPU 管線連結
+      // 額外強制全子網格、材質、InstancedBufferGeometry 與 drawRange 可見一次：
+      // 確保 magma-fissure 等延遲粒子、閃光與收尾侵蝕層全部完成 GPU 管線連結
       const savedVis: [Object3D, boolean][] = [];
       const savedCounts: [InstancedMesh, number][] = [];
+      const savedMatVis: [Material, boolean][] = [];
+      const savedInstGeoCounts: [InstancedBufferGeometry, number][] = [];
+      const savedDrawRanges: [BufferGeometry, number, number][] = [];
       handle.group.traverse((obj) => {
         if (!obj.visible) {
           savedVis.push([obj, false]);
@@ -468,11 +475,32 @@ export class VfxManager {
           savedCounts.push([obj, 0]);
           obj.count = 1;
         }
+        if (obj instanceof Mesh || obj instanceof Points || obj instanceof Line) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m && !m.visible) {
+              savedMatVis.push([m, false]);
+              m.visible = true;
+            }
+          }
+          const geo = obj.geometry;
+          if (geo instanceof InstancedBufferGeometry && geo.instanceCount === 0) {
+            savedInstGeoCounts.push([geo, 0]);
+            geo.instanceCount = 1;
+          }
+          if (geo && geo.drawRange.count === 0) {
+            savedDrawRanges.push([geo, geo.drawRange.start, 0]);
+            geo.setDrawRange(0, Infinity);
+          }
+        }
       });
       disableCulling();
       handle.group.updateWorldMatrix(true, true);
       renderer.compile(handle.group, camera, scene);
       renderer.render(scene, camera);
+      for (const [geo, start, count] of savedDrawRanges) geo.setDrawRange(start, count);
+      for (const [geo, count] of savedInstGeoCounts) geo.instanceCount = count;
+      for (const [m, vis] of savedMatVis) m.visible = vis;
       for (const [inst, count] of savedCounts) inst.count = count;
       for (const [obj, vis] of savedVis) obj.visible = vis;
     } finally {

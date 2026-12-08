@@ -40,6 +40,7 @@ const COL_STONE_BASE = new Color('#584e48');
 const COL_STONE_WARM = new Color('#6e5f55');
 const COL_STONE_DARK = new Color('#3c3532');
 const COL_STONE_CREVICE = new Color('#1e191b');
+const COL_JOINT_CRACK = new Color('#140f0e');
 const COL_STONE_MOSS = new Color('#4d6b32');
 
 const TMP_COL = new Color();
@@ -190,9 +191,18 @@ function buildSpecialShapeRaw(spec: RockChunkSpec): BufferGeometry {
     return geo;
   }
   if (spec.shape === 'runeStrip' || spec.shape === 'jointCore') {
-    // 狹窄雕刻符文溝條或關節內嵌符文石縫核（封閉關節空隙並滲出微光）
-    const segs = spec.shape === 'jointCore' ? 7 : 5;
-    const g = new CylinderGeometry(sx * (spec.shape === 'jointCore' ? 0.92 : 0.5), sx * (spec.shape === 'jointCore' ? 0.88 : 0.5), sy, segs, 1, false);
+    // 狹窄雕刻符文溝條或關節內嵌深色石縫核（高度分 6 段，僅中央 1/4 窄縫發光，兩側以暗啡石縫過渡至古石色）
+    const isJoint = spec.shape === 'jointCore';
+    const segs = isJoint ? 8 : 5;
+    const hSegs = isJoint ? 6 : 1;
+    const g = new CylinderGeometry(
+      sx * (isJoint ? 0.90 : 0.5),
+      sx * (isJoint ? 0.86 : 0.5),
+      sy,
+      segs,
+      hSegs,
+      false,
+    );
     g.scale(1, 1, sz / Math.max(0.01, sx));
     const nonIdx = g.toNonIndexed();
     g.dispose();
@@ -276,27 +286,38 @@ export function buildAngularRockGeo(spec: RockChunkSpec): BufferGeometry {
       }
 
       const normY = vy / sy;
+      const isJointCore = spec.shape === 'jointCore';
+      let runeVal = isRune ? 1.0 : 0.0;
       TMP_COL.copy(COL_STONE_BASE).lerp(COL_STONE_WARM, warmMix);
-      if (spec.shape === 'carvedBand' || spec.shape === 'coreFrame') {
-        TMP_COL.lerp(COL_STONE_DARK, 0.28);
+      if (isJointCore) {
+        // 關節位：中央 1/4 寬度為幼符文縫，其餘皆為深暗啡石縫，最外緣過渡回石材顏色避免實心光帶
+        const absBand = Math.min(1, Math.abs(vy) / Math.max(0.02, sy * 0.5));
+        const rimT = Math.max(0, Math.min(1, (absBand - 0.45) / 0.50));
+        TMP_COL.copy(COL_JOINT_CRACK).lerp(COL_STONE_DARK, rimT * 0.85);
+        const crackCore = 1 - Math.max(0, Math.min(1, (absBand - 0.06) / 0.19));
+        runeVal = crackCore * crackCore;
+      } else {
+        if (spec.shape === 'carvedBand' || spec.shape === 'coreFrame') {
+          TMP_COL.lerp(COL_STONE_DARK, 0.28);
+        }
+        // 下朝面與內縮凹角壓成墨暗石縫
+        const radial = Math.hypot(vx / sx, vy / sy, vz / sz);
+        const recess = Math.max(0, Math.min(1, (0.82 - radial) * 2.4));
+        TMP_COL.lerp(COL_STONE_CREVICE, downFace * 0.45 + recess * 0.35);
       }
-      // 下朝面與內縮凹角壓成墨暗石縫
-      const radial = Math.hypot(vx / sx, vy / sy, vz / sz);
-      const recess = Math.max(0, Math.min(1, (0.82 - radial) * 2.4));
-      TMP_COL.lerp(COL_STONE_CREVICE, downFace * 0.45 + recess * 0.35);
       // 朝上面微青苔基礎底色（著色器會再補上顆粒與地衣斑點）
-      const mossMask = mossTop > 0 && upFace > 0.42 && normY > 0.05
+      const mossMask = !isJointCore && mossTop > 0 && upFace > 0.42 && normY > 0.05
         ? Math.min(1, mossTop * ((upFace - 0.42) / 0.58))
         : 0;
       if (mossMask > 0.01) TMP_COL.lerp(COL_STONE_MOSS, mossMask * 0.42);
-      TMP_COL.multiplyScalar(faceTone * (0.9 + upFace * 0.14));
+      TMP_COL.multiplyScalar(isJointCore ? 0.92 : faceTone * (0.9 + upFace * 0.14));
 
       cols[idx * 3] = TMP_COL.r;
       cols[idx * 3 + 1] = TMP_COL.g;
       cols[idx * 3 + 2] = TMP_COL.b;
 
-      meta[idx * 4] = edgeWear[idx] ?? 0;
-      meta[idx * 4 + 1] = isRune ? 1.0 : 0.0;
+      meta[idx * 4] = isJointCore ? 0.12 : (edgeWear[idx] ?? 0);
+      meta[idx * 4 + 1] = runeVal;
       meta[idx * 4 + 2] = fistBase;
       meta[idx * 4 + 3] = mossMask;
     }

@@ -11,7 +11,8 @@ import { FIXED_DT, Time } from './core/Time';
 import { IntroSequence } from './gameplay/camera/IntroCamera';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
 import {
-  runBossFirstUseTest, StoneGolemBoss, type BossDebugAction, type BossFirstUseReport,
+  measureBossGlowRatio, runBossFirstUseTest, StoneGolemBoss,
+  type BossDebugAction, type BossFirstUseReport, type FirstUseProgramsReport,
 } from './gameplay/boss';
 import { COMBAT_CONST, type CombatSkillKind, type CombatTarget, type DamageEvent } from './gameplay/combat/types';
 import { runDebugClipTest, type ClipTestReport } from './gameplay/player/ClipTestRunner';
@@ -176,6 +177,7 @@ export class Game {
   private frameWindow = 0;
   private wasPlayerDashing = false;
   private skillDemoWatch: SkillDemoWatch | null = null;
+  private lastFirstUsePrograms: FirstUseProgramsReport | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -318,6 +320,11 @@ export class Game {
     this.skills.prewarmCharge(this.pipeline.renderer, this.camera.camera, this.scene);
     this.pipeline.prewarmImpactFrame();
 
+    // 預熱建築破壞系統（全部 archParts / fractureShards / 煙塵裂紋與陰影 depth program）與 Boss 材質／核心／粒子池
+    const r = this.pipeline.renderer;
+    this.level.destruction.prewarm(r, this.camera.camera, this.scene);
+    this.opponent.prewarm(r, this.camera.camera, this.scene);
+
     // 預熱 Boss 碎片池、塵土碎石火星池、投石巨岩與地形裂縫變形路徑（CraterEjecta＋DeformableTerrainMaterial＋Rapier 地形塊）
     const warmupPos = new Vector3(0, sampleIslandHeight(0, -14), -14);
     this.opponent.debris.setWarmupVisible(true, warmupPos);
@@ -326,7 +333,7 @@ export class Game {
     this.level.terrain.deformer.stamp('scorch', warmupPos, 2.2, 0.25);
     this.level.terrain.update(0.016, 0.016, this.camera.camera);
 
-    const r = this.pipeline.renderer;
+    r.shadowMap.needsUpdate = true;
     r.compile(this.scene, this.camera.camera);
     // 實際跑過一次完整後處理與陰影管線，強制驅動完成 PSO 連結與 InstancedMesh/Points 緩衝上傳，消除首次施法卡頓
     this.pipeline.render(0);
@@ -1423,7 +1430,7 @@ export class Game {
 
   /**
    * 除錯 Boss 首次出招卡頓檢測（?debug 下呼叫 window.__game.debugBossFirstUse()）：
-   * 依序施放重拳砸地、掃擊、投石、核心光束各一次並量測最慢單幀耗時（目標 ≤ 50 ms）。
+   * 依序施放重拳砸地、掃擊、投石、核心光束各一次並量測最慢單幀耗時（目標 ≤ 33 ms）與新編譯 program 數。
    */
   async debugBossFirstUse(): Promise<BossFirstUseReport | null> {
     if (!this.debugMode) {
@@ -1435,7 +1442,7 @@ export class Game {
       this.opponent.reset(this.bossStartPos, this.player.position, false);
     }
     this.opponent.aiEnabled = false;
-    return runBossFirstUseTest(
+    const report = await runBossFirstUseTest(
       (kind) => this.opponent.forceDebugAction(
         kind, this.player.position, this.playerHp > 0, (ev) => this.handleDamage(ev),
       ),
@@ -1443,6 +1450,39 @@ export class Game {
         this.opponent.forceDebugAction('idle', this.player.position, true, () => {});
         this.syncHud();
       },
+      this.pipeline.renderer,
+      this.scene,
+      33,
+    );
+    this.lastFirstUsePrograms = report.newPrograms;
+    return report;
+  }
+
+  /**
+   * 除錯首次出招新編譯 shader program 報告（window.__game.debugFirstUsePrograms()）：
+   * 回傳上一次 debugBossFirstUse 期間新編譯的 program 數與對應場景物件路徑（目標 0 個）。
+   */
+  debugFirstUsePrograms(): FirstUseProgramsReport {
+    if (!this.lastFirstUsePrograms) {
+      const total = this.pipeline.renderer.info.programs?.length ?? 0;
+      console.warn('[debugFirstUsePrograms] 尚未執行 debugBossFirstUse()，先回傳目前 program 總數');
+      return { newProgramCount: 0, totalBefore: total, totalAfter: total, passed: true, programs: [] };
+    }
+    return this.lastFirstUsePrograms;
+  }
+
+  /**
+   * 除錯 Boss 發光面積佔比量度（window.__game.debugBossGlowRatio()）：
+   * 將 Boss 單獨渲染至 256×256 RenderTarget，計算自發光像素佔 Boss 可見像素百分比（目標 ≤ 8%）。
+   */
+  debugBossGlowRatio(): number {
+    this.opponent.root.updateMatrixWorld(true);
+    return measureBossGlowRatio(
+      this.pipeline.renderer,
+      this.scene,
+      this.opponent.root,
+      this.opponent.position,
+      this.opponent.yaw,
     );
   }
 

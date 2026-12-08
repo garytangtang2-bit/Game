@@ -1,6 +1,7 @@
 import type { RigidBody } from '@dimforge/rapier3d-compat';
 import {
-  type Camera, Color, Group, InstancedMesh, Matrix4, Quaternion, Vector3, type BufferGeometry,
+  type Camera, Color, Group, HalfFloatType, InstancedMesh, Matrix4, type Object3D, Quaternion,
+  type Scene, Vector3, type BufferGeometry, type WebGLRenderer, WebGLRenderTarget,
 } from 'three';
 import { ObjectPool } from '../../core/ObjectPool';
 import { CollisionGroups } from '../../physics/Groups';
@@ -1210,6 +1211,77 @@ export class DestructionSystem {
 
   get totalBrickCount(): number {
     return this.bricks.length;
+  }
+
+  /**
+   * 開局預熱可破壞建築全部部件、預切割碎片（石／瓦／木）與煙塵裂紋材質：
+   * 暫時令全部隱藏或空池子網格可見（保留原本 castShadow 設定），於 16×16 暫存目標連同陰影 pass
+   * 實際渲染一幀以編譯主著色器與陰影 depth program，結束後完整還原狀態（不改動任何破壞邏輯）。
+   */
+  prewarm(renderer: WebGLRenderer, camera: Camera, scene: Scene): void {
+    const savedVis: [Object3D, boolean][] = [];
+    const savedCull: [Object3D, boolean][] = [];
+    const savedInst: { mesh: InstancedMesh; count: number; hadMat0: boolean; mat0: Matrix4 }[] = [];
+
+    const camDir = new Vector3();
+    camera.getWorldDirection(camDir);
+    const frontPos = new Vector3().setFromMatrixPosition(camera.matrixWorld).addScaledVector(camDir, 8);
+    const warmupMat = new Matrix4().compose(frontPos, new Quaternion(), new Vector3(0.05, 0.05, 0.05));
+
+    this.group.traverse((obj) => {
+      if (!obj.visible) {
+        savedVis.push([obj, false]);
+        obj.visible = true;
+      }
+      if (obj.frustumCulled) {
+        savedCull.push([obj, true]);
+        obj.frustumCulled = false;
+      }
+      if (obj instanceof InstancedMesh) {
+        const prevCount = obj.count;
+        const needSlot0 = prevCount === 0 || savedVis.some(([o]) => o === obj);
+        const mat0 = new Matrix4();
+        if (needSlot0) {
+          obj.getMatrixAt(0, mat0);
+          obj.setMatrixAt(0, warmupMat);
+          obj.instanceMatrix.needsUpdate = true;
+          if (prevCount === 0) obj.count = 1;
+        }
+        savedInst.push({ mesh: obj, count: prevCount, hadMat0: needSlot0, mat0 });
+      }
+    });
+
+    const scratch = new WebGLRenderTarget(16, 16, { type: HalfFloatType });
+    const prevTarget = renderer.getRenderTarget();
+    const prevAutoClear = renderer.autoClear;
+    const prevXr = renderer.xr.enabled;
+    const prevShadowAuto = renderer.shadowMap.autoUpdate;
+
+    try {
+      this.group.updateMatrixWorld(true);
+      renderer.xr.enabled = false;
+      renderer.autoClear = true;
+      renderer.shadowMap.autoUpdate = true;
+      renderer.shadowMap.needsUpdate = true;
+      renderer.setRenderTarget(scratch);
+      renderer.compile(this.group, camera, scene);
+      renderer.render(scene, camera);
+    } finally {
+      for (const s of savedInst) {
+        s.mesh.count = s.count;
+        if (s.hadMat0) {
+          s.mesh.setMatrixAt(0, s.mat0);
+          s.mesh.instanceMatrix.needsUpdate = true;
+        }
+      }
+      for (const [obj, cull] of savedCull) obj.frustumCulled = cull;
+      for (const [obj, vis] of savedVis) obj.visible = vis;
+      renderer.setRenderTarget(prevTarget);
+      renderer.autoClear = prevAutoClear;
+      renderer.xr.enabled = prevXr;
+      renderer.shadowMap.autoUpdate = prevShadowAuto;
+      scratch.dispose();
+    }
   }
 
   /** 重建全部可破壞建築、細節部件並清除所有動態碎片與倒塌整段 */

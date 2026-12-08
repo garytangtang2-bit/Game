@@ -6,7 +6,10 @@ export {
   runBossFirstUseTest,
   type BossFirstUseEntry,
   type BossFirstUseReport,
+  type FirstUseProgramEntry,
+  type FirstUseProgramsReport,
 } from './BossFirstUseDebug';
+export { measureBossGlowRatio } from './BossGlowDebug';
 export { createBossMaterials, type BossMaterialSet, type BossMaterialUniforms } from './BossMaterials';
 export { BasicBossPoseDriver } from './BossPoseDriver';
 export { BossRig, type BossBonePiece } from './BossRig';

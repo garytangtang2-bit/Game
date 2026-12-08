@@ -1,4 +1,7 @@
-import { Group, MathUtils, Vector3, type WebGLRenderer } from 'three';
+import {
+  type Camera, Group, HalfFloatType, MathUtils, type Object3D, type Scene, Vector3,
+  type WebGLRenderer, WebGLRenderTarget,
+} from 'three';
 import type { DestructionSystem } from '../../arena/destruction/DestructionSystem';
 import { islandEdgeRadius, sampleIslandHeight } from '../../arena/islandGeo';
 import type { TerrainDeformer } from '../../arena/terrain/TerrainDeformer';
@@ -543,6 +546,65 @@ export class StoneGolemBoss implements BossEvents {
   getCoreWorldPos(out: Vector3): Vector3 {
     this.rig.root.updateMatrixWorld(true);
     return this.rig.getCoreWorldPos(out);
+  }
+
+  /**
+   * 開局預熱 Boss 全部材質（含平時藏於胸口護岩內的 bossCoreCrystal、bossEffectsPool 三組粒子與碎片池）
+   * 及對應陰影 depth program：強制可見並於 16×16 暫存目標渲染一幀後完整還原。
+   */
+  prewarm(renderer: WebGLRenderer, camera: Camera, scene: Scene): void {
+    const savedVis: [Object3D, boolean][] = [];
+    const savedCull: [Object3D, boolean][] = [];
+    const camDir = new Vector3();
+    camera.getWorldDirection(camDir);
+    const frontPos = new Vector3().setFromMatrixPosition(camera.matrixWorld).addScaledVector(camDir, 8);
+
+    const markSubtree = (root: Object3D): void => {
+      root.traverse((obj) => {
+        if (!obj.visible) {
+          savedVis.push([obj, false]);
+          obj.visible = true;
+        }
+        if (obj.frustumCulled) {
+          savedCull.push([obj, true]);
+          obj.frustumCulled = false;
+        }
+      });
+    };
+
+    const scratch = new WebGLRenderTarget(16, 16, { type: HalfFloatType });
+    const prevTarget = renderer.getRenderTarget();
+    const prevAutoClear = renderer.autoClear;
+    const prevXr = renderer.xr.enabled;
+    const prevShadowAuto = renderer.shadowMap.autoUpdate;
+
+    try {
+      this.debris.setWarmupVisible(true, frontPos);
+      this.effects.setWarmupVisible(true, frontPos);
+      markSubtree(this.root);
+      markSubtree(this.debris.group);
+      this.root.updateMatrixWorld(true);
+      this.debris.group.updateMatrixWorld(true);
+
+      renderer.xr.enabled = false;
+      renderer.autoClear = true;
+      renderer.shadowMap.autoUpdate = true;
+      renderer.shadowMap.needsUpdate = true;
+      renderer.setRenderTarget(scratch);
+      renderer.compile(this.root, camera, scene);
+      renderer.compile(this.debris.group, camera, scene);
+      renderer.render(scene, camera);
+    } finally {
+      for (const [obj, cull] of savedCull) obj.frustumCulled = cull;
+      for (const [obj, vis] of savedVis) obj.visible = vis;
+      this.debris.setWarmupVisible(false);
+      this.effects.setWarmupVisible(false);
+      renderer.setRenderTarget(prevTarget);
+      renderer.autoClear = prevAutoClear;
+      renderer.xr.enabled = prevXr;
+      renderer.shadowMap.autoUpdate = prevShadowAuto;
+      scratch.dispose();
+    }
   }
 
   getRenderStats(): CharacterRenderStats {
