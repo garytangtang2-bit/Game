@@ -12,6 +12,13 @@ The owner chose the 00GameDevs library as THE visual standard ("it matches exact
 - src/ui/**、src/ui/UiState.ts、src/gameplay/player/**、src/gameplay/character/**、src/gameplay/camera/**、src/skills/BasicAttack*（或者報告講嘅普攻檔）
 - `git diff HEAD --stat`
 
+## 現況更新（2026-12-09，開工前必讀）
+- 之後已經做咗：00GameDevs 特效接入（src/vfx，普攻外觀已由特效庫負責，**第 6 項普攻外觀唔使做**）、T9g 敵人標記（src/ui/EnemyMarker.ts、準星對敵變紅、命中標記、傷害數字）、T9d2 大招儲能（SkillManager.onCastPhase 可以用嚟做施法姿勢）、人物重做（src/gameplay/character/ShaderCloth.ts 已有披風 shader 飄動）、Boss（src/gameplay/boss/**）。讀 `git log -12 --stat` 了解。
+- 喺現有基礎上改進，唔好重複或者推翻：準星、命中標記、傷害數字可以美化，但保留 T9g 嘅行為；披風喺 ShaderCloth.ts 加飛行時嘅向後飄同速度感。
+- 施法姿勢：用 SkillManager.onCastPhase（charge / release / recover）驅動手臂、身體前傾、法杖舉起。
+- 另一個 agent（T9c_fix1）而家改緊 src/gameplay/boss/**、src/vfx/BossVfx.ts 同 src/Game.ts 嘅預熱：唔好改 Boss 檔；改 Game.ts 前重新讀檔，只改你需要嘅行。Boss 嘅 UI（血條等）唔係你做，係 T9c2。
+- 唔好改 src/vfx/**、src/arena/**。
+
 ## 項目主人嘅評價
 「完成度只有三成，好粗糙。」「所有嘢都要更細緻。」佢以前話唔知技能打去邊，所以準星同回饋要清楚、好睇、有手感。
 
