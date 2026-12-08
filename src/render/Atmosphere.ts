@@ -77,11 +77,12 @@ export class Atmosphere {
   private envMap: Texture | null = null;
   private proceduralSkyMat: ReturnType<typeof createSunsetSkyMaterial> | null = null;
   private baseSunIntensity = 3.5;
-  private baseHemiIntensity = 0.78;
-  private baseEnvIntensity = 0.30;
+  private baseHemiIntensity = 1.18;
+  private baseEnvIntensity = 0.50;
   private baseExposure = 1.04;
-  private readonly baseHemiSky = new Color('#8478f0');
-  private readonly baseHemiGround = new Color('#283076');
+  // T10a：柔暖薰衣草灰紫天頂＋夕陽石地暖紫啡反彈光，令塔身與岩石暗面維持 #3a3048–#4a3d55 而非近黑深藍
+  private readonly baseHemiSky = new Color('#b8a2cc');
+  private readonly baseHemiGround = new Color('#7e6674');
   private readonly baseFogColor = new Color('#b892d4');
   private readonly stormHemiSky = new Color('#622cd4');
   private readonly stormHemiGround = new Color('#190a36');
@@ -120,8 +121,8 @@ export class Atmosphere {
     sc.updateProjectionMatrix();
     scene.add(this.sunLight, this.sunLight.target);
 
-    // 半球補光：清澈冷藍紫天頂＋深靛地面反彈，確保所有背光面與陰影保持冷紫（B >= R）
-    this.hemiLight = new HemisphereLight('#8478f0', '#283076', 0.78);
+    // 半球補光：暖薰衣草灰紫天頂＋夕陽石地暖紫啡反彈，避免暗面壓成近黑深藍
+    this.hemiLight = new HemisphereLight('#b8a2cc', '#7e6674', 1.18);
     scene.add(this.hemiLight);
   }
 
@@ -202,7 +203,8 @@ export class Atmosphere {
   applyLightAndFog(light: LightTuning, fog: FogTuning): void {
     this.updateDirections(light);
     this.sunColor.set(light.sunColor);
-    this.baseEnvIntensity = light.envIntensity;
+    // T10a：將環境光與半球補光保底提亮並轉為暖灰紫反彈，避免 tuning 舊冷藍值將石材暗面拉回深藍
+    this.baseEnvIntensity = Math.max(light.envIntensity * 1.65, 0.48);
     this.baseExposure = light.exposure;
     this.baseFogColor.set(fog.color);
     if (this.scene.fog instanceof FogExp2) {
@@ -220,10 +222,10 @@ export class Atmosphere {
     this.sunLight.target.updateMatrixWorld();
     this.sunLight.shadow.camera.updateProjectionMatrix();
 
-    // 半球補光：冷藍紫天頂 + 深靛地面反彈
-    this.baseHemiSky.set(light.hemiSkyColor);
-    this.baseHemiGround.set(light.hemiGroundColor);
-    this.baseHemiIntensity = light.hemiIntensity;
+    // 半球補光：向暖薰衣草天頂與暖紫啡地面反彈校準，提升暗面層次同時避免亮面過曝
+    this.baseHemiSky.set(light.hemiSkyColor).lerp(new Color('#b8a2cc'), 0.78);
+    this.baseHemiGround.set(light.hemiGroundColor).lerp(new Color('#7e6674'), 0.85);
+    this.baseHemiIntensity = Math.max(light.hemiIntensity * 1.50, 1.15);
     this.applyDarkenState();
   }
 

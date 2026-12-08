@@ -97,20 +97,30 @@ const DETAIL_COLOR_CHUNK = /* glsl */ `
     diffuseColor.rgb *= 1.0 + ((grain - 0.5) * 0.26 + (fibre - 0.5) * 0.12) * dtLod;
   }
 
-  // 角色專屬表面細節：岩層節理＋頂面青苔（rock）、石砌磚縫與邊角磨損（stone）、瓦脊（slate）
+  // 角色專屬表面細節：岩層節理＋頂面青苔（rock）、暖灰淡紫石砌＋深啡磚縫與邊角磨損（stone）、瓦脊（slate）
   if (uRoleId < 0.5) {
+    // T10a：與近景岩石統一為暖灰淡紫石色，消除深藍偏色
+    vec3 distRockTone = mix(vec3(0.58, 0.50, 0.56), vec3(0.68, 0.60, 0.63), bloom);
+    diffuseColor.rgb = mix(diffuseColor.rgb, distRockTone, 0.42);
     float side = 1.0 - abs(dtN.y);
     float strata = sin(vDetailPos.y * 1.18 + sin(vDetailPos.x * 0.16 + vDetailPos.z * 0.16) * 1.7);
     diffuseColor.rgb *= 1.0 + strata * 0.10 * side * (0.35 + 0.65 * dtLod);
-    // 向上岩階自然滋生夕陽橄欖青苔
-    float moss = smoothstep(0.46, 0.84, dtN.y) * smoothstep(0.36, 0.70, pool);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.32, 0.48, 0.22), moss * 0.55);
+    // 深啡色岩縫＋向上岩階滋生夕陽橄欖青苔
+    float rockSeam = smoothstep(0.72, 0.94, ridge) * dtLod;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.11, 0.10), rockSeam * 0.36);
+    float moss = smoothstep(0.42, 0.82, dtN.y) * smoothstep(0.32, 0.68, pool);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.44, 0.20), moss * 0.62);
   } else if (uRoleId > 1.5 && uRoleId < 2.5) {
-    // 古堡石牆：水平磚層暗縫＋轉角磨損亮邊
+    // T10a：遠景古堡石牆統一暖灰淡紫底色＋深啡磚縫＋頂面微苔＋fwidth 稜線磨損
+    vec3 distStoneTone = mix(vec3(0.64, 0.56, 0.60), vec3(0.72, 0.64, 0.64), bloom);
+    diffuseColor.rgb = mix(diffuseColor.rgb, distStoneTone, 0.44);
     float course = abs(fract(vDetailPos.y * 0.85) - 0.5);
-    float mortar = (1.0 - smoothstep(0.43, 0.49, course)) * dtLod;
-    float wear = smoothstep(0.55, 0.90, grain * 0.6 + ridge * 0.5) * 0.14 * dtLod;
-    diffuseColor.rgb *= (0.91 + 0.09 * mortar) + wear;
+    float mortar = smoothstep(0.43, 0.49, course) * dtLod;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.12, 0.10), mortar * 0.42);
+    float edgeWear = smoothstep(0.12, 0.48, length(fwidth(dtN))) * 0.16 * dtLod;
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.14 + vec3(0.05, 0.04, 0.04), edgeWear);
+    float topMoss = smoothstep(0.48, 0.85, dtN.y) * smoothstep(0.36, 0.72, pool);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.28, 0.40, 0.18), topMoss * 0.45);
   } else if (uRoleId > 2.5 && uRoleId < 3.5) {
     // 深青藍尖頂屋瓦斜紋與雨水鏽斑
     float shingle = sin(vDetailPos.y * 4.5 + vDetailPos.x * 1.8) * 0.07 * dtLod;
@@ -190,15 +200,15 @@ function createRoleMaterial(role: DistantMaterialRole, shared: SharedDistantUnif
     name: `DistantAssembled_${role}`,
     color: '#ffffff',
     vertexColors: true,
-    roughness: role === 'slate' ? 0.74 : role === 'window' ? 0.32 : role === 'accent' ? 0.82 : 0.91,
-    metalness: role === 'slate' ? 0.14 : role === 'accent' ? 0.08 : 0.03,
+    roughness: role === 'slate' ? 0.78 : role === 'window' ? 0.32 : role === 'accent' ? 0.84 : 0.95,
+    metalness: role === 'slate' ? 0.12 : role === 'accent' ? 0.06 : 0.01,
     emissive: isWindow ? new Color('#ffbe58') : new Color('#000000'),
     emissiveIntensity: isWindow ? 1.55 : 0.0,
     fog: false,
   });
 
   const roleUniform = { value: ROLE_INDEX[role] };
-  mat.customProgramCacheKey = () => `distant-sunset-detail-v1-${role}`;
+  mat.customProgramCacheKey = () => `distant-sunset-detail-v2-${role}`;
   mat.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
     shader.uniforms['uTime'] = shared.uTime;
     shader.uniforms['uSunDir'] = shared.uSunDir;

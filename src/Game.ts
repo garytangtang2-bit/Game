@@ -116,6 +116,20 @@ export interface ColorSampleResult {
   dataUrl?: string;
 }
 
+export interface StoneSampleRegion {
+  rect: { x: number; y: number; w: number; h: number };
+  color: ColorSampleResult;
+}
+
+export interface StoneDebugReport {
+  playerPos: { x: number; y: number; z: number };
+  camera: { yaw: number; pitch: number };
+  viewport: { w: number; h: number };
+  towerShadow: StoneSampleRegion;
+  rock: StoneSampleRegion;
+  ground: StoneSampleRegion;
+}
+
 /**
  * 遊戲總管：持有各系統、主迴圈與狀態切換。
  */
@@ -1506,6 +1520,46 @@ export class Game {
     const c = report.current;
     console.log(
       `[debugLightCount] total=${c.total} (dir=${c.directional}, point=${c.point}, spot=${c.spot}, hemi=${c.hemisphere}) | 燈池=${report.poolSize} | 活躍代理燈=${report.activeProxyLights} | 曾變動: ${report.changed ? '是' : '否'} (已檢 ${report.framesChecked} 幀)`,
+      report,
+    );
+    return report;
+  }
+
+  /**
+   * T10a 石材與光照固定機位驗收（?debug 下呼叫 window.__game.debugStoneReport()）：
+   * 將玩家移至 (-14, 3, 8)、鏡頭設為 yaw 2.4 / pitch -0.1，同步渲染並回傳塔身暗面、岩石與地面三區平均色。
+   */
+  debugStoneReport(): StoneDebugReport {
+    this.ensureDebugPlaying(true);
+    this.player.teleport(new Vector3(-14, 3, 8), 2.4);
+    this.camera.setAim(2.4, -0.1);
+    this.physics.interpolate(1);
+    this.camera.update(0, { x: 0, y: 0 }, this.avatar.root.position);
+    this.camera.camera.updateMatrixWorld(true);
+    this.pipeline.render(0);
+
+    const w = Math.max(1, this.canvasEl.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.canvasEl.clientHeight || window.innerHeight);
+    const sampleRegion = (rx: number, ry: number, rw: number, rh: number): StoneSampleRegion => {
+      const rect = {
+        x: Math.round(w * rx),
+        y: Math.round(h * ry),
+        w: Math.max(8, Math.round(w * rw)),
+        h: Math.max(8, Math.round(h * rh)),
+      };
+      return { rect, color: this.debugSampleColor(rect.x, rect.y, rect.w, rect.h) };
+    };
+
+    const report: StoneDebugReport = {
+      playerPos: { x: -14, y: 3, z: 8 },
+      camera: { yaw: Number(this.camera.yaw.toFixed(3)), pitch: Number(this.camera.pitch.toFixed(3)) },
+      viewport: { w, h },
+      towerShadow: sampleRegion(0.44, 0.34, 0.08, 0.12),
+      rock: sampleRegion(0.68, 0.56, 0.08, 0.08),
+      ground: sampleRegion(0.46, 0.78, 0.10, 0.08),
+    };
+    console.log(
+      `[debugStoneReport] 塔身暗面=${report.towerShadow.color.hex} | 岩石=${report.rock.color.hex} | 地面=${report.ground.color.hex}`,
       report,
     );
     return report;

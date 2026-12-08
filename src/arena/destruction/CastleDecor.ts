@@ -100,13 +100,16 @@ void main() {
   float goldMask = clamp(border + innerTrim * 0.85 + crossV + crossH, 0.0, 1.0);
   vec3 baseCol = mix(red, vec3(0.92, 0.71, 0.26), goldMask);
 
-  // 布面皺摺陰影＋夕陽斜照暖金輪廓光
+  // 布面皺摺陰影＋暖紫灰暗面反彈＋夕陽斜照暖金輪廓光（與 T10a 塔身光照一致）
   vec3 wn = normalize(vWorldNormal) * (gl_FrontFacing ? 1.0 : -1.0);
   vec3 vd = normalize(cameraPosition - vWorldPos);
   float ndotl = dot(wn, uSunDir) * 0.5 + 0.5;
-  float cel = mix(0.66, 1.12, smoothstep(0.28, 0.72, ndotl + vFold * 0.22));
+  float cel = mix(0.74, 1.10, smoothstep(0.26, 0.74, ndotl + vFold * 0.22));
+  float backBounce = (1.0 - smoothstep(0.25, 0.70, ndotl)) * 0.14;
   float rim = pow(1.0 - clamp(dot(wn, vd), 0.0, 1.0), 2.4) * smoothstep(-0.2, 0.8, dot(wn, uSunDir));
-  vec3 col = baseCol * (cel + weave) * (1.0 - dirt) + vec3(0.96, 0.46, 0.18) * rim * 0.34;
+  vec3 col = baseCol * (cel + weave) * (1.0 - dirt)
+    + baseCol * vec3(0.32, 0.25, 0.36) * backBounce
+    + vec3(0.96, 0.46, 0.18) * rim * 0.30;
   gl_FragColor = vec4(col, 1.0);
   #include <fog_fragment>
 }`,

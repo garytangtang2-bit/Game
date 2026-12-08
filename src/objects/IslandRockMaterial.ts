@@ -45,24 +45,43 @@ const CLIFF_FRAG_COLOR = /* glsl */ `
   vec3 wp = vRockWorldPos;
   vec3 wn = normalize(vRockWorldNorm);
   float isRoot = step(0.5, vRockSurf.x);
-  // 岩面顆粒與水彩紙紋（跟隨 00GameDevs createWatercolorMaterial 技法）
-  float grain = rkNoise(wp * 2.4) * 0.65 + rkNoise(wp * 7.5) * 0.35;
-  float fine = rkNoise(wp * 16.0);
-  // 水平傾斜地層紋理＋岩層凹縫墨線
+  float camDist = length(cameraPosition - wp);
+  float detailLod = 1.0 - smoothstep(18.0, 68.0, camDist);
+
+  // 岩面顆粒與水彩紙紋（參考 00GameDevs stone-arch.js / angular-rock.js createWatercolorMaterial）
+  float grain = rkNoise(wp * 1.8) * 0.65 + rkNoise(wp * 5.2) * 0.35;
+  float fine = mix(0.5, rkNoise(wp * 11.5), detailLod);
+  // 水平傾斜地層紋理＋深啡色岩層凹縫（取代冷深藍縫）
   float strataCoord = wp.y * 0.82 + sin(wp.x * 0.14 + wp.z * 0.11) * 1.15 + rkNoise(wp * 0.28) * 1.4;
   float strataBand = sin(strataCoord * 3.14159);
   float strataCrevice = 1.0 - smoothstep(0.0, 0.22, abs(fract(strataCoord * 0.5) - 0.5));
   // 垂直水漬與風化暗斑
   float stain = rkNoise(vec3(wp.x * 0.42, wp.y * 0.08, wp.z * 0.42));
-  float mossMask = smoothstep(0.46, 0.78, wn.y) * smoothstep(-10.0, -0.5, wp.y) * (0.55 + 0.45 * rkNoise(wp * 0.55));
-  vec3 mossCol = mix(vec3(0.24, 0.38, 0.14), vec3(0.42, 0.56, 0.20), grain);
-  // 岩石層次色調、水漬、墨色裂縫與頂面青苔
-  vec3 rockRgb = diffuseColor.rgb;
-  rockRgb *= 0.90 + 0.16 * grain + 0.08 * (fine - 0.5);
-  rockRgb *= 0.92 + 0.09 * strataBand;
-  rockRgb *= mix(1.0, 0.78, smoothstep(0.58, 0.85, stain));
-  rockRgb = mix(rockRgb, vec3(0.09, 0.07, 0.13), strataCrevice * 0.48);
-  rockRgb = mix(rockRgb, mossCol, mossMask * 0.72);
+
+  // T10a：將偏深藍岩壁底色校準至暖灰淡紫石色（亮面 ~#a8949a、暗面 ~#4a3d55）
+  float rockPatch = rkNoise(wp * 0.32 + vec3(4.2, 1.7, 9.1));
+  vec3 targetStone = mix(vec3(0.58, 0.50, 0.56), vec3(0.70, 0.62, 0.64), rockPatch);
+  vec3 rockRgb = mix(diffuseColor.rgb, targetStone, 0.52);
+  rockRgb *= 0.92 + 0.15 * grain + 0.06 * (fine - 0.5);
+  rockRgb *= 0.93 + 0.08 * strataBand;
+  rockRgb *= mix(1.0, 0.82, smoothstep(0.58, 0.85, stain));
+  rockRgb = mix(rockRgb, vec3(0.15, 0.10, 0.09), strataCrevice * 0.48);
+
+  // 純 fragment shader fwidth 岩稜磨損高光（帶距離衰減防閃爍）
+  float ridgeEdge = smoothstep(0.10, 0.44, length(fwidth(wn))) * detailLod;
+  rockRgb = mix(rockRgb, rockRgb * 1.18 + vec3(0.07, 0.06, 0.06), ridgeEdge * 0.36);
+
+  // 朝上面青苔＋細草紋理（世界法線 y + 噪聲遮罩，崖唇與岩階覆蓋更明顯）
+  float upMask = smoothstep(0.38, 0.76, wn.y) * smoothstep(-14.0, -0.2, wp.y);
+  float mossNoise = rkNoise(wp * 0.62 + vec3(11.3, 3.7, 5.9));
+  float mossMask = upMask * smoothstep(0.28, 0.72, mossNoise);
+  vec3 mossCol = mix(vec3(0.22, 0.34, 0.15), vec3(0.38, 0.50, 0.21), grain);
+  // 朝上面細草斑點（暖橄欖草尖）
+  float grassTuft = smoothstep(0.56, 0.84, wn.y) * smoothstep(0.42, 0.78, rkNoise(wp * 3.6)) * detailLod;
+  vec3 grassCol = mix(vec3(0.34, 0.48, 0.19), vec3(0.54, 0.62, 0.24), fine);
+  rockRgb = mix(rockRgb, mossCol, mossMask * 0.76);
+  rockRgb = mix(rockRgb, grassCol, grassTuft * 0.48);
+
   // 垂掛樹根：深樹皮紋理與縱向纖維
   float bark = rkNoise(vec3(wp.x * 9.0, wp.y * 2.2, wp.z * 9.0));
   vec3 rootRgb = diffuseColor.rgb * (0.82 + 0.34 * bark);
@@ -75,11 +94,16 @@ const CLIFF_FRAG_RIM = /* glsl */ `
 {
   vec3 wn = normalize(vRockWorldNorm);
   vec3 vd = normalize(cameraPosition - vRockWorldPos);
+  vec3 sDir = normalize(uSunDir);
   float fresnel = pow(1.0 - clamp(dot(wn, vd), 0.0, 1.0), 2.8);
-  float sunWrap = smoothstep(-0.25, 0.65, dot(wn, normalize(uSunDir)));
+  float sunWrap = smoothstep(-0.25, 0.65, dot(wn, sDir));
   float topMask = smoothstep(-32.0, -2.0, vRockWorldPos.y);
   // 夕陽暖金輪廓光（於線性光照階段加入，受色調映射與遠距霧自然衰減）
-  totalEmissiveRadiance += uRimColor * fresnel * sunWrap * topMask * 0.32;
+  totalEmissiveRadiance += uRimColor * fresnel * sunWrap * topMask * 0.28;
+  // T10a 暗面暖紫灰反彈補光（消除岩石背光面深藍膠感，亮面自然衰減為 0）
+  float shadowSide = 1.0 - smoothstep(-0.18, 0.48, dot(wn, sDir));
+  vec3 rockBounce = mix(vec3(0.24, 0.18, 0.23), vec3(0.22, 0.19, 0.28), wn.y * 0.5 + 0.5);
+  totalEmissiveRadiance += diffuseColor.rgb * rockBounce * shadowSide * 0.32;
 }
 `;
 
@@ -98,10 +122,10 @@ export function createIslandRockMaterials(sunDir: Vector3): IslandRockMaterialBu
   const cliffMaterial = new MeshStandardMaterial({
     vertexColors: true,
     flatShading: true,
-    roughness: 0.92,
-    metalness: 0.03,
+    roughness: 0.95,
+    metalness: 0.01,
   });
-  cliffMaterial.customProgramCacheKey = () => 't9f-island-cliff-v1';
+  cliffMaterial.customProgramCacheKey = () => 't10a-island-cliff-v2';
   cliffMaterial.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader =
