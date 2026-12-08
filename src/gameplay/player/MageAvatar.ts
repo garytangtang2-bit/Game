@@ -13,9 +13,11 @@ import {
 import {
   buildArcaneFocusMesh, buildBodyAccessoriesMesh, buildHoodTrimMesh, PLAYER_PART_PALETTE,
 } from '../character/CharacterParts';
+import { FlightTrailPool } from '../character/FlightTrailPool';
 import { FootGroundIK } from '../character/FootGroundIK';
 import { HitFlashController } from '../character/HitFlash';
 import { type CharacterRenderStats, measureCharacterRenderStats } from '../character/KayKitRig';
+import { ProceduralPoseRig } from '../character/ProceduralPoseRig';
 import { PLAYER_CLOTH_PALETTE, ShaderCloth } from '../character/ShaderCloth';
 
 export interface MageMotionState {
@@ -36,11 +38,16 @@ export interface MageMotionState {
  */
 export class MageAvatar {
   readonly root = new Group();
+  /** 世界空間飛行風痕拖尾（由 Game 加入 scene，避免跟隨角色旋轉） */
+  readonly trailPool = new FlightTrailPool();
   private readonly modelHolder = new Group();
   private readonly leftHandAnchor = new Object3D();
   private readonly rightHandAnchor = new Object3D();
+  private readonly leftFootAnchor = new Object3D();
+  private readonly rightFootAnchor = new Object3D();
   private readonly castVfx = new CastVfxRig('#ff7a1c', '#a855ff', '#ffaa55', 9527);
   private readonly footIK = new FootGroundIK();
+  private readonly poseRig = new ProceduralPoseRig();
   private readonly hitFlash = new HitFlashController();
 
   private physics: PhysicsWorld | null = null;
@@ -71,6 +78,10 @@ export class MageAvatar {
   private hoverSmooth = 0;
   private readonly tmpHandL = new Vector3();
   private readonly tmpHandR = new Vector3();
+  private readonly tmpTrailHL = new Vector3();
+  private readonly tmpTrailHR = new Vector3();
+  private readonly tmpTrailFL = new Vector3();
+  private readonly tmpTrailFR = new Vector3();
 
   constructor(physics?: PhysicsWorld) {
     this.physics = physics ?? null;
@@ -122,15 +133,20 @@ export class MageAvatar {
     chest.add(this.cloth.mesh);
     this.cloth.bind(model);
 
-    // 4) 手部錨點與 2–4 m 紫色多分支電弧
+    // 4) 手部／腳部錨點與 2–4 m 紫色多分支電弧
     handL.add(this.leftHandAnchor);
     handR.add(this.rightHandAnchor);
+    const footL = model.getObjectByName('foot.l') ?? model;
+    const footR = model.getObjectByName('foot.r') ?? model;
+    footL.add(this.leftFootAnchor);
+    footR.add(this.rightFootAnchor);
     this.handArcs = new HandLightningArcs();
     this.root.add(this.handArcs.mesh);
 
     this.modelHolder.add(model);
     this.hitFlash.bind(this.modelHolder);
     this.footIK.bind(model);
+    this.poseRig.bind(model);
     this.anim = new CharacterAnimController(model, gltf.animations);
   }
 
@@ -210,6 +226,11 @@ export class MageAvatar {
     this.anim?.play('Death_A', CROSSFADE.fast, true);
   }
 
+  /** 外部觸發降落屈膝緩衝（例如 onFlightExit） */
+  triggerLandingCushion(strength = 1.0): void {
+    this.poseRig.triggerLandingCushion(strength);
+  }
+
   reset(): void {
     this.phase = 0;
     this.wasGrounded = true;
@@ -233,6 +254,8 @@ export class MageAvatar {
     this.castVfx.reset();
     this.cloth?.reset();
     this.footIK.reset();
+    this.poseRig.reset();
+    this.trailPool.reset();
     this.hitFlash.reset();
     this.anim?.cancelCast();
     this.anim?.play('Idle', 0);
@@ -256,27 +279,35 @@ export class MageAvatar {
       state.grounded, !this.dead && !flying && this.ultFloatHeight < 0.02,
     );
 
-    // 2) 飛行前傾與轉彎側傾（依 T9a 速度／本地加速度平滑阻尼，零突跳）
+    // 2) 程序化姿勢疊加（彈簧阻尼飛行前傾≤35°／側傾≤30°、懸停微浮、加速拉直雙手後擺、降落屈膝、施法姿勢）
     const fx = -Math.sin(state.yaw);
     const fz = -Math.cos(state.yaw);
     const rx = Math.cos(state.yaw);
     const rz = -Math.sin(state.yaw);
     const localFwd = state.velocity.x * fx + state.velocity.z * fz;
     const localRight = state.velocity.x * rx + state.velocity.z * rz;
-    const targetPitch = flying
-      ? Math.max(-0.58, Math.min(0.32, -(localFwd / 22) * (boosting ? 0.56 : 0.42)))
-      : 0;
     const accelLat = state.localAcceleration ? state.localAcceleration.x : 0;
-    const targetBank = flying
-      ? Math.max(-0.48, Math.min(0.48, -(localRight * 0.028 + accelLat * 0.012)))
-      : 0;
-    const poseK = 1 - Math.exp(-8.5 * dt);
-    this.flightPitch += (targetPitch - this.flightPitch) * poseK;
-    this.flightBank += (targetBank - this.flightBank) * poseK;
+    if (!this.wasGrounded && state.grounded && !flying) {
+      this.poseRig.triggerLandingCushion(0.95);
+    }
+    this.poseRig.update({
+      dt,
+      isFlying: flying,
+      isBoosting: boosting,
+      localFwd,
+      localRight,
+      localAccelX: accelLat,
+      grounded: state.grounded,
+      phase: this.phase,
+    });
+    this.flightPitch = this.poseRig.pitchRad;
+    this.flightBank = this.poseRig.bankRad;
     this.modelHolder.rotation.set(this.flightPitch, 0, this.flightBank);
 
-    // 3) 高度對齊與解析式兩骨 IK：套用骨盆高度後把高腳抬上坡面／石階
-    const baseY = flying ? 0.08 + Math.sin(this.phase) * 0.055 : this.footIK.hipOffsetY;
+    // 3) 高度對齊與解析式兩骨 IK：套用骨盆高度＋降落緩衝下沉後把高腳抬上坡面／石階
+    const baseY = flying
+      ? 0.08 + Math.sin(this.phase) * (boosting ? 0.025 : 0.065)
+      : this.footIK.hipOffsetY + this.poseRig.hipCushionY;
     const targetY = this.ultFloatHeight > 0.01
       ? this.ultFloatHeight + Math.sin(this.phase * 1.4) * 0.07
       : baseY;
@@ -340,15 +371,34 @@ export class MageAvatar {
       this.handArcs.update(dt, arcTarget);
     }
 
+    // 5) 飛行風痕拖尾（雙手＋雙腳世界座標物件池，速度越快越長）
+    const speed3D = Math.hypot(state.velocity.x, state.verticalSpeed, state.velocity.z);
+    if (this.leftHandAnchor.parent) this.leftHandAnchor.getWorldPosition(this.tmpTrailHL);
+    else this.tmpTrailHL.copy(this.root.position);
+    if (this.rightHandAnchor.parent) this.rightHandAnchor.getWorldPosition(this.tmpTrailHR);
+    else this.tmpTrailHR.copy(this.root.position);
+    if (this.leftFootAnchor.parent) this.leftFootAnchor.getWorldPosition(this.tmpTrailFL);
+    else this.tmpTrailFL.copy(this.root.position);
+    if (this.rightFootAnchor.parent) this.rightFootAnchor.getWorldPosition(this.tmpTrailFR);
+    else this.tmpTrailFR.copy(this.root.position);
+    this.trailPool.update(
+      dt,
+      [this.tmpTrailHL, this.tmpTrailHR, this.tmpTrailFL, this.tmpTrailFR],
+      speed3D,
+      flying && !this.dead,
+      boosting,
+    );
+
     const clothPulse = Math.max(
       castInfo?.clothPulse ?? 0,
       state.dashing ? 0.85 : 0,
       boosting ? 1.0 : flying ? 0.55 : 0,
       this.ultRaising ? 0.95 : 0,
     );
+    const flightClothFactor = flying ? Math.min(1.4, 0.35 + speed3D / 16 + (boosting ? 0.38 : 0)) : 0;
     this.cloth?.update(
       dt, state.velocity.x, state.verticalSpeed, state.velocity.z, state.yaw,
-      clothPulse, this.footIK.groundWorldY, this.physics,
+      clothPulse, this.footIK.groundWorldY, this.physics, flightClothFactor,
     );
     this.hitFlash.update(dt);
 
@@ -359,6 +409,8 @@ export class MageAvatar {
   dispose(): void {
     this.anim?.dispose();
     this.cloth?.dispose();
+    this.poseRig.dispose();
+    this.trailPool.dispose();
     this.castVfx.dispose();
     this.handArcs?.dispose();
     for (const m of this.accMeshes) m.geometry.dispose();

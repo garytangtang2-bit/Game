@@ -1,0 +1,190 @@
+import type { Object3D } from 'three';
+import { onCastPhase, type CastChargeKind, type CastPhase } from '../../skills/SkillManager';
+
+interface SpringVal {
+  value: number;
+  vel: number;
+}
+
+/** 二階彈簧阻尼步進（平滑且帶自然慣性，不突跳） */
+function stepSpring(s: SpringVal, target: number, stiffness: number, damping: number, dt: number): number {
+  const step = Math.min(dt, 0.05);
+  const acc = (target - s.value) * stiffness - s.vel * damping;
+  s.vel += acc * step;
+  s.value += s.vel * step;
+  return s.value;
+}
+
+export interface PoseUpdateInput {
+  readonly dt: number;
+  readonly isFlying: boolean;
+  readonly isBoosting: boolean;
+  readonly localFwd: number;
+  readonly localRight: number;
+  readonly localAccelX: number;
+  readonly grounded: boolean;
+  readonly phase: number;
+}
+
+/**
+ * 程序化骨骼姿勢疊加器（疊於 KayKit 動畫之上，每幀於 anim.update 之後執行）：
+ * 1. 飛行姿勢：前傾最多 35°、轉彎側傾最多 30°（彈簧阻尼）；懸停微浮放鬆；加速身體拉直、雙手向後；
+ * 2. 降落緩衝：落地時短暫屈膝與骨盆微降；
+ * 3. 施法姿勢：訂閱 SkillManager.onCastPhase（charge／release／recover）驅動身體前傾、手臂展開與法杖舉起。
+ */
+export class ProceduralPoseRig {
+  private spine: Object3D | null = null;
+  private chest: Object3D | null = null;
+  private upperArmL: Object3D | null = null;
+  private lowerArmL: Object3D | null = null;
+  private upperArmR: Object3D | null = null;
+  private lowerArmR: Object3D | null = null;
+  private upperLegL: Object3D | null = null;
+  private lowerLegL: Object3D | null = null;
+  private upperLegR: Object3D | null = null;
+  private lowerLegR: Object3D | null = null;
+
+  private readonly pitchSpring: SpringVal = { value: 0, vel: 0 };
+  private readonly bankSpring: SpringVal = { value: 0, vel: 0 };
+  private readonly boostSpring: SpringVal = { value: 0, vel: 0 };
+  private readonly hoverSpring: SpringVal = { value: 0, vel: 0 };
+  private readonly landSpring: SpringVal = { value: 0, vel: 0 };
+  private landImpulseTimer = 0;
+
+  private castPhase: CastPhase | 'none' = 'none';
+  private castKind: CastChargeKind = 'fire';
+  private castProgress = 0;
+  private castWeight = 0;
+  private castReleaseFlash = 0;
+  private readonly unsubCast: () => void;
+
+  constructor() {
+    this.unsubCast = onCastPhase((kind, phase, progress) => {
+      this.castKind = kind;
+      this.castPhase = phase;
+      this.castProgress = progress;
+      if (phase === 'release') this.castReleaseFlash = 1;
+    });
+  }
+
+  bind(model: Object3D): void {
+    this.spine = model.getObjectByName('spine') ?? null;
+    this.chest = model.getObjectByName('chest') ?? null;
+    this.upperArmL = model.getObjectByName('upperarm.l') ?? null;
+    this.lowerArmL = model.getObjectByName('lowerarm.l') ?? null;
+    this.upperArmR = model.getObjectByName('upperarm.r') ?? null;
+    this.lowerArmR = model.getObjectByName('lowerarm.r') ?? null;
+    this.upperLegL = model.getObjectByName('upperleg.l') ?? null;
+    this.lowerLegL = model.getObjectByName('lowerleg.l') ?? null;
+    this.upperLegR = model.getObjectByName('upperleg.r') ?? null;
+    this.lowerLegR = model.getObjectByName('lowerleg.r') ?? null;
+  }
+
+  /** 觸發降落屈膝緩衝（由落地或 onFlightExit 呼叫） */
+  triggerLandingCushion(strength = 1.0): void {
+    this.landImpulseTimer = 0.24;
+    this.landSpring.vel = Math.max(this.landSpring.vel, 5.2 * Math.min(1.3, strength));
+  }
+
+  get pitchRad(): number { return this.pitchSpring.value; }
+  get bankRad(): number { return this.bankSpring.value; }
+  get hipCushionY(): number { return -Math.max(0, this.landSpring.value) * 0.13; }
+
+  update(inp: PoseUpdateInput): void {
+    const dt = inp.dt;
+    if (dt <= 0) return;
+
+    // 1) 飛行前傾（最多 35° = 0.61 rad）與轉彎側傾（最多 30° = 0.52 rad）
+    const speedRatio = Math.max(-0.5, Math.min(1.0, inp.localFwd / (inp.isBoosting ? 24 : 13)));
+    const maxPitch = (35 * Math.PI) / 180;
+    const maxBank = (30 * Math.PI) / 180;
+    const targetPitch = inp.isFlying
+      ? Math.max(-maxPitch, Math.min(0.26, -speedRatio * (inp.isBoosting ? maxPitch : 0.44)))
+      : 0;
+    const targetBank = inp.isFlying
+      ? Math.max(-maxBank, Math.min(maxBank, -(inp.localRight * 0.032 + inp.localAccelX * 0.015)))
+      : 0;
+
+    stepSpring(this.pitchSpring, targetPitch, 48, 11.5, dt);
+    stepSpring(this.bankSpring, targetBank, 52, 11.0, dt);
+    stepSpring(this.boostSpring, inp.isFlying && inp.isBoosting ? 1 : 0, 56, 12.5, dt);
+    const hovering = inp.isFlying && !inp.isBoosting && Math.abs(inp.localFwd) < 3.5;
+    stepSpring(this.hoverSpring, hovering ? 1 : 0, 32, 9.5, dt);
+
+    // 2) 降落屈膝緩衝彈簧
+    this.landImpulseTimer = Math.max(0, this.landImpulseTimer - dt);
+    const landTarget = this.landImpulseTimer > 0 ? 0.92 : 0;
+    stepSpring(this.landSpring, landTarget, 78, 13.5, dt);
+
+    // 3) 施法姿勢權重平滑
+    const castTarget = this.castPhase === 'charge' ? 0.45 + this.castProgress * 0.55
+      : this.castPhase === 'release' ? 1.0
+      : this.castPhase === 'recover' ? Math.max(0, 1 - this.castProgress) * 0.6
+      : 0;
+    this.castWeight += (castTarget - this.castWeight) * Math.min(1, dt * 14);
+    this.castReleaseFlash = Math.max(0, this.castReleaseFlash - dt * 4.5);
+    if (this.castPhase === 'recover' && this.castProgress >= 0.99) this.castPhase = 'none';
+
+    this.applyBoneOffsets(inp.isFlying, inp.phase);
+  }
+
+  private applyBoneOffsets(isFlying: boolean, phase: number): void {
+    const boost = Math.max(0, this.boostSpring.value);
+    const hover = Math.max(0, this.hoverSpring.value);
+    const crouch = Math.max(0, this.landSpring.value);
+    const cast = this.castWeight;
+    const rel = this.castReleaseFlash;
+    const heavyCast = this.castKind === 'ultimate' || this.castKind === 'earth' || this.castKind === 'lightning' ? 1.25 : 1.0;
+
+    // 脊椎與胸腔：加速拉直、降落微前傾、蓄力微後仰蓄勢、釋放前壓
+    if (this.spine) {
+      this.spine.rotation.x += -boost * 0.14 + crouch * 0.16 + (rel * 0.24 - cast * 0.08) * heavyCast;
+    }
+    if (this.chest) {
+      this.chest.rotation.x += -boost * 0.12 + (rel * 0.18 - cast * 0.06) * heavyCast;
+      this.chest.rotation.z += this.bankSpring.value * 0.18;
+    }
+
+    // 雙臂：加速時向後拉平；懸停輕微放鬆擺動；施法時右手舉杖、左手聚能展開、釋放前推
+    const idleWave = Math.sin(phase * 1.1) * 0.08 * hover;
+    if (this.upperArmL) {
+      this.upperArmL.rotation.x += boost * 0.72 + idleWave - cast * 0.55 * heavyCast + rel * 0.75;
+      this.upperArmL.rotation.z += -hover * 0.22 - boost * 0.28 - cast * 0.38;
+    }
+    if (this.lowerArmL) {
+      this.lowerArmL.rotation.x += -boost * 0.24 - cast * 0.32 + rel * 0.42;
+    }
+    if (this.upperArmR) {
+      this.upperArmR.rotation.x += boost * 0.72 - idleWave - cast * 0.82 * heavyCast + rel * 0.92;
+      this.upperArmR.rotation.z += hover * 0.22 + boost * 0.28 + cast * 0.34;
+    }
+    if (this.lowerArmR) {
+      this.lowerArmR.rotation.x += -boost * 0.24 - cast * 0.40 + rel * 0.46;
+    }
+
+    // 雙腿：加速拉直後拖、懸停微屈放鬆、降落明顯屈膝緩衝
+    const legRelax = isFlying ? hover * 0.24 - boost * 0.28 : 0;
+    const kneeBend = (isFlying ? hover * 0.32 - boost * 0.22 : 0) + crouch * 0.62;
+    const thighLift = legRelax - crouch * 0.36;
+    if (this.upperLegL) this.upperLegL.rotation.x += thighLift + Math.sin(phase) * 0.05 * hover;
+    if (this.upperLegR) this.upperLegR.rotation.x += thighLift - Math.sin(phase) * 0.05 * hover;
+    if (this.lowerLegL) this.lowerLegL.rotation.x += kneeBend;
+    if (this.lowerLegR) this.lowerLegR.rotation.x += kneeBend;
+  }
+
+  reset(): void {
+    this.pitchSpring.value = this.pitchSpring.vel = 0;
+    this.bankSpring.value = this.bankSpring.vel = 0;
+    this.boostSpring.value = this.boostSpring.vel = 0;
+    this.hoverSpring.value = this.hoverSpring.vel = 0;
+    this.landSpring.value = this.landSpring.vel = 0;
+    this.landImpulseTimer = 0;
+    this.castPhase = 'none';
+    this.castWeight = 0;
+    this.castReleaseFlash = 0;
+  }
+
+  dispose(): void {
+    this.unsubCast();
+  }
+}

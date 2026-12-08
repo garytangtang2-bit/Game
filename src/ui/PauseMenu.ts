@@ -37,14 +37,22 @@ export class PauseMenu {
       back,
     );
 
-    this.el = h('div', { class: 'pause', 'aria-hidden': 'true' },
-      h('div', { class: 'panel', role: 'dialog', 'aria-label': '暫停選單' },
-        h('h2', {}, '暫停'),
-        this.mainView,
-        this.settingsView,
-        this.hint,
-      ),
+    const clickBanner = h('div', { class: 'pause-click-prompt' }, '點擊畫面繼續');
+    const panel = h('div', { class: 'panel', role: 'dialog', 'aria-label': '暫停選單' },
+      h('h2', {}, '暫停'),
+      clickBanner,
+      this.mainView,
+      this.settingsView,
+      this.hint,
     );
+    this.el = h('div', { class: 'pause', 'aria-hidden': 'true' }, panel);
+    // 點擊半透明遮罩背景亦可直接繼續（點入選單卡片不重複觸發）
+    this.el.addEventListener('click', (ev) => {
+      if (ev.target === this.el && this.isOpen) this.onResume?.();
+    });
+    clickBanner.addEventListener('click', () => {
+      if (this.isOpen) this.onResume?.();
+    });
     parent.append(this.el);
   }
 

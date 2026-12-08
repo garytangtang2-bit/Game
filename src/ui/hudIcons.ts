@@ -56,3 +56,16 @@ export const ULT_SVG = `<svg viewBox="0 0 64 64" class="hud-svg" aria-hidden="tr
   <path d="M24 40 C29 37 35 37 40 40 C35 44 29 44 24 40 Z" fill="#ff5e1a"/>
   <polygon points="27,46 37,46 32,57" fill="#ffe680"/>
 </svg>`;
+
+/** 滑鼠左／右鍵提示小圖示 SVG（左下元素圈專用） */
+export function mouseButtonSvg(side: 'left' | 'right'): string {
+  const lFill = side === 'left' ? '#ffd97a' : 'rgba(255,255,255,0.16)';
+  const rFill = side === 'right' ? '#ffd97a' : 'rgba(255,255,255,0.16)';
+  return `<svg viewBox="0 0 18 24" class="hud-mouse-svg" aria-hidden="true">
+    <rect x="2" y="1.5" width="14" height="21" rx="7" fill="rgba(16,12,26,0.9)" stroke="#d9c69e" stroke-width="1.5"/>
+    <path d="M9 2 V10 H2.6 V8 A6.4 6.4 0 0 1 9 2 Z" fill="${lFill}"/>
+    <path d="M9 2 V10 H15.4 V8 A6.4 6.4 0 0 0 9 2 Z" fill="${rFill}"/>
+    <line x1="2.5" y1="10" x2="15.5" y2="10" stroke="#d9c69e" stroke-width="1.2"/>
+    <line x1="9" y1="2" x2="9" y2="10" stroke="#d9c69e" stroke-width="1.2"/>
+  </svg>`;
+}

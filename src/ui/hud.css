@@ -142,16 +142,28 @@
 .hud-orb-badge {
   margin-top: -10px;
   z-index: 2;
-  min-width: 24px;
-  padding: 1px 7px;
-  text-align: center;
-  font-size: clamp(11px, 0.9vw, 14px);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: clamp(10px, 0.82vw, 12px);
   font-weight: 700;
   color: #fff6e0;
-  background: linear-gradient(180deg, #2b2735, #14121b);
-  border: 1.5px solid #c9b99c;
+  background: linear-gradient(180deg, #322444, #151020);
+  border: 1.5px solid #d4bf92;
   border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
 }
+.hud-mouse-svg { width: 12px; height: 15px; display: block; flex-shrink: 0; }
+.hud-orb-sub {
+  margin-top: 3px;
+  font-size: clamp(10px, 0.78vw, 11px);
+  letter-spacing: 0.06em;
+  color: rgba(255, 240, 206, 0.85);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+}
+.hud-orb.low-energy .hud-orb-ring { filter: grayscale(0.7) brightness(0.7); }
 
 /* 底部中央：5 格技能列＋分格青藍能量條 */
 .hud-bottom-center {
@@ -174,16 +186,80 @@
   background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--elem-col, #888) 42%, #171622), #0e0e18 85%);
   border: 2.5px solid #c8baa2;
   box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.7), 0 4px 12px rgba(0, 0, 0, 0.65);
+  transition: transform 0.12s var(--ease-out), border-color 0.12s var(--ease-out), box-shadow 0.12s var(--ease-out);
+  will-change: transform;
 }
 .hud-skill-slot.equipped {
   border-color: #ffe39e;
-  box-shadow: 0 0 16px color-mix(in srgb, var(--elem-col, #ffaa44) 68%, transparent), inset 0 0 10px rgba(255, 255, 255, 0.18);
+  transform: translateY(-4px) scale(1.08);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--elem-col, #ffaa44) 75%, transparent), 0 0 8px rgba(255, 224, 130, 0.75), inset 0 0 10px rgba(255, 255, 255, 0.2);
 }
 .hud-skill-slot.locked {
   filter: grayscale(0.92) brightness(0.55);
   border-color: #6b6c7a;
 }
+.hud-skill-slot.cooling .hud-skill-icon,
+.hud-skill-slot.low-energy .hud-skill-icon {
+  filter: grayscale(0.82) brightness(0.62);
+}
+.hud-skill-slot.low-energy { border-color: #7b6c74; }
+.hud-skill-slot.cd-ready { animation: hudSlotReadyFlash 0.36s var(--ease-out); }
+@keyframes hudSlotReadyFlash {
+  0% { box-shadow: 0 0 24px #fff2b0, inset 0 0 18px rgba(255, 245, 195, 0.85); }
+  100% { box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.7), 0 4px 12px rgba(0, 0, 0, 0.65); }
+}
 .hud-skill-icon { width: 100%; height: 100%; }
+.hud-skill-sweep {
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+  background: conic-gradient(rgba(8, 8, 18, 0.78) var(--cd-deg, 0deg), transparent 0deg);
+  pointer-events: none;
+}
+.hud-skill-cd {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: clamp(14px, 1.25vw, 20px);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #ffe699;
+  text-shadow: 0 2px 6px #000;
+  pointer-events: none;
+}
+.hud-skill-key {
+  position: absolute;
+  top: -7px;
+  left: -6px;
+  min-width: 19px;
+  padding: 0 5px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fff6de;
+  background: linear-gradient(180deg, #342648, #161124);
+  border: 1.5px solid #d4bf92;
+  border-radius: 4px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+.hud-skill-cost {
+  position: absolute;
+  right: 3px;
+  bottom: 2px;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #8ceeff;
+  background: rgba(10, 12, 22, 0.82);
+  border-radius: 3px;
+  text-shadow: 0 1px 3px #000;
+}
+.hud-skill-slot.low-energy .hud-skill-cost {
+  color: #ff5964;
+  text-shadow: 0 0 6px rgba(255, 56, 70, 0.85), 0 1px 3px #000;
+}
 .hud-skill-lock {
   position: absolute;
   inset: 0;
@@ -489,50 +565,206 @@
   white-space: nowrap;
 }
 
-.hud-crosshair.enemy {
-  border-color: #ff3842;
-  box-shadow: 0 0 10px rgba(255, 42, 54, 0.9);
-  transform: translate(-50%, -50%) scale(1.26);
+/* ───────── T9a2 細十字準星＋1px 暗邊＋元素色＋對敵變紅收縮＋普攻擴散＋四斜線命中標記 ───────── */
+.hud-crosshair {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  --xhair-col: #ff9c42;
+  --xhair-gap: 5px;
+  --xhair-spread: 0px;
+  transform: translate(-50%, -50%) scale(1);
+  transition: transform 0.12s ease;
+  pointer-events: none;
 }
-.hud-crosshair.enemy::after {
-  background: #ff424c;
-  box-shadow: 0 0 6px rgba(255, 50, 60, 0.95);
+.hud-crosshair::after { display: none; }
+.hud-xhair-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--xhair-col);
+  box-shadow: 0 0 0 1px rgba(8, 6, 14, 0.92), 0 0 6px var(--xhair-col);
+  transform: translate(-50%, -50%);
+  transition: background-color 0.12s ease;
+}
+.hud-xhair-arm {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  background: var(--xhair-col);
+  border-radius: 1px;
+  box-shadow: 0 0 0 1px rgba(8, 6, 14, 0.92), 0 0 5px color-mix(in srgb, var(--xhair-col) 70%, transparent);
+  transition: background-color 0.12s ease;
+  will-change: transform;
+}
+.hud-xhair-arm.top, .hud-xhair-arm.bottom { width: 2px; height: 8px; }
+.hud-xhair-arm.left, .hud-xhair-arm.right { width: 8px; height: 2px; }
+.hud-xhair-arm.top {
+  transform: translate(-50%, -50%) translateY(calc(-1 * (var(--xhair-gap) + 4px + var(--xhair-spread))));
+}
+.hud-xhair-arm.bottom {
+  transform: translate(-50%, -50%) translateY(calc(var(--xhair-gap) + 4px + var(--xhair-spread)));
+}
+.hud-xhair-arm.left {
+  transform: translate(-50%, -50%) translateX(calc(-1 * (var(--xhair-gap) + 4px + var(--xhair-spread))));
+}
+.hud-xhair-arm.right {
+  transform: translate(-50%, -50%) translateX(calc(var(--xhair-gap) + 4px + var(--xhair-spread)));
+}
+.hud-crosshair.hit { border: none; transform: translate(-50%, -50%) scale(1); }
+.hud-crosshair.locked,
+.hud-crosshair.enemy {
+  border: none;
+  box-shadow: none;
+  --xhair-col: #ff3842;
+  --xhair-gap: 3px;
+  transform: translate(-50%, -50%) scale(0.86);
+}
+.hud-crosshair.locked .hud-crosshair-lock,
+.hud-crosshair.enemy .hud-crosshair-lock {
+  opacity: 0.92;
+  transform: scale(0.92) rotate(0deg);
 }
 
 .hud-hitmarker {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 24px;
-  height: 24px;
-  transform: translate(-50%, -50%) scale(0.7);
+  width: 28px;
+  height: 28px;
+  --hm-col: #ffffff;
+  --hm-glow: rgba(255, 255, 255, 0.85);
+  --hm-scale: 1;
+  transform: translate(-50%, -50%) scale(0.75);
   opacity: 0;
   pointer-events: none;
 }
-.hud-hitmarker::before,
-.hud-hitmarker::after {
-  content: '';
+.hm-bar {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 22px;
-  height: 2.5px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, #fff4cc 0%, #fff4cc 34%, transparent 34%, transparent 66%, #fff4cc 66%, #fff4cc 100%);
-  box-shadow: 0 0 6px rgba(255, 198, 92, 0.95);
+  width: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--hm-col);
+  box-shadow: 0 0 0 1px rgba(8, 6, 14, 0.85), 0 0 6px var(--hm-glow);
 }
-.hud-hitmarker::before { transform: translate(-50%, -50%) rotate(45deg); }
-.hud-hitmarker::after { transform: translate(-50%, -50%) rotate(-45deg); }
-.hud-hitmarker.active {
-  animation: hudHitMarkerPop 0.2s var(--ease-out) forwards;
+.hm-tl { transform: translate(-50%, -50%) rotate(45deg) translateX(-8px); }
+.hm-tr { transform: translate(-50%, -50%) rotate(-45deg) translateX(8px); }
+.hm-bl { transform: translate(-50%, -50%) rotate(-45deg) translateX(-8px); }
+.hm-br { transform: translate(-50%, -50%) rotate(45deg) translateX(8px); }
+.hud-hitmarker.active { animation: hudHitMarkerPop 0.15s var(--ease-out) forwards; }
+.hud-hitmarker.crit {
+  --hm-col: #ffd84d;
+  --hm-glow: rgba(255, 198, 52, 0.95);
+  --hm-scale: 1.24;
 }
-.hud-hitmarker.skill::before,
-.hud-hitmarker.skill::after {
-  background: linear-gradient(90deg, #ff5646 0%, #ffd26a 34%, transparent 34%, transparent 66%, #ffd26a 66%, #ff5646 100%);
-  box-shadow: 0 0 8px rgba(255, 76, 60, 0.95);
+.hud-hitmarker.building {
+  --hm-col: #cfd4de;
+  --hm-glow: rgba(180, 192, 210, 0.55);
+  --hm-scale: 0.72;
 }
 @keyframes hudHitMarkerPop {
-  0% { opacity: 1; transform: translate(-50%, -50%) scale(0.75); }
-  35% { opacity: 1; transform: translate(-50%, -50%) scale(1.18); }
-  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.0); }
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(calc(0.76 * var(--hm-scale))); }
+  38% { opacity: 1; transform: translate(-50%, -50%) scale(calc(1.16 * var(--hm-scale))); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(calc(0.96 * var(--hm-scale))); }
 }
+
+
+/* ───────── T9a2 按鍵表 Overlay（H 開關）與開局 6 秒細版提示 ───────── */
+.help-root { position: absolute; inset: 0; pointer-events: none; z-index: 16; }
+.help-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(14, 8, 28, 0.42);
+  opacity: 0;
+  transform: scale(0.98);
+  transition: opacity 0.18s var(--ease-out), transform 0.18s var(--ease-out);
+  pointer-events: none;
+}
+.help-overlay.open { opacity: 1; transform: scale(1); }
+.help-card {
+  width: min(560px, 88vw);
+  padding: clamp(18px, 2.6vh, 28px) clamp(22px, 2.6vw, 34px);
+  background: linear-gradient(180deg, rgba(40, 18, 66, 0.92), rgba(18, 10, 34, 0.95));
+  border: 1.5px solid rgba(242, 198, 112, 0.68);
+  border-radius: 10px;
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.78), 0 0 24px rgba(176, 92, 255, 0.25);
+}
+.help-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(242, 198, 112, 0.3);
+}
+.help-title {
+  margin: 0;
+  font-size: clamp(18px, 1.5vw, 24px);
+  letter-spacing: 0.2em;
+  color: #ffe08a;
+  text-shadow: 0 0 14px rgba(255, 180, 62, 0.55);
+}
+.help-close-hint { font-size: 12px; color: rgba(246, 224, 184, 0.75); letter-spacing: 0.08em; }
+.help-grid { display: grid; gap: 7px; }
+.help-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.help-key {
+  font-family: inherit;
+  font-size: clamp(11px, 0.92vw, 13px);
+  font-weight: 700;
+  color: #ffe8a8;
+  background: rgba(16, 10, 28, 0.88);
+  border: 1px solid rgba(232, 188, 102, 0.5);
+  border-radius: 4px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+.help-desc { font-size: clamp(12px, 0.96vw, 14px); color: #f4ead8; text-align: right; }
+
+.help-intro-toast {
+  position: absolute;
+  left: clamp(18px, 2.2vw, 34px);
+  top: clamp(92px, 11vh, 128px);
+  padding: 10px 14px;
+  background: linear-gradient(180deg, rgba(40, 18, 66, 0.86), rgba(18, 10, 34, 0.9));
+  border: 1px solid rgba(242, 198, 112, 0.58);
+  border-left: 3px solid #ffd570;
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  transform: translateX(-12px);
+  transition: opacity 0.35s var(--ease-out), transform 0.35s var(--ease-out);
+}
+.help-intro-toast.show { opacity: 1; transform: translateX(0); }
+.help-intro-title { font-size: 12px; font-weight: 800; letter-spacing: 0.14em; color: #ffe08a; margin-bottom: 4px; }
+.help-intro-line { font-size: 11px; color: rgba(250, 238, 214, 0.92); line-height: 1.5; }
+
+/* ───────── T9a2 飛行加速螢幕邊緣速度線 ───────── */
+.hud-speed-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 6;
+  will-change: opacity;
+}
+.hud-speed-svg { width: 100%; height: 100%; display: block; }

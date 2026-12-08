@@ -28,6 +28,10 @@ export class ThirdPersonCamera {
   /** 大招鏡頭演出權重（0..1：平滑拉遠並略微仰望天空法陣與光柱） */
   private ultWeight = 0;
   private ultTargetWeight = 0;
+  /** 飛行 Shift 加速時 FOV 平滑擴闊（+8°）權重 */
+  private boostWeight = 0;
+  private boostTargetWeight = 0;
+  private readonly baseFov = data.fov;
   /** 過肩鏡頭參數（可於 ?debug 調參面板即時修改） */
   shoulderOffset = data.shoulderOffset;
   pivotHeight = data.pivotHeight;
@@ -59,6 +63,11 @@ export class ThirdPersonCamera {
     this.ultTargetWeight = clamp(weight, 0, 1);
   }
 
+  /** 設定飛行加速 FOV 擴闊目標（Shift 加速時平滑擴闊 8°） */
+  setBoostActive(active: boolean): void {
+    this.boostTargetWeight = active ? 1 : 0;
+  }
+
   /** 直接設定朝向（重新開始、過場用） */
   reset(yaw: number, pitch = data.defaultPitch): void {
     this.yaw = yaw;
@@ -67,6 +76,12 @@ export class ThirdPersonCamera {
     this.trauma = 0;
     this.ultWeight = 0;
     this.ultTargetWeight = 0;
+    this.boostWeight = 0;
+    this.boostTargetWeight = 0;
+    if (this.camera.fov !== this.baseFov) {
+      this.camera.fov = this.baseFov;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   /** 除錯直接設定鏡頭 yaw／pitch（弧度）並套用 -60° 至 +70° 限制 */
@@ -134,6 +149,13 @@ export class ThirdPersonCamera {
     this.lookTarget.copy(this.shoulderPivot).addScaledVector(this.dir, -24);
     this.lookTarget.y += this.ultWeight * 2.1;
     cam.lookAt(this.lookTarget);
+    // 飛行加速 FOV 平滑擴闊 +8°（僅在數值變化時更新投影矩陣，零多餘開銷）
+    this.boostWeight += (this.boostTargetWeight - this.boostWeight) * damp(7.5, realDt);
+    const targetFov = this.baseFov + this.boostWeight * 8.0;
+    if (Math.abs(cam.fov - targetFov) > 0.02) {
+      cam.fov = targetFov;
+      cam.updateProjectionMatrix();
+    }
     this.applyShake(realDt);
   }
 

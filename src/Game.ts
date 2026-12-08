@@ -10,7 +10,9 @@ import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
 import { IntroSequence } from './gameplay/camera/IntroCamera';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
-import { StoneGolemBoss, type BossDebugAction } from './gameplay/boss';
+import {
+  runBossFirstUseTest, StoneGolemBoss, type BossDebugAction, type BossFirstUseReport,
+} from './gameplay/boss';
 import { COMBAT_CONST, type CombatSkillKind, type CombatTarget, type DamageEvent } from './gameplay/combat/types';
 import { runDebugClipTest, type ClipTestReport } from './gameplay/player/ClipTestRunner';
 import { MageAvatar } from './gameplay/player/MageAvatar';
@@ -27,9 +29,11 @@ import type { ElementId } from './skills/types';
 import { DamageNumbers } from './ui/DamageNumbers';
 import { DebugPanel } from './ui/DebugPanel';
 import { EnemyMarker } from './ui/EnemyMarker';
+import { HelpOverlay } from './ui/HelpOverlay';
 import { Hud } from './ui/Hud';
 import { MatchOverlay } from './ui/MatchOverlay';
 import { PauseMenu } from './ui/PauseMenu';
+import { SpeedLines } from './ui/SpeedLines';
 import { TitleScreen } from './ui/TitleScreen';
 import { UiState, type AimTargetKind, type ScreenPoint } from './ui/UiState';
 import { BossVfx } from './vfx/BossVfx';
@@ -131,6 +135,8 @@ export class Game {
   readonly skills: SkillManager;
   readonly hud: Hud;
   readonly enemyMarker: EnemyMarker;
+  readonly helpOverlay: HelpOverlay;
+  readonly speedLines: SpeedLines;
   /** 唯讀 UI 狀態與命中事件匯流排（供 UI agent 直接讀取與訂閱 onHit） */
   readonly uiState = new UiState();
   readonly damageNumbers: DamageNumbers;
@@ -196,9 +202,18 @@ export class Game {
     // 關卡雲海、草地透光與遠景剪影維持對準天空太陽 sunDiscDirection，與主光分離
     this.level = new ArenaLevel(this.scene, physics, this.tuning, this.atmosphere.sunDiscDirection);
     this.avatar = new MageAvatar(physics);
-    this.scene.add(this.avatar.root);
+    this.scene.add(this.avatar.root, this.avatar.trailPool.mesh);
     this.player = new PlayerController(physics, this.level.playerStart, this.level.playerStartYaw, this.tuning.move);
     physics.bind(this.player.body, this.avatar.root);
+    // 起飛風壓波紋與細塵＋降落屈膝緩衝（使用 00GameDevs 現有 presets/shockwave 與 smoke-puff）
+    this.player.onFlightEnter(() => {
+      this.vfx.spawn('presets/shockwave', { position: this.player.position, size: 0.78, color: '#e6f4ff' });
+      this.vfx.spawn('presets/smoke-puff', { position: this.player.position, size: 0.56, color: '#d8d2c8' });
+    });
+    this.player.onFlightExit(() => {
+      this.avatar.triggerLandingCushion(1.05);
+      this.vfx.spawn('presets/smoke-puff', { position: this.player.position, size: 0.42, color: '#cfc7be' });
+    });
     this.vfx = new VfxManager();
     this.bossVfx = new BossVfx(this.vfx);
     this.scene.add(this.vfx.group);
@@ -230,6 +245,8 @@ export class Game {
     this.hud = new Hud(ui);
     this.hud.bindUiState(this.uiState);
     this.enemyMarker = new EnemyMarker(ui);
+    this.helpOverlay = new HelpOverlay(ui);
+    this.speedLines = new SpeedLines(ui);
     this.damageNumbers = new DamageNumbers(ui);
     this.screenFlashEl = document.createElement('div');
     this.screenFlashEl.className = 'screen-flash';
@@ -289,13 +306,23 @@ export class Game {
     this.skills.prepareWarmup(this.camera.camera);
     this.pipeline.setImpactFrameSubjects([this.avatar.root, this.opponent.root]);
     await this.vfx.prewarm(this.pipeline.renderer, this.camera.camera, this.scene);
+    await this.bossVfx.prewarm(this.pipeline.renderer, this.camera.camera, this.scene);
     this.skills.prewarmCharge(this.pipeline.renderer, this.camera.camera, this.scene);
     this.pipeline.prewarmImpactFrame();
+
+    // 預熱 Boss 碎片池、投石巨岩與地形裂縫變形路徑（CraterEjecta＋DeformableTerrainMaterial＋Rapier 地形塊）
+    const warmupPos = new Vector3(0, sampleIslandHeight(0, -14), -14);
+    this.opponent.debris.setWarmupVisible(true, warmupPos);
+    this.level.terrain.deformer.stamp('fissure', warmupPos, 3.6, 1.35, new Vector3(0, 0, 1), { length: 10.5 });
+    this.level.terrain.deformer.stamp('scorch', warmupPos, 2.2, 0.25);
+    this.level.terrain.update(0.016, 0.016, this.camera.camera);
 
     const r = this.pipeline.renderer;
     r.compile(this.scene, this.camera.camera);
     // 實際跑過一次完整後處理與陰影管線，強制驅動完成 PSO 連結與 InstancedMesh/Points 緩衝上傳，消除首次施法卡頓
     this.pipeline.render(0);
+    this.opponent.debris.setWarmupVisible(false);
+    this.level.reset();
     this.vfx.reset();
     this.skills.reset();
     this.avatar.reset();
@@ -421,6 +448,8 @@ export class Game {
     this.state = 'paused';
     this.hud.setVisible(false);
     this.enemyMarker.setVisible(false);
+    this.helpOverlay.hideAll();
+    this.speedLines.hide();
     this.input.setEnabled(false);
     this.input.exitPointerLock();
     this.uiState.pointerLockState = 'unlocked';
@@ -448,6 +477,8 @@ export class Game {
     this.state = 'title';
     this.hud.setVisible(false);
     this.enemyMarker.setVisible(false);
+    this.helpOverlay.hideAll();
+    this.speedLines.hide();
     this.matchOverlay.hideAll();
     this.damageNumbers.clear();
     this.input.setEnabled(false);
@@ -509,7 +540,7 @@ export class Game {
       const dmg = hitRes.finalDamage;
       const hitKind = ev.isBasic ? 'basic' : 'skill';
       if (ev.attackerId === 'player') {
-        this.uiState.emitHit(hitKind, dmg, true, this.projectToScreen(ev.hitPos));
+        this.uiState.emitHit(hitKind, dmg, true, this.projectToScreen(ev.hitPos), hitRes.isWeakPoint);
       }
       if (
         this.skillDemoWatch
@@ -686,6 +717,7 @@ export class Game {
       if (res.done) {
         this.goBannerTimer = 0.75;
         this.enterPlaying();
+        this.helpOverlay.triggerIntroHint();
         if (!this.input.isPointerLocked) {
           if (this.debugMode) {
             this.debugFallbackActive = true;
@@ -712,6 +744,7 @@ export class Game {
       }
       this.input.consumeLook(this.look);
       this.frameHook?.(realDt);
+      this.camera.setBoostActive(this.player.isFlying && this.player.isBoosting);
       this.camera.update(realDt, this.look, this.avatar.root.position);
       // 大招（F 鍵，禁 Cmd／Ctrl 組合鍵已由 Input 攔截）：能量滿 100% 時落於準星命中點
       if (this.endDelayTimer < 0 && this.ultCharge >= 100 && this.input.consumePress('ultimate', 0.16)) {
@@ -730,6 +763,8 @@ export class Game {
         this.opponent.hp, this.opponent.maxHp, this.opponent.alive,
       );
       this.syncHud();
+      this.helpOverlay.update(realDt, this.uiState, this.state === 'playing');
+      this.speedLines.update(realDt, this.uiState.isFlying && this.uiState.isBoosting);
     } else if (this.state === 'title' || this.state === 'loading') {
       this.updateTitleCamera(realDt);
     }
@@ -1373,6 +1408,31 @@ export class Game {
     const res = { ok, action, state: this.opponent.state, hp: this.opponent.hp };
     console.log(`[debugBoss] action=${action} | state=${res.state} | hp=${res.hp}`, res);
     return res;
+  }
+
+  /**
+   * 除錯 Boss 首次出招卡頓檢測（?debug 下呼叫 window.__game.debugBossFirstUse()）：
+   * 依序施放重拳砸地、掃擊、投石、核心光束各一次並量測最慢單幀耗時（目標 ≤ 50 ms）。
+   */
+  async debugBossFirstUse(): Promise<BossFirstUseReport | null> {
+    if (!this.debugMode) {
+      console.warn('[debugBossFirstUse] 請在網址加上 ?debug 後再使用 debugBossFirstUse');
+      return null;
+    }
+    this.ensureDebugPlaying(true);
+    if (!this.opponent.alive) {
+      this.opponent.reset(this.bossStartPos, this.player.position, false);
+    }
+    this.opponent.aiEnabled = false;
+    return runBossFirstUseTest(
+      (kind) => this.opponent.forceDebugAction(
+        kind, this.player.position, this.playerHp > 0, (ev) => this.handleDamage(ev),
+      ),
+      () => {
+        this.opponent.forceDebugAction('idle', this.player.position, true, () => {});
+        this.syncHud();
+      },
+    );
   }
 
   /** 巨型石魔像 Boss 別名（與 opponent 指向同一實例，方便 T9c2 與外部檢視） */

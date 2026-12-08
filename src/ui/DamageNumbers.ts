@@ -8,6 +8,7 @@ interface FloatingPopup {
   age: number;
   duration: number;
   offsetX: number;
+  sizeMul: number;
 }
 
 /**
@@ -36,11 +37,14 @@ export class DamageNumbers {
       : isWeakPoint
         ? `dmg-num ${kind} weakpoint`
         : `dmg-num ${kind}`;
-    const label = isWeakPoint ? `弱點 -${Math.round(amount)}` : `-${Math.round(amount)}`;
+    const rounded = Math.round(amount);
+    const label = isWeakPoint ? `弱點 -${rounded}` : `-${rounded}`;
     const el = h('div', { class: cls }, label);
+    // 依傷害數值自動放大字體（大數字更具衝擊感）
+    const dmgScale = Math.min(1.55, 0.92 + Math.sqrt(Math.max(0, rounded) / 120) * 0.28);
+    const sizeMul = isWeakPoint && !playerHit ? Math.max(1.38, dmgScale * 1.18) : dmgScale;
     if (isWeakPoint && !playerHit) {
       el.style.color = '#ffd84d';
-      el.style.fontSize = '1.45em';
       el.style.fontWeight = '900';
       el.style.textShadow = '0 0 12px rgba(255,180,30,0.95), 0 2px 4px rgba(0,0,0,0.95)';
     }
@@ -51,6 +55,7 @@ export class DamageNumbers {
       age: 0,
       duration: isWeakPoint ? 1.05 : 0.85,
       offsetX: (Math.random() - 0.5) * 34,
+      sizeMul,
     });
   }
 
@@ -75,7 +80,7 @@ export class DamageNumbers {
       }
       const sx = (this.proj.x * 0.5 + 0.5) * w + it.offsetX;
       const sy = (-this.proj.y * 0.5 + 0.5) * hPx - p * 26;
-      const scale = p < 0.15 ? 0.75 + (p / 0.15) * 0.45 : 1.2 - p * 0.28;
+      const scale = (p < 0.15 ? 0.75 + (p / 0.15) * 0.45 : 1.2 - p * 0.28) * it.sizeMul;
       it.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${scale.toFixed(2)})`;
       it.el.style.opacity = String(p > 0.65 ? Math.max(0, 1 - (p - 0.65) / 0.35) : 1);
     }

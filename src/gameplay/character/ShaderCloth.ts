@@ -140,13 +140,13 @@ function buildMergedClothGeometry(): BufferGeometry {
 /** 頂點著色器共用宣告（主材質與陰影深度材質共用，確保陰影跟布料一起郁） */
 const CLOTH_VERT_DECL = /* glsl */ `
 attribute vec4 aClothData;
-uniform float uTime, uBank, uCastPulse, uFloorWorldY, uBackLimit;
+uniform float uTime, uBank, uCastPulse, uFlightSpeed, uFloorWorldY, uBackLimit;
 uniform vec3 uLocalVel, uUpLocal;
 uniform vec4 uLegSph[6];
 `;
 
 /**
- * 頂點著色器：painterly-grass 風格風場＋速度／側傾響應＋身體與雙腿動態防穿模球體約束
+ * 頂點著色器：painterly-grass 風格風場＋速度／飛行拉平／側傾響應＋身體與雙腿動態防穿模球體約束
  * ＋背後牆面距離限制＋世界座標地面保護。
  */
 const CLOTH_VERT_CORE = /* glsl */ `
@@ -158,26 +158,28 @@ float cSide = aClothData.w;
 float bend = cFlex * cFlex;
 float speedH = length(uLocalVel.xz);
 float fwd = max(0.0, uLocalVel.z);
+float fly = clamp(uFlightSpeed, 0.0, 1.5);
 
-// 1) painterly-grass 風格雙頻風場＋高頻布緣抖動
-float wWave = sin(cp.x * 3.1 - uTime * 2.8 + cPhase);
-float wGust = 0.5 + 0.5 * sin(cp.y * 1.8 - uTime * 1.25 + cPhase * 0.7);
-float flutter = sin(uTime * 6.4 - cFlex * 5.0 + cSide * 2.6 + cPhase) * (0.042 + min(0.11, speedH * 0.011));
+// 1) painterly-grass 風格雙頻風場＋飛行高速多頻飄動噪聲
+float wWave = sin(cp.x * 3.1 - uTime * (2.8 + fly * 3.2) + cPhase);
+float wGust = 0.5 + 0.5 * sin(cp.y * 1.8 - uTime * (1.25 + fly * 1.6) + cPhase * 0.7);
+float hiRipple = sin(uTime * (11.5 + fly * 6.0) - cFlex * 9.0 + cSide * 4.2 + cPhase) * (0.022 * fly);
+float flutter = sin(uTime * (6.4 + fly * 4.5) - cFlex * 5.0 + cSide * 2.6 + cPhase) * (0.042 + min(0.11, speedH * 0.011) + fly * 0.045) + hiRipple;
 
 if (cKind < 0.5) {
-  // 主披風：永遠受夕陽高空微風向後揚起（>= 0.16 防止倒走時貼入背脊），衝刺／飛行順勢拉平
-  float lift = clamp(0.18 + fwd * 0.055 + speedH * 0.025 + uCastPulse * 0.30 + max(0.0, -uLocalVel.y) * 0.04, 0.16, 1.05);
-  float angle = lift * cFlex * 0.92;
+  // 主披風：飛行時隨速度越快越向後拉平，並加上速度感細浪噪聲
+  float lift = clamp(0.18 + fwd * 0.055 + speedH * 0.025 + uCastPulse * 0.30 + fly * 0.58 + max(0.0, -uLocalVel.y) * 0.04, 0.16, 1.42);
+  float angle = lift * cFlex * 0.96;
   float lenY = max(0.0, 0.26 - cp.y);
-  cp.y = 0.26 - lenY * cos(angle) + (wGust * 0.06 + uCastPulse * 0.08) * bend;
-  cp.z -= lenY * sin(angle) + (0.08 + wWave * 0.05 + flutter) * bend;
-  cp.x += (-uLocalVel.x * 0.045 + uBank * 0.42 + wWave * 0.055) * bend;
+  cp.y = 0.26 - lenY * cos(angle) + (wGust * 0.06 + uCastPulse * 0.08 + fly * 0.08) * bend;
+  cp.z -= lenY * sin(angle) + (0.08 + fly * 0.16 + wWave * 0.05 + flutter) * bend;
+  cp.x += (-uLocalVel.x * 0.045 + uBank * (0.42 + fly * 0.18) + wWave * (0.055 + fly * 0.03)) * bend;
 } else if (cKind < 1.5) {
-  // 腰帶飄尾：細長高柔度，對轉彎側傾與側風更靈敏
-  float drag = clamp(0.12 + speedH * 0.05 + uCastPulse * 0.28, 0.10, 0.85);
-  cp.z -= (drag * 0.45 + flutter * 1.15) * bend;
-  cp.y += drag * 0.22 * bend + wGust * 0.04 * bend;
-  cp.x += (-uLocalVel.x * 0.055 + uBank * 0.52 + sin(uTime * 4.4 - cFlex * 4.2 + cPhase) * 0.09) * bend;
+  // 腰帶飄尾：細長高柔度，飛行加速時同步向後拖直
+  float drag = clamp(0.12 + speedH * 0.05 + uCastPulse * 0.28 + fly * 0.52, 0.10, 1.25);
+  cp.z -= (drag * 0.48 + flutter * 1.15) * bend;
+  cp.y += drag * 0.24 * bend + wGust * 0.04 * bend;
+  cp.x += (-uLocalVel.x * 0.055 + uBank * 0.52 + sin(uTime * (4.4 + fly * 3.0) - cFlex * 4.2 + cPhase) * (0.09 + fly * 0.03)) * bend;
 } else {
   // 分層袍擺：溫和隨步伐與風場外展擺動，永不翻折穿腿
   vec2 radial = normalize(cp.xz + vec2(0.0001, 0.0001));
@@ -261,6 +263,7 @@ export class ShaderCloth {
   private readonly uLocalVel = { value: new Vector3() };
   private readonly uBank = { value: 0 };
   private readonly uCastPulse = { value: 0 };
+  private readonly uFlightSpeed = { value: 0 };
   private readonly uFloorWorldY = { value: -10 };
   private readonly uBackLimit = { value: 2.2 };
   private readonly uUpLocal = { value: new Vector3(0, 1.85, 0) };
@@ -274,6 +277,7 @@ export class ShaderCloth {
   private smoothVz = 0;
   private smoothBank = 0;
   private smoothPulse = 0;
+  private smoothFlight = 0;
   private smoothBackLimit = 2.2;
   private prevYaw = 0;
   private hasYaw = false;
@@ -306,6 +310,7 @@ export class ShaderCloth {
       uniforms['uLocalVel'] = this.uLocalVel;
       uniforms['uBank'] = this.uBank;
       uniforms['uCastPulse'] = this.uCastPulse;
+      uniforms['uFlightSpeed'] = this.uFlightSpeed;
       uniforms['uFloorWorldY'] = this.uFloorWorldY;
       uniforms['uBackLimit'] = this.uBackLimit;
       uniforms['uUpLocal'] = this.uUpLocal;
@@ -399,6 +404,7 @@ export class ShaderCloth {
     castOrBoost: number,
     floorWorldY = -10,
     physics: PhysicsWorld | null = null,
+    flightSpeedFactor = 0,
   ): void {
     if (dt <= 0) return;
     this.uTime.value += dt;
@@ -428,10 +434,12 @@ export class ShaderCloth {
     const targetBank = Math.max(-0.65, Math.min(0.65, -yawRate * 0.16 + localRight * 0.04));
     this.smoothBank += (targetBank - this.smoothBank) * (1 - Math.exp(-8.0 * dt));
     this.smoothPulse += (castOrBoost - this.smoothPulse) * (1 - Math.exp(-10.0 * dt));
+    this.smoothFlight += (flightSpeedFactor - this.smoothFlight) * (1 - Math.exp(-8.5 * dt));
 
     this.uLocalVel.value.set(this.smoothVx, this.smoothVy, this.smoothVz);
     this.uBank.value = this.smoothBank;
     this.uCastPulse.value = this.smoothPulse;
+    this.uFlightSpeed.value = this.smoothFlight;
     this.uFloorWorldY.value = floorWorldY;
     this.syncBodyAndWall(dt, yaw, physics);
   }
@@ -490,11 +498,13 @@ export class ShaderCloth {
     this.smoothVz = 0;
     this.smoothBank = 0;
     this.smoothPulse = 0;
+    this.smoothFlight = 0;
     this.smoothBackLimit = 2.2;
     this.hasYaw = false;
     this.uLocalVel.value.set(0, 0, 0);
     this.uBank.value = 0;
     this.uCastPulse.value = 0;
+    this.uFlightSpeed.value = 0;
     this.uBackLimit.value = 2.2;
   }
 

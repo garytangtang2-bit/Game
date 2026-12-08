@@ -1,0 +1,95 @@
+import { h } from './dom';
+import type { ReadonlyUiState } from './UiState';
+
+const KEYBIND_ROWS: readonly (readonly [string, string])[] = [
+  ['滑鼠移動', '轉動鏡頭與瞄準'],
+  ['左鍵（按住）', '連發普攻（目前元素）'],
+  ['右鍵', '施放所選元素技能'],
+  ['1–5 ／ 滾輪 ／ Q E', '切換元素技能'],
+  ['WASD', '移動／飛行方向'],
+  ['Space', '跳躍／空中起飛／上升'],
+  ['C', '飛行下降'],
+  ['Shift', '地面衝刺／飛行加速'],
+  ['F', '施放大招（儲能 100%）'],
+  ['H', '顯示／隱藏按鍵表'],
+  ['Esc', '暫停選單'],
+];
+
+/**
+ * 按鍵表 Overlay（H 鍵切換）與開局前 6 秒自動顯示嘅細版操作提示。
+ * 純 CSS opacity／transform 切換，不觸發 layout 重算。
+ */
+export class HelpOverlay {
+  readonly el: HTMLDivElement;
+  private readonly modal: HTMLDivElement;
+  private readonly introCard: HTMLDivElement;
+  private introTimer = 0;
+  private visible = false;
+
+  constructor(parent: HTMLElement) {
+    const rows = KEYBIND_ROWS.map(([key, desc]) =>
+      h('div', { class: 'help-row' }, h('kbd', { class: 'help-key' }, key), h('span', { class: 'help-desc' }, desc)),
+    );
+    this.modal = h(
+      'div',
+      { class: 'help-overlay', 'aria-hidden': 'true' },
+      h(
+        'div',
+        { class: 'help-card' },
+        h('div', { class: 'help-header' }, h('h3', { class: 'help-title' }, '操作按鍵表'), h('span', { class: 'help-close-hint' }, '按 H 關閉')),
+        h('div', { class: 'help-grid' }, ...rows),
+      ),
+    );
+    this.introCard = h(
+      'div',
+      { class: 'help-intro-toast', 'aria-hidden': 'true' },
+      h('div', { class: 'help-intro-title' }, '快速操作'),
+      h('div', { class: 'help-intro-line' }, '左鍵 普攻 · 右鍵 技能 · 1–5／滾輪 切元素'),
+      h('div', { class: 'help-intro-line' }, 'Space 跳／空中起飛 · Shift 加速 · F 大招 · H 按鍵表'),
+    );
+    this.el = h('div', { class: 'help-root' }, this.modal, this.introCard);
+    parent.append(this.el);
+  }
+
+  /** 開局進入遊玩時呼叫：自動顯示 6 秒細版提示 */
+  triggerIntroHint(): void {
+    this.introTimer = 6.0;
+    this.introCard.classList.add('show');
+    this.introCard.setAttribute('aria-hidden', 'false');
+  }
+
+  hideAll(): void {
+    this.introTimer = 0;
+    this.introCard.classList.remove('show');
+    this.introCard.setAttribute('aria-hidden', 'true');
+    this.setModalVisible(false);
+  }
+
+  update(dt: number, uiState: ReadonlyUiState, playing: boolean): void {
+    if (!playing) {
+      if (this.visible) this.setModalVisible(false);
+      if (this.introTimer > 0) {
+        this.introTimer = 0;
+        this.introCard.classList.remove('show');
+        this.introCard.setAttribute('aria-hidden', 'true');
+      }
+      return;
+    }
+    if (this.visible !== uiState.helpVisible) {
+      this.setModalVisible(uiState.helpVisible);
+    }
+    if (this.introTimer > 0) {
+      this.introTimer = Math.max(0, this.introTimer - dt);
+      if (this.introTimer === 0 || uiState.helpVisible) {
+        this.introCard.classList.remove('show');
+        this.introCard.setAttribute('aria-hidden', 'true');
+      }
+    }
+  }
+
+  private setModalVisible(show: boolean): void {
+    this.visible = show;
+    this.modal.classList.toggle('open', show);
+    this.modal.setAttribute('aria-hidden', show ? 'false' : 'true');
+  }
+}

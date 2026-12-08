@@ -16,12 +16,13 @@ export interface ScreenPoint {
   readonly y: number;
 }
 
-/** 命中事件監聽函式簽名（供 hit marker 與傷害數字訂閱） */
+/** 命中事件監聽函式簽名（供 hit marker 與傷害數字訂閱；isCrit 標記暴擊或弱點命中） */
 export type UiHitListener = (
   kind: UiHitKind,
   damage: number,
   isEnemy: boolean,
   screenPos: ScreenPoint,
+  isCrit?: boolean,
 ) => void;
 
 /** 單一技能格唯讀狀態 */
@@ -184,9 +185,9 @@ export class UiState implements ReadonlyUiState {
   }
 
   /** 由遊戲層在普攻或技能命中敵人／建築時派發命中事件 */
-  emitHit(kind: UiHitKind, damage: number, isEnemy: boolean, screenPos: ScreenPoint): void {
+  emitHit(kind: UiHitKind, damage: number, isEnemy: boolean, screenPos: ScreenPoint, isCrit = false): void {
     for (const listener of this.hitListeners) {
-      listener(kind, damage, isEnemy, screenPos);
+      listener(kind, damage, isEnemy, screenPos, isCrit);
     }
   }
 
