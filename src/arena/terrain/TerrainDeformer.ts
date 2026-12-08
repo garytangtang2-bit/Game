@@ -26,14 +26,19 @@ export class TerrainDeformer {
   private readonly matHandle: DeformableTerrainMaterialHandle;
   private readonly listeners: TerrainDeformListener[] = [];
   private readonly tmpCenter = new Vector3();
+  private readonly debugEnabled: boolean;
 
   private stampCount = 0;
   private lastStampMs = 0;
+  private lastFieldMs = 0;
   private lastColliderMs = 0;
+  private lastEjectaMs = 0;
+  private lastListenersMs = 0;
   private lastTilesRebuilt = 0;
 
   constructor(physics: PhysicsWorld, sunDir: Vector3) {
     this.group.name = 'terrainDeformer';
+    this.debugEnabled = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug');
     this.field = new TerrainField();
     setTerrainDeformationSampler((x, z) => this.field.sampleOffset(x, z));
 
@@ -78,7 +83,8 @@ export class TerrainDeformer {
       return {
         applied: false, kind, centerX: center.x, centerZ: center.z,
         radius, depth, dirX: 1, dirZ: 0, glassy: Boolean(options?.glassy),
-        tilesRebuilt: 0, fieldMs: 0, colliderMs: 0, totalMs: performance.now() - tStart,
+        tilesRebuilt: 0, tilesPending: this.collider.pendingCount, dirtyTexels: 0,
+        fieldMs: 0, colliderMs: 0, ejectaMs: 0, listenersMs: 0, totalMs: performance.now() - tStart,
       };
     }
 
@@ -115,17 +121,21 @@ export class TerrainDeformer {
       return {
         applied: false, kind, centerX: cx, centerZ: cz,
         radius: safeRadius, depth: safeDepth, dirX, dirZ, glassy,
-        tilesRebuilt: 0, fieldMs, colliderMs: 0, totalMs: performance.now() - tStart,
+        tilesRebuilt: 0, tilesPending: this.collider.pendingCount, dirtyTexels: 0,
+        fieldMs, colliderMs: 0, ejectaMs: 0, listenersMs: 0, totalMs: performance.now() - tStart,
       };
     }
 
-    // 同步重建受影響之 8×8 Rapier 碰撞圖塊
-    const colMetrics = this.collider.rebuildRegion(bounds);
+    // 衝擊當幀僅重建最近角色之最多 2 塊 Rapier 碰撞圖塊，其餘分幀於後續 update() 完成
+    const colMetrics = this.collider.rebuildRegion(bounds, cx, cz);
 
     // 依據變形後的新高度生成坑緣翻起岩片與散落稜角岩
+    const tEjecta0 = performance.now();
     this.ejecta.spawnForStamp(kind, cx, cz, safeRadius, safeDepth, dirX, dirZ, length, glassy);
+    const ejectaMs = performance.now() - tEjecta0;
 
     // 通知地磚、草地、道具與建築系統執行物理與視覺聯動
+    const tList0 = performance.now();
     this.tmpCenter.set(cx, sampleIslandHeight(cx, cz), cz);
     const event: TerrainDeformEvent = {
       kind,
@@ -139,12 +149,27 @@ export class TerrainDeformer {
       bounds,
     };
     for (const fn of this.listeners) fn(event);
+    const listenersMs = performance.now() - tList0;
 
     const totalMs = performance.now() - tStart;
     this.stampCount++;
     this.lastStampMs = totalMs;
+    this.lastFieldMs = fieldMs;
     this.lastColliderMs = colMetrics.rebuildMs;
+    this.lastEjectaMs = ejectaMs;
+    this.lastListenersMs = listenersMs;
     this.lastTilesRebuilt = colMetrics.tilesRebuilt;
+
+    if (this.debugEnabled) {
+      const fullTexels = this.field.gridSize * this.field.gridSize;
+      const pct = ((this.field.lastDirtyTexels / fullTexels) * 100).toFixed(1);
+      console.log(
+        `[TerrainDeformer] stamp(${kind}, r=${safeRadius.toFixed(1)}, d=${safeDepth.toFixed(2)}) ` +
+        `total=${totalMs.toFixed(2)}ms | field=${fieldMs.toFixed(2)}ms (${this.field.lastDirtyTexels}/${fullTexels} texels, ${pct}%) ` +
+        `| col=${colMetrics.rebuildMs.toFixed(2)}ms (${colMetrics.tilesRebuilt} rebuilt, ${colMetrics.tilesPending} queued) ` +
+        `| ejecta=${ejectaMs.toFixed(2)}ms | listeners=${listenersMs.toFixed(2)}ms`,
+      );
+    }
 
     return {
       applied: true,
@@ -157,8 +182,12 @@ export class TerrainDeformer {
       dirZ,
       glassy,
       tilesRebuilt: colMetrics.tilesRebuilt,
+      tilesPending: colMetrics.tilesPending,
+      dirtyTexels: this.field.lastDirtyTexels,
       fieldMs,
       colliderMs: colMetrics.rebuildMs,
+      ejectaMs,
+      listenersMs,
       totalMs,
     };
   }
@@ -168,6 +197,13 @@ export class TerrainDeformer {
   }
 
   update(dt: number, elapsed: number): void {
+    const colStep = this.collider.update();
+    if (colStep && this.debugEnabled) {
+      console.log(
+        `[TerrainDeformer] deferred collider: ${colStep.rebuildMs.toFixed(2)}ms ` +
+        `(${colStep.tilesRebuilt} rebuilt, ${colStep.tilesPending} pending)`,
+      );
+    }
     this.field.update(dt);
     this.ejecta.update(dt);
     this.matHandle.update(elapsed);
@@ -180,7 +216,10 @@ export class TerrainDeformer {
     this.ejecta.reset();
     this.stampCount = 0;
     this.lastStampMs = 0;
+    this.lastFieldMs = 0;
     this.lastColliderMs = 0;
+    this.lastEjectaMs = 0;
+    this.lastListenersMs = 0;
     this.lastTilesRebuilt = 0;
   }
 
@@ -191,8 +230,13 @@ export class TerrainDeformer {
       tileGrid: COLLIDER_TILE_GRID,
       stampCount: this.stampCount,
       lastStampMs: this.lastStampMs,
+      lastFieldMs: this.lastFieldMs,
       lastColliderMs: this.lastColliderMs,
+      lastEjectaMs: this.lastEjectaMs,
+      lastListenersMs: this.lastListenersMs,
       lastTilesRebuilt: this.lastTilesRebuilt,
+      pendingTiles: this.collider.pendingCount,
+      lastDirtyTexels: this.field.lastDirtyTexels,
       activeSlabs: this.ejecta.activeSlabs,
       activeRocks: this.ejecta.activeRocks,
       extraDrawCalls: this.ejecta.drawCalls,

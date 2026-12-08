@@ -11,12 +11,20 @@ import type { TerrainDeformer } from './terrain/TerrainDeformer';
 import type { TerrainDeformerStats, TerrainStampKind, TerrainStampResult } from './terrain/types';
 import type { ArenaTuning } from './tuning';
 
+/** 各類地形印記於 debugCrater 省略半徑／深度時之預設規格 */
+const DEBUG_STAMP_DEFAULTS: Record<TerrainStampKind, { readonly radius: number; readonly depth: number }> = {
+  crater: { radius: 6.0, depth: 2.5 },
+  scorch: { radius: 3.6, depth: 0.3 },
+  trench: { radius: 1.9, depth: 0.4 },
+  fissure: { radius: 2.4, depth: 1.8 },
+};
+
 export type DebugCraterFn = (
   x?: number,
   z?: number,
+  kind?: TerrainStampKind,
   radius?: number,
   depth?: number,
-  kind?: TerrainStampKind,
   dirX?: number,
   dirZ?: number,
   glassy?: boolean,
@@ -97,16 +105,19 @@ export class ArenaLevel {
     this.debugCraterFn = (
       x = 0,
       z = 2,
-      radius = 6.0,
-      depth = 2.5,
       kind: TerrainStampKind = 'crater',
+      radius?: number,
+      depth?: number,
       dirX = 0,
       dirZ = -1,
       glassy = false,
     ): TerrainStampResult => {
+      const defaults = DEBUG_STAMP_DEFAULTS[kind];
+      const finalR = radius ?? defaults.radius;
+      const finalD = depth ?? defaults.depth;
       this.tmpDebugPos.set(x, sampleIslandHeight(x, z), z);
       this.tmpDebugDir.set(dirX, 0, dirZ);
-      return this.terrain.deformer.stamp(kind, this.tmpDebugPos, radius, depth, this.tmpDebugDir, { glassy });
+      return this.terrain.deformer.stamp(kind, this.tmpDebugPos, finalR, finalD, this.tmpDebugDir, { glassy });
     };
     if (this.debugEnabled) {
       this.attachDebugHandles();

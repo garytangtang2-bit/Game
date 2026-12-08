@@ -15,13 +15,13 @@ interface EjectaSlot {
   ultTint: number;
 }
 
-/** 固定種子 LCG（確保同落點產生穩定可重現的岩片與碎石佈局） */
-function makeRng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
+/** 固定種子 LCG 單步推進（無閉包配置，確保同落點產生穩定可重現佈局） */
+function nextRng(state: number): number {
+  return (Math.imul(state, 1664525) + 1013904223) >>> 0;
+}
+
+function isInsideIslandSafe(x: number, z: number): boolean {
+  return x * x + z * z < (islandEdgeRadius(Math.atan2(z, x)) - 1.6) ** 2;
 }
 
 /**
@@ -282,9 +282,9 @@ export class CraterEjecta {
     length: number,
     glassy: boolean,
   ): void {
-    const rand = makeRng(((cx * 73856093) ^ (cz * 19349663) ^ (radius * 83492791)) >>> 0);
+    let rngState = ((cx * 73856093) ^ (cz * 19349663) ^ (radius * 83492791)) >>> 0;
+    const INV_U32 = 1 / 4294967296;
     const ultTint = glassy ? 1.0 : 0.0;
-    const isInside = (x: number, z: number): boolean => Math.hypot(x, z) < islandEdgeRadius(Math.atan2(z, x)) - 1.6;
     let addedSlab = false;
     let addedRock = false;
 
@@ -292,36 +292,45 @@ export class CraterEjecta {
       const slabN = Math.max(10, Math.min(20, Math.round(radius * 2.2)));
       const sizeMul = Math.max(0.65, Math.min(1.5, depth * 0.42));
       for (let i = 0; i < slabN; i++) {
-        const ang = (i / slabN) * Math.PI * 2 + (rand() - 0.5) * 0.26;
-        const r = radius * (0.94 + rand() * 0.26);
+        rngState = nextRng(rngState); const r0 = rngState * INV_U32;
+        rngState = nextRng(rngState); const r1 = rngState * INV_U32;
+        const ang = (i / slabN) * Math.PI * 2 + (r0 - 0.5) * 0.26;
+        const r = radius * (0.94 + r1 * 0.26);
         const x = cx + Math.cos(ang) * r;
         const z = cz + Math.sin(ang) * r;
-        if (!isInside(x, z)) continue;
+        if (!isInsideIslandSafe(x, z)) continue;
         const y = sampleIslandHeight(x, z) - 0.24 * sizeMul;
-        // 岩片面朝坑心、向外傾斜掀翻（meteor-strike 技法）
         const yaw = Math.atan2(cx - x, cz - z);
-        const tilt = 0.42 + rand() * 0.42;
-        this.tmpEuler.set(-tilt, yaw, (rand() - 0.5) * 0.25, 'YXZ');
+        rngState = nextRng(rngState); const tilt = 0.42 + (rngState * INV_U32) * 0.42;
+        rngState = nextRng(rngState); const roll = (rngState * INV_U32 - 0.5) * 0.25;
+        this.tmpEuler.set(-tilt, yaw, roll, 'YXZ');
         this.tmpQuat.setFromEuler(this.tmpEuler);
-        const sx = (0.72 + rand() * 0.65) * sizeMul;
-        const sy = (0.68 + rand() * 0.78) * sizeMul;
-        const sz = (0.65 + rand() * 0.55) * sizeMul;
-        this.pushSlab(x, y, z, this.tmpQuat, sx, sy, sz, 0.95, ultTint, 0.72 + rand() * 0.45);
+        rngState = nextRng(rngState); const sx = (0.72 + (rngState * INV_U32) * 0.65) * sizeMul;
+        rngState = nextRng(rngState); const sy = (0.68 + (rngState * INV_U32) * 0.78) * sizeMul;
+        rngState = nextRng(rngState); const sz = (0.65 + (rngState * INV_U32) * 0.55) * sizeMul;
+        rngState = nextRng(rngState); const shade = 0.72 + (rngState * INV_U32) * 0.45;
+        this.pushSlab(x, y, z, this.tmpQuat, sx, sy, sz, 0.95, ultTint, shade);
         addedSlab = true;
       }
       const rockN = Math.max(14, Math.min(28, Math.round(radius * 3.1)));
+      const depthScale = Math.min(1.3, 0.75 + depth * 0.16);
       for (let i = 0; i < rockN; i++) {
-        const ang = rand() * Math.PI * 2;
-        const r = radius * (0.85 + rand() * 0.95);
+        rngState = nextRng(rngState); const ang = (rngState * INV_U32) * Math.PI * 2;
+        rngState = nextRng(rngState); const r = radius * (0.85 + (rngState * INV_U32) * 0.95);
         const x = cx + Math.cos(ang) * r;
         const z = cz + Math.sin(ang) * r;
-        if (!isInside(x, z)) continue;
+        if (!isInsideIslandSafe(x, z)) continue;
         const y = sampleIslandHeight(x, z);
         sampleTerrainNormal(x, z, this.tmpNorm);
         this.tmpTilt.setFromUnitVectors(this.upAxis, this.tmpNorm);
-        this.tmpQuat.setFromAxisAngle(this.upAxis, rand() * Math.PI * 2).premultiply(this.tmpTilt);
-        const s = (0.38 + rand() * 0.85) * Math.min(1.3, 0.75 + depth * 0.16);
-        this.pushRock(x, y - 0.05 * s, z, this.tmpQuat, s * (0.85 + rand() * 0.4), s * (0.65 + rand() * 0.45), s * (0.85 + rand() * 0.4), r < radius * 1.25 ? 0.75 : 0.2, ultTint, 0.75 + rand() * 0.45);
+        rngState = nextRng(rngState);
+        this.tmpQuat.setFromAxisAngle(this.upAxis, (rngState * INV_U32) * Math.PI * 2).premultiply(this.tmpTilt);
+        rngState = nextRng(rngState); const s = (0.38 + (rngState * INV_U32) * 0.85) * depthScale;
+        rngState = nextRng(rngState); const sx = s * (0.85 + (rngState * INV_U32) * 0.4);
+        rngState = nextRng(rngState); const sy = s * (0.65 + (rngState * INV_U32) * 0.45);
+        rngState = nextRng(rngState); const sz = s * (0.85 + (rngState * INV_U32) * 0.4);
+        rngState = nextRng(rngState); const shade = 0.75 + (rngState * INV_U32) * 0.45;
+        this.pushRock(x, y - 0.05 * s, z, this.tmpQuat, sx, sy, sz, r < radius * 1.25 ? 0.75 : 0.2, ultTint, shade);
         addedRock = true;
       }
     } else if (kind === 'fissure') {
@@ -331,31 +340,37 @@ export class CraterEjecta {
       for (let i = 0; i < pairs; i++) {
         const along = ((i + 0.5) / pairs - 0.5) * length;
         const side = i % 2 === 0 ? 1 : -1;
-        const off = side * (radius * (0.62 + rand() * 0.45));
+        rngState = nextRng(rngState);
+        const off = side * (radius * (0.62 + (rngState * INV_U32) * 0.45));
         const x = cx + dirX * along + perpX * off;
         const z = cz + dirZ * along + perpZ * off;
-        if (!isInside(x, z)) continue;
+        if (!isInsideIslandSafe(x, z)) continue;
         const y = sampleIslandHeight(x, z) - 0.16;
         const yaw = Math.atan2(-perpX * side, -perpZ * side);
-        this.tmpEuler.set(-(0.48 + rand() * 0.35), yaw, (rand() - 0.5) * 0.25, 'YXZ');
+        rngState = nextRng(rngState); const tilt = 0.48 + (rngState * INV_U32) * 0.35;
+        rngState = nextRng(rngState); const roll = (rngState * INV_U32 - 0.5) * 0.25;
+        this.tmpEuler.set(-tilt, yaw, roll, 'YXZ');
         this.tmpQuat.setFromEuler(this.tmpEuler);
-        const sc = 0.55 + rand() * 0.45;
-        this.pushSlab(x, y, z, this.tmpQuat, sc * 0.9, sc * 0.85, sc * 0.75, 1.0, ultTint, 0.7 + rand() * 0.4);
+        rngState = nextRng(rngState); const sc = 0.55 + (rngState * INV_U32) * 0.45;
+        rngState = nextRng(rngState); const shade = 0.7 + (rngState * INV_U32) * 0.4;
+        this.pushSlab(x, y, z, this.tmpQuat, sc * 0.9, sc * 0.85, sc * 0.75, 1.0, ultTint, shade);
         addedSlab = true;
       }
     } else {
       // scorch 與 trench：點綴少量翻出的焦石與稜角碎岩
       const rockN = kind === 'scorch' ? 7 : 5;
       for (let i = 0; i < rockN; i++) {
-        const ang = rand() * Math.PI * 2;
-        const r = radius * (0.75 + rand() * 0.65);
+        rngState = nextRng(rngState); const ang = (rngState * INV_U32) * Math.PI * 2;
+        rngState = nextRng(rngState); const r = radius * (0.75 + (rngState * INV_U32) * 0.65);
         const x = cx + Math.cos(ang) * r;
         const z = cz + Math.sin(ang) * r;
-        if (!isInside(x, z)) continue;
+        if (!isInsideIslandSafe(x, z)) continue;
         const y = sampleIslandHeight(x, z);
-        this.tmpQuat.setFromAxisAngle(this.upAxis, rand() * Math.PI * 2);
-        const s = 0.32 + rand() * 0.48;
-        this.pushRock(x, y - 0.04, z, this.tmpQuat, s, s * 0.75, s, kind === 'scorch' ? 0.65 : 0.0, ultTint, 0.72 + rand() * 0.4);
+        rngState = nextRng(rngState);
+        this.tmpQuat.setFromAxisAngle(this.upAxis, (rngState * INV_U32) * Math.PI * 2);
+        rngState = nextRng(rngState); const s = 0.32 + (rngState * INV_U32) * 0.48;
+        rngState = nextRng(rngState); const shade = 0.72 + (rngState * INV_U32) * 0.4;
+        this.pushRock(x, y - 0.04, z, this.tmpQuat, s, s * 0.75, s, kind === 'scorch' ? 0.65 : 0.0, ultTint, shade);
         addedRock = true;
       }
     }

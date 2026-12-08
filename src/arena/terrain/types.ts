@@ -19,7 +19,7 @@ export interface TerrainBoundsXZ {
   readonly maxZ: number;
 }
 
-/** 單次地形變形回傳資訊（含實測 CPU 耗時與重建碰撞圖塊數） */
+/** 單次地形變形回傳資訊（含實測 CPU 細項耗時、局部上傳像元數與分幀碰撞圖塊數） */
 export interface TerrainStampResult {
   readonly applied: boolean;
   readonly kind: TerrainStampKind;
@@ -31,8 +31,12 @@ export interface TerrainStampResult {
   readonly dirZ: number;
   readonly glassy: boolean;
   readonly tilesRebuilt: number;
+  readonly tilesPending: number;
+  readonly dirtyTexels: number;
   readonly fieldMs: number;
   readonly colliderMs: number;
+  readonly ejectaMs: number;
+  readonly listenersMs: number;
   readonly totalMs: number;
 }
 
@@ -56,8 +60,13 @@ export interface TerrainDeformerStats {
   readonly tileGrid: number;
   readonly stampCount: number;
   readonly lastStampMs: number;
+  readonly lastFieldMs: number;
   readonly lastColliderMs: number;
+  readonly lastEjectaMs: number;
+  readonly lastListenersMs: number;
   readonly lastTilesRebuilt: number;
+  readonly pendingTiles: number;
+  readonly lastDirtyTexels: number;
   readonly activeSlabs: number;
   readonly activeRocks: number;
   readonly extraDrawCalls: number;
