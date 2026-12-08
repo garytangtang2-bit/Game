@@ -34,11 +34,11 @@ import kit
 ARM_BONES = ('upperarm', 'lowerarm', 'hand', 'thumb', 'index', 'middle', 'ring', 'pinky')
 HEAD_BONES = ('Head', 'neck')
 
-SHORTS_OFFSET = 0.005     # 打底褲離皮膚（m）
+SHORTS_OFFSET = 0.005     # 打底長褲離皮膚（m）
 BODICE_OFFSET = 0.0075    # 中衣離皮膚（m）；比打底褲外 2.5 mm，兩者重疊處不會 z-fighting
 SKIRT_CLEAR = 0.010       # 內裙離身體外輪廓的最小距離（m）；比中衣再外 2.5 mm
-HEM_Z = 0.036             # 內裙（白）下緣高度；驗收 0.02–0.04
-PETTI_Z = 0.0235          # 襯裙邊下緣高度：比白裙低 1.25 cm（驗收 1–1.5 cm）
+HEM_Z = 0.095             # 內裙（白）下緣高度：對齊設定圖腳眼（z 0.09–0.10），完整露出白靴
+PETTI_Z = 0.082           # 襯裙邊下緣高度：比白裙低 1.3 cm（第 068 項淡青襯邊，在靴口上方）
 PETTI_IN = 0.004          # 襯裙比白裙內縮 4 mm（藏在裙內，只露出下緣一圈）
 N_THETA = 128             # 內裙圓周分段（32 道直褶 × 每褶 4 段，保證幾何直褶清晰可見）
 N_ROWS = 25               # 內裙高度分段（24 列四邊形 × 128 段 = 6,144 tris）
@@ -46,11 +46,10 @@ PLEATS = 32               # 直褶數（約 32 道）
 PLEAT_TOP = 0.003         # 褶深（腰／裙頭附近）：3 mm
 PLEAT_BOT = 0.0075        # 褶深（下襬）：約 7.5–8 mm
 
-# 設定圖正面實測的內裙橢圓基準半軸（未含向外凸出的直褶深度）：
-# 裙頭 (z=1.06) 貼近纖腰，向下平順 A 字展開，避免腰封處突然出現水平階梯；
-# 加上 3→7.5 mm 直褶峰後，半闊精準落於驗收中值（0.95: 0.156, 0.60: 0.209, 0.30: 0.236, 0.05: 0.260；總深 0.05: 0.400）
-A_KNOTS = [(0.02, 0.254), (0.05, 0.252), (0.30, 0.228), (0.60, 0.204), (0.95, 0.152), (1.06, 0.118), (1.12, 0.112)]
-B_KNOTS = [(0.02, 0.194), (0.05, 0.192), (0.30, 0.178), (0.60, 0.160), (0.95, 0.134), (1.06, 0.096), (1.12, 0.090)]
+# 設定圖實測的內裙橢圓基準半軸（未含向外凸出的直褶深度）：
+# 依新下襬高度 HEM_Z = 0.095 重新縮放，並略收左右半闊約 1 cm 令外紗波浪疊加後正／背剪影貼合設定圖
+A_KNOTS = [(0.06, 0.246), (0.095, 0.242), (0.30, 0.220), (0.60, 0.194), (0.95, 0.146), (1.06, 0.118), (1.12, 0.112)]
+B_KNOTS = [(0.06, 0.192), (0.095, 0.188), (0.30, 0.176), (0.60, 0.160), (0.95, 0.134), (1.06, 0.096), (1.12, 0.090)]
 _A_INTERP = PchipInterpolator([k[0] for k in A_KNOTS], [k[1] for k in A_KNOTS])
 _B_INTERP = PchipInterpolator([k[0] for k in B_KNOTS], [k[1] for k in B_KNOTS])
 
@@ -321,7 +320,7 @@ class SkirtShape:
         cy_const = 0.55 * cy_torso + 0.45 * cy_ankle
         sh.cy_hem = cy_const
         sh.dz = 0.01
-        sh.zs = np.round(np.arange(0.02, 1.20001, sh.dz), 3)
+        sh.zs = np.round(np.arange(0.06, 1.20001, sh.dz), 3)
         sh.cy = np.full(len(sh.zs), cy_const)
         # 身體包絡線：射線求身體外輪廓，再對每一高度截面取 2D 凸包（消除腿間與後背凹槽）
         nth = 96
@@ -337,7 +336,7 @@ class SkirtShape:
             env[iz] = _convex_ring(raw, sh.th)
         # 設定圖橢圓目標（由 z_top 連續平滑展開至下襬，不突然截斷）
         Z, TH = np.meshgrid(sh.zs, sh.th, indexing='ij')
-        zc = np.clip(Z, 0.02, 1.10)
+        zc = np.clip(Z, 0.06, 1.12)
         a, b = _A_INTERP(zc), _B_INTERP(zc)
         r_ell = a * b / np.sqrt((b * np.sin(TH)) ** 2 + (a * np.cos(TH)) ** 2)
         R = np.maximum(env + SKIRT_CLEAR, r_ell)
@@ -422,7 +421,7 @@ def build_inner_skirt(body: bpy.types.Object, shape: SkirtShape | None = None) -
         return out
 
     P1, uv1 = block(np.linspace(z_top, HEM_Z, N_ROWS), 1.0, 0.0)
-    rows_p = np.array([0.085, HEM_Z, PETTI_Z])
+    rows_p = np.array([0.140, HEM_Z, PETTI_Z])
     P2, uv2 = block(rows_p, 0.35, PETTI_IN)
     f1 = ring_faces(N_ROWS, 0)
     f2 = ring_faces(len(rows_p), len(P1))
@@ -446,10 +445,10 @@ def _decimate_to(obj: bpy.types.Object, target_tris: int) -> None:
         p.use_smooth = True
 
 
-def _body_shell(body: bpy.types.Object, name: str, face_ok, offset: float, target_tris: int,
+def _body_shell(body: bpy.types.Object, name: str, face_ok, offset, target_tris: int,
                 min_gap: float) -> tuple[bpy.types.Object, np.ndarray]:
     """
-    取身體的一部分面（face_ok(頂點索引, 頂點座標) 為真者），沿頂點法線外擴 offset，
+    取身體的一部分面（face_ok(頂點索引, 頂點座標) 為真者），沿頂點法線外擴 offset（純量或函數 offset(P_used)），
     平滑撐開量後減面到 target_tris，最後保證離身體 ≥ min_gap（減面會讓凸面內縮幾毫米）。
     回傳 (物件, 每個新頂點最接近的身體頂點索引)；索引只作權重轉移的起點，精確權重請用 rigging.transfer。
     """
@@ -462,7 +461,8 @@ def _body_shell(body: bpy.types.Object, name: str, face_ok, offset: float, targe
     used = sorted({v for f in faces for v in f})
     remap = {o: k for k, o in enumerate(used)}
     F = [[remap[v] for v in f] for f in faces]
-    off = attire._smooth_field(np.full((len(used), 1), offset), F, len(used), 2)[:, 0]
+    raw_off = offset(P[used]) if callable(offset) else np.full(len(used), float(offset))
+    off = attire._smooth_field(np.asarray(raw_off, dtype=np.float64)[:, None], F, len(used), 2)[:, 0]
     Q = P[used] + N[used] * off[:, None]
     # UV 沿用身體 UV（布紋貼圖用三平面投影，不依賴它）
     uv_all = np.zeros(len(me.loops) * 2, np.float32)
@@ -587,20 +587,26 @@ def build_under_bodice(body: bpy.types.Object, shape: SkirtShape | None = None,
 
 
 def build_undershorts(body: bpy.types.Object, shape: SkirtShape | None = None,
-                      target_tris: int = 1500) -> tuple[bpy.types.Object, np.ndarray]:
+                      target_tris: int = 1400) -> tuple[bpy.types.Object, np.ndarray]:
     """
-    低面數打底褲（殼）：腳踝上 (z > 0.12) 到裙頭下 3 cm，全白布。
-    即使跑步時大腿膝蓋穿出內裙，露出來的也是白布而不是皮膚。
+    白長褲（殼）：由腳眼（z ≈ 0.070，蓋住或接入靴口）到大腿根／臀下（z ≈ 0.86），
+    完全被裙與腰封遮蔽的骨盆上方不留多餘面，節省面數同時保證靴與內裙之間露出自然白色褲腳、
+    且跑步抬腿時露出白布而非皮膚。
     """
     shape = shape or SkirtShape.from_body(body)
     arm_w = group_weight(body, ARM_BONES)
     head_w = group_weight(body, HEAD_BONES)
-    z_hi = shape.z_top - 0.03
+    z_hi = min(shape.z_top - 0.18, 0.88)
 
     def ok(f: list[int], P: np.ndarray) -> bool:
         if (arm_w[f] >= 0.45).any() or (head_w[f] >= 0.5).any():
             return False
         c = P[f].mean(0)
-        return 0.12 < c[2] < z_hi and abs(c[0]) < 0.30
+        return 0.070 < c[2] < z_hi and abs(c[0]) < 0.30
 
-    return _body_shell(body, 'Undershorts', ok, SHORTS_OFFSET, target_tris, SHORTS_OFFSET * 0.6)
+    def offset_fn(Q: np.ndarray) -> np.ndarray:
+        # 腳眼處褲腳微鬆 3.5 mm（約 8.5 mm 離皮膚），乾淨蓋住靴口不 z-fighting；小腿以上回歸 5 mm
+        cuff = kit.smoothstep(0.16, 0.10, Q[:, 2]) * kit.smoothstep(0.068, 0.082, Q[:, 2])
+        return SHORTS_OFFSET + 0.0035 * cuff
+
+    return _body_shell(body, 'Undershorts', ok, offset_fn, target_tris, SHORTS_OFFSET * 0.6)

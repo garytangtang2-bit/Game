@@ -57,8 +57,8 @@ function countTriangles(doc) {
   return n;
 }
 
-// 臉、眼與頭髮是視線焦點：Hair 的細絲 alpha 邊緣在 ETC1S 下會出現 4×4 區塊鋸齒與黑框，改用 UASTC，並將圖集縮至 1024² 以兼顧 M1 8GB 記憶體
-const HQ_MATERIALS = new Set(['Skin', 'Eye', 'Hair']);
+// 臉、眼、頭髮與外紗是視線焦點：Hair 與 Gauze 的細絲／4–5mm 幼金邊與透明通道在 ETC1S 下容易糊化或出現 4×4 色塊，改用 UASTC
+const HQ_MATERIALS = new Set(['Skin', 'Eye', 'Hair', 'Gauze']);
 /** 需縮放至指定最大邊長的材質貼圖（省 M1 統一記憶體與 GLB 體積，同時 2048→1024 兼作 2× 超取樣抗鋸齒） */
 const MAX_TEX_SIZE = new Map([['Hair', 1024], ['HairScalp', 1024]]);
 
@@ -184,7 +184,7 @@ async function buildBlenderModel(mdl, io) {
  * （gltf-transform 對蒙皮網格會把量化縮放寫進反綁定矩陣，蒙皮結果不變）。
  */
 /** 由執行期彈簧骨驅動的骨頭名稱 */
-const SPRING_BONE = /^(skirt|sleeve|hair)_/;
+const SPRING_BONE = /^(skirt|gauze|sleeve|hair)_/;
 
 async function buildCharacter(name, io) {
   const dir = join(BLENDER, name);

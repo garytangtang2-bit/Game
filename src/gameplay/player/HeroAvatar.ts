@@ -218,8 +218,26 @@ function tuneMaterial(
   upgradedMats: Map<MeshStandardMaterial, MeshPhysicalMaterial>,
   softEdgePasses: Array<{ parent: Object3D; mesh: SkinnedMesh }>,
 ): void {
-  if (m.name.startsWith('Robe')) liningPatch(m);
-  else if (m.name === 'Skin') skinPatch(m);
+  if (m.name === 'InnerSkirt') {
+    // 內裙（含襯裙邊、中衣、白長褲）：不透明雙面，先寫滿深度緩衝供外紗 Early-Z 剔除，並正常投射陰影
+    m.transparent = false;
+    m.depthWrite = true;
+    m.side = DoubleSide;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.renderOrder = 0;
+  } else if (m.name === 'Gauze') {
+    // 外層半透明白紗（上身廣袖＋三層斜尖紗擺）：不寫深度、不投硬影，掛薄紗 Fresnel 與背光暖透修補
+    m.transparent = true;
+    m.depthWrite = false;
+    m.depthTest = true;
+    m.side = DoubleSide;
+    m.alphaTest = 0.01;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    mesh.renderOrder = 1;
+    gauzePatch(m);
+  } else if (m.name === 'Skin') skinPatch(m);
   else if (m.name === 'Hair') {
     // 髮片主 pass：以 alphaTest + depthWrite 繪製核心不透明區域，徹底杜絕多層髮片排序閃爍
     m.transparent = false;
@@ -250,7 +268,8 @@ function tuneMaterial(
       softMesh.castShadow = false;
       softMesh.receiveShadow = true;
       softMesh.frustumCulled = false;
-      softMesh.renderOrder = 1;
+      // 排在 Gauze（renderOrder=1）之後、Lash（renderOrder=3）之前，確保覆蓋於外紗外的髮尾柔邊不被紗遮錯
+      softMesh.renderOrder = 2;
       softEdgePasses.push({ parent: mesh.parent, mesh: softMesh });
     }
     hairPatch(m, false);
@@ -306,7 +325,7 @@ function tuneMaterial(
     m.alphaTest = 0.02;
     m.side = DoubleSide;
     mesh.castShadow = false;
-    mesh.renderOrder = 2;
+    mesh.renderOrder = 3;
   } else if (m.name === 'Eye') {
     // 眼球角膜高光（眼神光）：升級為 MeshPhysicalMaterial，加清漆層模擬淚膜與角膜折射高光
     let phys = upgradedMats.get(m);
@@ -449,26 +468,42 @@ function skinPatch(m: MeshStandardMaterial): void {
   }, 'hero-skin');
 }
 
-/** 袍內裏顏色：淺緋（藕荷粉）——背面原本會沿用外層的水墨貼圖，看起來像布料是透的 */
-const LINING = new Color(0.80, 0.58, 0.56);
+/** CSM／平行光陰影取樣字串，供薄紗陰影底限修補比對 */
+const DIR_SHADOW_CALL =
+  'getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] )';
 
 /**
- * 外袍是單層布面（雙面渲染），背面改畫內裏：
- * 深色緣邊（滾邊會包過布邊到內側）保留原色，其餘換成內裏色，並略壓暗（內側多半背光）。
+ * 外層半透明薄紗著色器修補（不使用 MeshPhysicalMaterial.transmission，經 addShaderPatch 保留 CSM）：
+ *  1. Fresnel 掠射角加厚 alpha：正視通透見膚與內裙，掠射角浮現輕紗層次（金邊原 alpha≈0.96 幾乎不變）。
+ *  2. 背光微弱暖色透射：白紗背光時透出柔暖散射光，避免發灰死暗；金屬金邊不透光。
+ *  3. 陰影係數底限 0.45：雙面輕紗接受 CSM 陰影時不致發黑。
  */
-function liningPatch(m: MeshStandardMaterial): void {
+function gauzePatch(m: MeshStandardMaterial): void {
+  const chunk = ShaderChunk.lights_physical_pars_fragment;
+  if (!chunk.includes(DIFFUSE_LINE)) {
+    console.warn('three.js 光照區塊已變動，略過外紗透光修補');
+    return;
+  }
+  const patchedLights = chunk.replace(
+    DIFFUSE_LINE,
+    `float gauzeBackNL = saturate( -dot( geometryNormal, directLight.direction ) );
+    float gauzeViewTrans = pow( saturate( dot( geometryViewDir, -directLight.direction ) ), 2.0 );
+    vec3 gauzeTrans = vec3( 1.0, 0.95, 0.88 ) * ( 0.28 * gauzeBackNL + 0.22 * gauzeViewTrans ) * ( 1.0 - material.metalness );
+    reflectedLight.directDiffuse += ( irradiance + gauzeTrans * directLight.color ) * diffuseBRDF * ( 1.0 - F );`,
+  );
   addShaderPatch(m, (shader) => {
-    shader.uniforms.uLining = { value: LINING };
-    shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform vec3 uLining;\nvoid main() {')
+    let fs = shader.fragmentShader
+      .replace('#include <lights_physical_pars_fragment>', patchedLights)
       .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-        if (!gl_FrontFacing) {
-          float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-          float keepBand = 1.0 - smoothstep(0.03, 0.07, lum);
-          diffuseColor.rgb = mix(uLining * (0.92 + 0.08 * lum), diffuseColor.rgb, keepBand);
-        }`,
+        '#include <opaque_fragment>',
+        `float gauzeNdotV = abs( dot( normalize( normal ), normalize( vViewPosition ) ) );
+        diffuseColor.a = clamp( diffuseColor.a + ( 1.0 - diffuseColor.a ) * pow( 1.0 - gauzeNdotV, 2.2 ) * 0.42, 0.0, 0.96 );
+        #include <opaque_fragment>`,
       );
-  }, 'hero-lining');
+    // 陰影係數抬高至底限 0.45（CSM 與一般平行光路徑共用同一段 getShadow 呼叫）
+    if (fs.includes(DIR_SHADOW_CALL)) {
+      fs = fs.replaceAll(DIR_SHADOW_CALL, `mix( 0.45, 1.0, ${DIR_SHADOW_CALL} )`);
+    }
+    shader.fragmentShader = fs;
+  }, 'hero-gauze');
 }

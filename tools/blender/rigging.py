@@ -439,6 +439,218 @@ def nearest_weights(src_P: np.ndarray, src_W: Weights, dst_P: np.ndarray) -> Wei
     return [dict(src_W[i]) for i in idx]
 
 
+OUTFIT_SKIRT_Z = [0.96, 0.74, 0.52, 0.30, 0.09]
+# 新內裙＋外紗共用 10 條裙鏈：每 36° 一條（±18°, ±54°, ±90°, ±126°, ±162°），避開 0° 前中開襟線
+OUTFIT_SKIRT_ANGLES = [18.0, 54.0, 90.0, 126.0, 162.0, -162.0, -126.0, -90.0, -54.0, -18.0]
+OUTFIT_SKIRT_STEP = 36.0
+
+
+def add_outfit_chains(arm: bpy.types.Object, shape, gauze_res) -> dict[str, dict]:
+    """
+    建立 R4a-2 新衣物彈簧鏈骨：
+      - 內裙＋外紗擺共用：10 條 × 4 節（skirt_0..9，父骨 pelvis），角度 ±18°, ±54°, ±90°, ±126°, ±162°
+      - 外紗兩側最長斜尖：2 條 × 3 節（gauze_tip_l / gauze_tip_r，父骨 pelvis）
+      - 闊袖：左右各 1 條 × 3 節（sleeve_l / sleeve_r，父骨 lowerarm_l/r，由手臂軸向下偏外 3 cm 起）
+    """
+    chains: dict[str, dict] = {}
+    P_g = np.array([v.co for v in gauze_res.obj.data.vertices], dtype=np.float64)
+    vlayer = gauze_res.vert_layer
+    pattern = gauze_res.pattern
+    cy = float(shape.center(0.5))
+
+    # 1) 10 條 × 4 節共用裙鏈（貼著內裙外包絡再外偏 1.5 cm，位於內裙與外紗中層之間）
+    for k, ang in enumerate(OUTFIT_SKIRT_ANGLES):
+        th = math.radians(ang)
+        J = np.array([
+            shape.outer_point(z, th) + shape.normal_h(z, th) * 0.015
+            for z in OUTFIT_SKIRT_Z
+        ], dtype=np.float64)
+        chains[f'skirt_{k}'] = {'joints': J, 'parent': 'pelvis', 'angle': ang, 'cy': cy}
+
+    # 2) 2 條 × 3 節外紗兩側最長斜尖鏈（由最長層 layer 1 兩側尖欄實測座標取樣）
+    ly1 = gauze_res.meta['layers'][0]
+    s1, nr1, nc1, tip_c1 = int(ly1['start']), int(ly1['nr']), int(ly1['nc']), int(ly1['tip_c'])
+    P_ly1 = P_g[s1:s1 + nr1 * nc1].reshape(nr1, nc1, 3)
+    for side, col in (('l', tip_c1), ('r', nc1 - 1 - tip_c1)):
+        col_pts = P_ly1[:, col, :]
+        z_top_tip = min(0.72, float(col_pts[0, 2]) - 0.12)
+        z_bot_tip = float(col_pts[-1, 2])
+        zs_tip = np.linspace(z_top_tip, z_bot_tip, 4)
+        # col_pts 的 z 由上往下遞減，用 -z 做線性內插
+        z_neg = -col_pts[:, 2]
+        J = np.column_stack([
+            np.interp(-zs_tip, z_neg, col_pts[:, 0]),
+            np.interp(-zs_tip, z_neg, col_pts[:, 1]),
+            zs_tip,
+        ])
+        chains[f'gauze_tip_{side}'] = {'joints': J, 'parent': 'pelvis', 'side': side}
+
+    # 3) 左右闊袖各 1 條 × 3 節（根部由 lowerarm 軸向下偏外約 3 cm 起，垂至袖底最低點）
+    bones = {b.name: b for b in arm.data.bones}
+    upper_m = vlayer == 0
+    for side, sx in (('l', 1.0), ('r', -1.0)):
+        la = bones[f'lowerarm_{side}']
+        la_head = np.asarray(la.head_local, dtype=np.float64)
+        la_tail = np.asarray(la.tail_local, dtype=np.float64)
+        # 手臂軸（靠近肘下 25% 處）向下 3 cm、向外 3 cm
+        root = la_head + 0.25 * (la_tail - la_head) + np.array([0.03 * sx, 0.0, -0.03], dtype=np.float64)
+        sl = upper_m & (pattern[:, 0] * sx > 0.28)
+        low = P_g[sl][int(np.argmin(P_g[sl][:, 2]))]
+        J = np.array([root + (low - root) * t for t in (0.0, 0.35, 0.70, 1.0)], dtype=np.float64)
+        chains[f'sleeve_{side}'] = {'joints': J, 'parent': f'lowerarm_{side}', 'side': side}
+
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode='EDIT')
+    eb = arm.data.edit_bones
+    for name, c in chains.items():
+        J = c['joints']
+        names = []
+        parent = eb[c['parent']]
+        for i in range(len(J) - 1):
+            b = eb.new(f'{name}_{i + 1:02d}')
+            b.head = Vector(J[i])
+            b.tail = Vector(J[i + 1])
+            b.roll = 0.0
+            b.parent = parent
+            b.use_connect = i > 0
+            parent = b
+            names.append(b.name)
+        c['bones'] = names
+    bpy.ops.object.mode_set(mode='OBJECT')
+    return chains
+
+
+def _skirt_chain_ring_weights(p: np.ndarray, cy: float, skirt_chains: list[dict], allow_wrap_front: bool) -> dict[str, float]:
+    """
+    將點 p 分配至 10 條共用裙鏈：
+      - allow_wrap_front=True（內裙）：全 360° 環狀線性內插；
+      - allow_wrap_front=False（外紗擺）：嚴禁跨越 0° 前中開襟線混合（後中 ±180° 仍無縫連續）。
+    """
+    x, y, z = float(p[0]), float(p[1]), float(p[2])
+    phi = math.degrees(math.atan2(x, -(y - cy))) % 360.0   # 0°=正前、180°=正後、360°=正前右緣
+    # 按 phi 遞增排序：[18, 54, 90, 126, 162, 198, 234, 270, 306, 342]
+    ordered = sorted(skirt_chains, key=lambda c: c['angle'] % 360.0)
+    phis = [c['angle'] % 360.0 for c in ordered]
+
+    if not allow_wrap_front and phi <= phis[0]:
+        pairs = [(ordered[0], 1.0)]
+    elif not allow_wrap_front and phi >= phis[-1]:
+        pairs = [(ordered[-1], 1.0)]
+    else:
+        if phi <= phis[0] or phi >= phis[-1]:
+            # 跨越 0°（僅內裙允許）
+            d1 = (phis[0] - phi) % 360.0
+            d2 = (phi - phis[-1]) % 360.0
+            a1 = d2 / max(d1 + d2, 1e-6)
+            pairs = [(ordered[0], a1), (ordered[-1], 1.0 - a1)]
+        else:
+            pairs = [(ordered[-1], 1.0)]
+            for k in range(len(ordered) - 1):
+                if phis[k] <= phi <= phis[k + 1]:
+                    span = max(phis[k + 1] - phis[k], 1e-6)
+                    a2 = (phi - phis[k]) / span
+                    pairs = [(ordered[k], 1.0 - a2), (ordered[k + 1], a2)]
+                    break
+
+    zs = np.asarray(OUTFIT_SKIRT_Z, dtype=np.float64)
+    s = float(np.interp(-z, -zs, np.arange(len(zs))))
+    sk: dict[str, float] = {}
+    for c, a in pairs:
+        if a <= 0.0:
+            continue
+        for k, bn in enumerate(c['bones']):
+            w_seg = 1.0 - abs(s - (k + 0.5))
+            if w_seg > 0.0:
+                sk[bn] = sk.get(bn, 0.0) + a * w_seg
+    tot = sum(sk.values()) or 1.0
+    return {k: v / tot for k, v in sk.items()}
+
+
+def inner_skirt_weights(sk_obj: bpy.types.Object, shape, body: bpy.types.Object, bw: Weights,
+                        chains: dict[str, dict]) -> Weights:
+    """內裙（含襯裙邊）：全環按角度插值 10 條共用裙鏈，腰頭處平滑過渡回軀幹權重"""
+    P = np.array([v.co for v in sk_obj.data.vertices], dtype=np.float64)
+    base = transfer(P, body, bw)
+    cy = float(shape.center(0.5))
+    z_top = float(shape.z_top)
+    skirt_chains = [c for name, c in chains.items() if name.startswith('skirt_')]
+    out: Weights = []
+    for i, p in enumerate(P):
+        sk_w = _skirt_chain_ring_weights(p, cy, skirt_chains, allow_wrap_front=True)
+        t_sk = float(kit.smoothstep(z_top - 0.01, z_top - 0.13, float(p[2])))
+        out.append(mix(base[i], sk_w, t_sk))
+    return out
+
+
+def gauze_weights(gauze_res, shape, body: bpy.types.Object, bw: Weights,
+                  arm: bpy.types.Object, chains: dict[str, dict]) -> Weights:
+    """
+    外紗權重（上身廣袖＋3 層前開斜尖紗擺）：
+      - 上身軀幹：身體權重轉移；
+      - 袖頂貼手臂處：沿用與皮膚一致的 upperarm／lowerarm 轉移權重，防止肘彎撕裂；
+      - 垂落廣袖袋：離手臂軸越遠越平滑過渡到 sleeve_l/r 鏈；
+      - 3 層紗擺：共用 10 條 skirt_* 鏈（絕不跨 0° 混合，讓倒 V 前開襟自然張開），
+        兩側最長斜尖平滑混入 gauze_tip_l/r 鏈。
+    """
+    P = np.array([v.co for v in gauze_res.obj.data.vertices], dtype=np.float64)
+    vlayer = gauze_res.vert_layer
+    pattern = gauze_res.pattern
+    base = transfer(P, body, bw)
+    bones = {b.name: b for b in arm.data.bones}
+    cy = float(shape.center(0.5))
+    z_top = float(shape.z_top)
+    skirt_chains = [c for name, c in chains.items() if name.startswith('skirt_')]
+    out: Weights = []
+
+    for i, p in enumerate(P):
+        ly = int(vlayer[i])
+        if ly == 0:
+            w = base[i]
+            px = float(pattern[i, 0])
+            sleeve = float(kit.smoothstep(0.22, 0.30, abs(px)))
+            if sleeve > 0.0:
+                side = 'l' if px >= 0.0 else 'r'
+                ua, la = bones[f'upperarm_{side}'], bones[f'lowerarm_{side}']
+                hd = bones[f'hand_{side}']
+                segs = (
+                    (np.asarray(ua.head_local), np.asarray(la.head_local)),
+                    (np.asarray(la.head_local), np.asarray(la.tail_local)),
+                    (np.asarray(hd.head_local), np.asarray(hd.tail_local)),
+                )
+                best_d = 1e9
+                axis_z = float(la.head_local[2])
+                for a, b in segs:
+                    ab = b - a
+                    t = float(np.clip((p - a) @ ab / max(float(ab @ ab), 1e-12), 0.0, 1.0))
+                    proj = a + t * ab
+                    d = float(np.linalg.norm(p - proj))
+                    if d < best_d:
+                        best_d = d
+                        axis_z = float(proj[2])
+                # 貼手臂區域（d < 8.5 cm 或在手臂軸上方）保持皮膚轉移權重；下方垂簾過渡到袖鏈
+                hang = float(kit.smoothstep(0.085, 0.22, best_d)) * float(kit.smoothstep(axis_z + 0.01, axis_z - 0.05, float(p[2])))
+                if hang > 0.0:
+                    c_sl = chains[f'sleeve_{side}']
+                    sw = chain_weights(p, c_sl['joints'], c_sl['bones'])
+                    w = mix(w, sw, sleeve * hang)
+            out.append(w)
+        else:
+            sk_w = _skirt_chain_ring_weights(p, cy, skirt_chains, allow_wrap_front=False)
+            # 兩側最長斜尖平滑混入額外飄尾鏈 gauze_tip_l/r
+            ang = math.degrees(math.atan2(float(p[0]), -(float(p[1]) - cy)))
+            side = 'l' if ang >= 0.0 else 'r'
+            tip_ang = 94.0 if side == 'l' else -94.0
+            d_ang = abs((ang - tip_ang + 180.0) % 360.0 - 180.0)
+            tip_scale = 0.65 if ly == 1 else (0.35 if ly == 2 else 0.0)
+            tip_w = tip_scale * float(kit.smoothstep(28.0, 4.0, d_ang)) * float(kit.smoothstep(0.72, 0.34, float(p[2])))
+            if tip_w > 0.0 and f'gauze_tip_{side}' in chains:
+                ct = chains[f'gauze_tip_{side}']
+                sk_w = mix(sk_w, chain_weights(p, ct['joints'], ct['bones']), tip_w)
+            t_sk = float(kit.smoothstep(z_top - 0.01, z_top - 0.13, float(p[2])))
+            out.append(mix(base[i], sk_w, t_sk))
+    return out
+
+
 # ───────────────────────── 彈簧骨設定（給遊戲） ─────────────────────────
 
 def _collider_point(bones: dict[str, bpy.types.Bone], name: str, offset: list[float] | None) -> np.ndarray:
@@ -457,15 +669,18 @@ def spring_config(chains: dict[str, dict], arm: bpy.types.Object) -> dict:
     out_chains = []
     for name, c in chains.items():
         if name.startswith('skirt'):
-            out_chains.append({'bones': c['bones'], 'stiffness': 0.75, 'drag': 0.45, 'gravity': 0.3, 'radius': 0.02,
+            out_chains.append({'bones': c['bones'], 'stiffness': 0.72, 'drag': 0.42, 'gravity': 0.35, 'radius': 0.02,
+                               'colliders': ['pelvis', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r']})
+        elif name.startswith('gauze'):
+            out_chains.append({'bones': c['bones'], 'stiffness': 0.45, 'drag': 0.35, 'gravity': 0.25, 'radius': 0.02,
                                'colliders': ['pelvis', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r']})
         elif name.startswith('sleeve'):
             side = name[-1]
-            out_chains.append({'bones': c['bones'], 'stiffness': 0.35, 'drag': 0.35, 'gravity': 0.6, 'radius': 0.04,
-                               'colliders': ['spine', 'pelvis', f'thigh_{side}']})
+            out_chains.append({'bones': c['bones'], 'stiffness': 0.40, 'drag': 0.38, 'gravity': 0.55, 'radius': 0.035,
+                               'colliders': ['spine', 'pelvis', f'thigh_{side}', f'upperarm_{side}']})
         elif name.startswith('hair_back'):
             # 後髮：比袖更柔順流暢，重力與阻尼適中，跑步／翻滾時自然飄動且不穿背與肩
-            # 使用獨立的 upper_back / lower_back 碰撞體，不與裙／袖共用 pelvis/spine，避免把裙用碰撞體收窄
+            # 使用獨立的 upper_back / lower_back 碰撞體，包住外紗與腰封厚度，確保彈簧不會將頭髮拉入衣服
             out_chains.append({'bones': c['bones'], 'stiffness': 0.28, 'drag': 0.38, 'gravity': 0.70, 'radius': 0.020,
                                'colliders': ['head', 'neck', 'upper_back', 'lower_back', 'shoulder_l', 'shoulder_r']})
         elif name.startswith('hair_side'):
@@ -493,7 +708,7 @@ def spring_config(chains: dict[str, dict], arm: bpy.types.Object) -> dict:
         return [round(float(loc.x), 4), round(float(loc.y), 4), round(float(loc.z), 4)]
 
     # 碰撞膠囊：兩個骨頭端點（可選局部偏移）之間的線段 + 半徑（不依賴骨頭局部軸向）。
-    # 半徑上限約為肢體粗細；再按綁定姿勢自動收窄，保證靜止時沒有任何鏈節落在膠囊裡。
+    # 半徑上限涵蓋外紗與腰封厚度；再按綁定姿勢自動收窄，保證靜止時沒有任何鏈節落在膠囊裡。
     colliders = {
         'pelvis': {'from': 'pelvis', 'to': 'spine_01', 'radius': 0.16},
         'spine': {'from': 'spine_02', 'to': 'spine_03', 'radius': 0.13},
@@ -501,7 +716,9 @@ def spring_config(chains: dict[str, dict], arm: bpy.types.Object) -> dict:
         'thigh_r': {'from': 'thigh_r', 'to': 'calf_r', 'radius': 0.10},
         'calf_l': {'from': 'calf_l', 'to': 'foot_l', 'radius': 0.075},
         'calf_r': {'from': 'calf_r', 'to': 'foot_r', 'radius': 0.075},
-        # 頭髮用上半身與頭頸碰撞體：頭（Head→頭頂）、頸、上背／胸（spine_03→neck_01）、下背／腰、左右肩（clavicle→upperarm）
+        'upperarm_l': {'from': 'upperarm_l', 'to': 'lowerarm_l', 'radius': 0.065},
+        'upperarm_r': {'from': 'upperarm_r', 'to': 'lowerarm_r', 'radius': 0.065},
+        # 頭髮用上半身與頭頸碰撞體：包住外紗、交領與腰封厚度（軸心略靠背側，並延伸 lower_back 至 pelvis）
         'head': {
             'from': 'Head', 'to': 'Head',
             'fromOffset': [0.0, 0.02, 0.0],
@@ -510,21 +727,25 @@ def spring_config(chains: dict[str, dict], arm: bpy.types.Object) -> dict:
         },
         'neck': {'from': 'neck_01', 'to': 'Head', 'radius': 0.065},
         'upper_back': {
-            'from': 'spine_03', 'to': 'neck_01',
-            'fromOffset': _fwd_offset('spine_03', 0.030),
-            'toOffset': _fwd_offset('neck_01', 0.015),
-            'radius': 0.125,
+            'from': 'spine_03', 'to': 'spine_03',
+            'fromOffset': _fwd_offset('spine_03', 0.012),
+            # 終點停於肩胛上緣（spine_03 往上 7 cm，唔伸入較幼嘅後頸），避免膠囊被頸部髮根壓細，確保包住上背外紗厚度
+            'toOffset': [round(float(v), 4) for v in (
+                bones['spine_03'].matrix_local.inverted()
+                @ (bones['spine_03'].head_local + Vector((0.0, -0.010, 0.070)))
+            )],
+            'radius': 0.145,
         },
         'lower_back': {
-            'from': 'spine_01', 'to': 'spine_03',
-            'fromOffset': _fwd_offset('spine_01', 0.030),
-            'toOffset': _fwd_offset('spine_03', 0.030),
-            'radius': 0.120,
+            'from': 'pelvis', 'to': 'spine_03',
+            'fromOffset': _fwd_offset('pelvis', 0.010),
+            'toOffset': _fwd_offset('spine_03', 0.012),
+            'radius': 0.155,
         },
-        'shoulder_l': {'from': 'clavicle_l', 'to': 'upperarm_l', 'radius': 0.085},
-        'shoulder_r': {'from': 'clavicle_r', 'to': 'upperarm_r', 'radius': 0.085},
+        'shoulder_l': {'from': 'clavicle_l', 'to': 'upperarm_l', 'radius': 0.105},
+        'shoulder_r': {'from': 'clavicle_r', 'to': 'upperarm_r', 'radius': 0.105},
     }
-    min_radii = {'neck': 0.032, 'shoulder_l': 0.036, 'shoulder_r': 0.036}
+    min_radii = {'neck': 0.032, 'shoulder_l': 0.036, 'shoulder_r': 0.036, 'upperarm_l': 0.035, 'upperarm_r': 0.035}
     for key, col in colliders.items():
         a = _collider_point(bones, col['from'], col.get('fromOffset'))
         b = _collider_point(bones, col['to'], col.get('toOffset'))
@@ -539,5 +760,20 @@ def spring_config(chains: dict[str, dict], arm: bpy.types.Object) -> dict:
                 d = float(np.linalg.norm(j - (a + t * ab)))
                 gap = min(gap, d - cfg['radius'] - 0.004)
         col['radius'] = round(max(min_radii.get(key, 0.045), gap), 4)
-    print('  碰撞膠囊半徑：' + '、'.join(f"{k} {v['radius'] * 100:.1f}cm" for k, v in colliders.items()))
+    # 驗證靜止時零鏈節落在對應碰撞膠囊內
+    inside_cnt = 0
+    for cfg, (_name, c) in zip(out_chains, chains.items()):
+        for key in cfg['colliders']:
+            col = colliders[key]
+            a = _collider_point(bones, col['from'], col.get('fromOffset'))
+            b = _collider_point(bones, col['to'], col.get('toOffset'))
+            ab = b - a
+            ab_len2 = float(ab @ ab)
+            for j in c['joints'][1:]:
+                t = float(np.clip((j - a) @ ab / ab_len2, 0.0, 1.0)) if ab_len2 > 1e-12 else 0.0
+                d = float(np.linalg.norm(j - (a + t * ab)))
+                if d < col['radius'] + cfg['radius']:
+                    inside_cnt += 1
+    print('  碰撞膠囊半徑：' + '、'.join(f"{k} {v['radius'] * 100:.1f}cm" for k, v in colliders.items())
+          + f'（靜止穿入節數 {inside_cnt}）')
     return {'chains': out_chains, 'colliders': colliders}

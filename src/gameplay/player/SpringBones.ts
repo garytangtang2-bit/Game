@@ -95,6 +95,8 @@ export class SpringBones {
   readonly breeze = new Vector3(0.05, 0, 0.02);
 
   private readonly chains: Chain[] = [];
+  /** 所有彈簧鏈共用的唯一膠囊清單（每幀統一更新一次，避免每條鏈重複轉換） */
+  private readonly uniqueCapsules: Capsule[] = [];
   private readonly prevCenter = new Matrix4();
   private readonly centerQuat = new Quaternion();
   private readonly prevCenterQuat = new Quaternion();
@@ -129,6 +131,7 @@ export class SpringBones {
         b: new Vector3(),
       });
     }
+    for (const cap of capsules.values()) this.uniqueCapsules.push(cap);
     for (const c of cfg.chains) {
       const joints: Joint[] = c.bones.map((name, i) => {
         const bone = get(name);
@@ -154,7 +157,13 @@ export class SpringBones {
     for (const chain of this.chains) {
       for (const j of chain.joints) {
         j.bone.quaternion.copy(j.restQuat);
-        j.bone.updateMatrixWorld(true);
+        const parent = j.bone.parent;
+        if (parent) {
+          j.bone.updateMatrix();
+          j.bone.matrixWorld.multiplyMatrices(parent.matrixWorld, j.bone.matrix);
+        } else {
+          j.bone.updateMatrixWorld(true);
+        }
         this.restTail(j, j.tail);
         j.prevTail.copy(j.tail);
       }
@@ -193,14 +202,16 @@ export class SpringBones {
     const gust = 0.6 + 0.4 * Math.sin(this.time * 0.9) * Math.sin(this.time * 2.3 + 1.0);
     _vel.copy(velocity).multiplyScalar(-this.airDrag).addScaledVector(this.breeze, gust);
 
+    // 碰撞膠囊每幀於鏈迴圈之外統一更新一次，避免多條鏈重複轉換同一組膠囊端點
+    for (const cap of this.uniqueCapsules) {
+      if (cap.fromOffset) cap.a.copy(cap.fromOffset).applyMatrix4(cap.from.matrixWorld);
+      else cap.a.setFromMatrixPosition(cap.from.matrixWorld);
+      if (cap.toOffset) cap.b.copy(cap.toOffset).applyMatrix4(cap.to.matrixWorld);
+      else cap.b.setFromMatrixPosition(cap.to.matrixWorld);
+    }
+
     for (const chain of this.chains) {
       const { cfg } = chain;
-      for (const cap of chain.capsules) {
-        if (cap.fromOffset) cap.a.copy(cap.fromOffset).applyMatrix4(cap.from.matrixWorld);
-        else cap.a.setFromMatrixPosition(cap.from.matrixWorld);
-        if (cap.toOffset) cap.b.copy(cap.toOffset).applyMatrix4(cap.to.matrixWorld);
-        else cap.b.setFromMatrixPosition(cap.to.matrixWorld);
-      }
       const keep = Math.pow(1 - cfg.drag, k) * inertia;
       for (const j of chain.joints) {
         // 1) 骨尖跟隨角色移動
@@ -209,7 +220,8 @@ export class SpringBones {
         // 2) Verlet：慣性 + 回復靜止方向 + 重力 + 風
         const parent = j.bone.parent;
         if (!parent) continue;
-        _head.setFromMatrixPosition(j.bone.matrixWorld);
+        // 由已更新的父骨世界矩陣直接算本節骨頭位置（前節 aim 不再遞歸更新子骨）
+        _head.copy(j.bone.position).applyMatrix4(parent.matrixWorld);
         this.restDirection(j, _restDir);
         _next.copy(j.tail)
           .addScaledVector(_tmp.subVectors(j.tail, j.prevTail), keep)
@@ -275,7 +287,9 @@ export class SpringBones {
     const rest = _closest.copy(j.axis).applyQuaternion(j.restQuat);
     _q2.setFromUnitVectors(rest, target);
     j.bone.quaternion.copy(_q2).multiply(j.restQuat);
-    j.bone.updateMatrixWorld(true);
+    // 只更新本節骨的局部與世界矩陣（避免遞歸整條子鏈造成 O(L²) 開銷）
+    j.bone.updateMatrix();
+    j.bone.matrixWorld.multiplyMatrices(parent.matrixWorld, j.bone.matrix);
   }
 }
 

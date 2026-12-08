@@ -106,20 +106,20 @@ def measure_skirt(sk: bpy.types.Object) -> None:
     P, F = mesh_arrays(sk)
     E = edges_of(F)
     say('【內裙】')
-    for z, lo, hi in ((0.95, 0.14, 0.17), (0.60, 0.19, 0.23), (0.30, 0.22, 0.25), (0.05, 0.24, 0.28)):
+    for z, lo, hi in ((0.95, 0.14, 0.17), (0.60, 0.19, 0.23), (0.30, 0.22, 0.25), (0.10, 0.24, 0.28)):
         pts = section_pts(P, E, z)
         hw = float(np.abs(pts[:, 0]).max()) if len(pts) else float('nan')
         check(f'半闊 z={z:.2f}', f'{hw:.3f} m', rng_ok(hw, lo, hi), f'{lo:.2f}–{hi:.2f} m')
-    pts = section_pts(P, E, 0.05)
+    pts = section_pts(P, E, 0.10)
     depth = float(pts[:, 1].max() - pts[:, 1].min())
     wid = float(pts[:, 0].max() - pts[:, 0].min())
-    check('前後總深 z=0.05', f'{depth:.3f} m（左右總闊 {wid:.3f}，橢圓長短軸比 {wid / depth:.2f}）', rng_ok(depth, 0.36, 0.44), '0.36–0.44 m')
+    check('前後總深 z=0.10', f'{depth:.3f} m（左右總闊 {wid:.3f}，橢圓長短軸比 {wid / depth:.2f}）', rng_ok(depth, 0.36, 0.44), '0.36–0.44 m')
     mi = np.array([p.material_index for p in sk.data.polygons])
     white_v = sorted({v for f, m in zip(F, mi) if m == 0 for v in f})
     pet_v = sorted({v for f, m in zip(F, mi) if m == 1 for v in f})
     zw, zp = float(P[white_v, 2].min()), float(P[pet_v, 2].min())
-    check('內裙（白）最低 z', f'{zw:.4f} m', rng_ok(zw, 0.02, 0.04), '0.02–0.04')
-    check('整件（含襯裙邊）最低 z', f'{min(zw, zp):.4f} m', rng_ok(min(zw, zp), 0.02, 0.04), '0.02–0.04')
+    check('內裙（白）最低 z', f'{zw:.4f} m', rng_ok(zw, 0.090, 0.100), '0.090–0.100')
+    check('整件（含襯裙邊）最低 z', f'{min(zw, zp):.4f} m', rng_ok(min(zw, zp), 0.075, 0.090), '0.075–0.090')
     check('襯裙邊比白裙再低', f'{(zw - zp) * 100:.2f} cm', rng_ok(zw - zp, 0.010, 0.015), '1–1.5 cm')
     # 側面後緣單調性：z 0.70–0.95 隨 z 升高（由下往上），後緣最大 y 應單調遞減（即由上向下不縮入）
     zs_m = np.round(np.arange(0.70, 0.9501, 0.01), 3)
@@ -131,7 +131,7 @@ def measure_skirt(sk: bpy.types.Object) -> None:
           retreat <= 0.0005, '單調不內縮（≤ 0.5 mm）')
     # 內裙 32 道幾何直褶深度驗證（按每道褶的相鄰峰谷半徑差取中位數，排除橢圓曲率干擾）
     pl_depths = []
-    for zq in (0.95, 0.05):
+    for zq in (0.95, 0.10):
         pts_q = section_pts(P, E, zq)
         cy_q = float(skirt_center)
         ang = np.mod(np.arctan2(pts_q[:, 0], -(pts_q[:, 1] - cy_q)), 2 * math.pi)
@@ -142,7 +142,7 @@ def measure_skirt(sk: bpy.types.Object) -> None:
         chunks = [rr[i:i + step].max() - rr[i:i + step].min() for i in range(0, len(rr) - step + 1, step)]
         pl_depths.append((zq, float(np.median(chunks))))
     say(f'    （參考）內裙幾何直褶（{skirt.PLEATS} 道）：z=0.95 峰谷深 {pl_depths[0][1] * 1000:.1f} mm，'
-        f'z=0.05 峰谷深 {pl_depths[1][1] * 1000:.1f} mm（目標約 3→8 mm）')
+        f'z=0.10 峰谷深 {pl_depths[1][1] * 1000:.1f} mm（目標約 3→8 mm）')
 
 
 def measure_legs(body: bpy.types.Object, covers: list[bpy.types.Object]) -> None:
@@ -177,17 +177,18 @@ def measure_gauze(res: 'gauze.GauzeResult', body: bpy.types.Object, skirt_obj: b
     meta = res.meta
     say('【外紗】')
     nu = int(meta['upper_verts'])
-    # 袖底最低點：上身頂點中 |x| > 0.28（袖子範圍）的最低 z
+    # 袖底最低點：上身頂點中 |x| > 0.28（袖子範圍）的最低 z；對齊細節清單第 046 項（設定圖外紗袖底約 0.77–0.80）
     sl = P[:nu][np.abs(P[:nu, 0]) > 0.28]
     zmin = float(sl[:, 2].min())
-    check('袖底最低 z（綁定 A 字姿勢）', f'{zmin:.3f} m', rng_ok(zmin, 0.62, 0.75), '0.62–0.75')
-    # 各層下襬：最底一列（分別驗收前襟邊、兩側尖角、後中）
+    check('袖底最低 z（綁定 A 字姿勢）', f'{zmin:.3f} m', rng_ok(zmin, 0.68, 0.80), '0.68–0.80')
+    # 各層下襬：最底一列（分別驗收前襟邊、兩側尖角、後中；目標依設定圖 turnaround.png 實測更新）
     names = {1: '最長層（內）', 2: '中層', 3: '最外層'}
     hem_targets = {
-        1: ((0.18, 0.24), (0.10, 0.15), (0.12, 0.18)),
-        2: ((0.36, 0.44), (0.16, 0.24), (0.28, 0.36)),
-        3: ((0.58, 0.66), (0.28, 0.38), (0.45, 0.55)),
+        1: ((0.35, 0.42), (0.23, 0.29), (0.29, 0.36)),
+        2: ((0.58, 0.66), (0.44, 0.51), (0.49, 0.56)),
+        3: ((0.84, 0.92), (0.70, 0.78), (0.72, 0.80)),
     }
+    cyc = float(skirt_center)
     for k, ly in enumerate(meta['layers'], start=1):
         s, nr, nc = ly['start'], ly['nr'], ly['nc']
         bot = P[s + (nr - 1) * nc: s + nr * nc]
@@ -202,9 +203,22 @@ def measure_gauze(res: 'gauze.GauzeResult', body: bpy.types.Object, skirt_obj: b
               f'後中 {back:.3f}({"✔" if ok_b else "✘"})',
               ok_f and ok_t and ok_b,
               f'前 {tf[0]:.2f}–{tf[1]:.2f} / 側尖 {tt[0]:.2f}–{tt[1]:.2f} / 後 {tb[0]:.2f}–{tb[1]:.2f}')
-    # 前開襟寬度：分別驗收 z = 0.80（0.04–0.08 m，三層）與 z = 0.50（0.12–0.20 m，中層與最長層）
-    cyc = float(skirt_center)
-    for z_chk, lo, hi, chk_layers in ((0.80, 0.04, 0.08, (1, 2, 3)), (0.50, 0.12, 0.20, (1, 2))):
+        # 量度下襬波浪實測振幅（扣除平滑橢圓基準後的局部半徑半峰谷差）
+        rr = np.hypot(bot[:, 0], bot[:, 1] - cyc)
+        # 滑動平均 7 點當基準曲線（約一整個波週期），求局部殘差峰谷差 / 2
+        win = max(5, nc // max(int(ly.get('waves', 10)), 1))
+        if win % 2 == 0:
+            win += 1
+        pad = win // 2
+        r_pad = np.pad(rr, pad, mode='edge')
+        base_r = np.convolve(r_pad, np.ones(win) / win, mode='valid')
+        dev = rr - base_r
+        amp_meas = 0.5 * float(np.percentile(dev[2:-2], 97) - np.percentile(dev[2:-2], 3))
+        check(f'下襬波浪振幅 {names[k]}',
+              f'{amp_meas * 100:.2f} cm（波數 {ly.get("waves", "?")}，相位 {ly.get("phase", 0.0):.2f} rad）',
+              rng_ok(amp_meas, 0.008, 0.014), '0.80–1.40 cm')
+    # 前開襟寬度：分別驗收 z = 0.80（最長層與中層，最外層前襟在 0.88 已斜切）與 z = 0.50（最長層，中層前襟在 0.62）
+    for z_chk, lo, hi, chk_layers in ((0.80, 0.05, 0.09, (1, 2)), (0.50, 0.16, 0.24, (1,))):
         widths = []
         for k in chk_layers:
             ids = [i for i, f in enumerate(F) if fl[i] == k]
@@ -217,8 +231,7 @@ def measure_gauze(res: 'gauze.GauzeResult', body: bpy.types.Object, skirt_obj: b
             w_min = min(w for _k, w in widths)
             w_max = max(w for _k, w in widths)
             detail = '、'.join(f'{names[k]} {w:.3f}' for k, w in widths)
-            note = '（最外層前襟高於 0.50 已斜切）' if z_chk < 0.55 else ''
-            check(f'前開襟 z={z_chk:.2f} 開口寬', f'{w_min:.3f}–{w_max:.3f} m（{detail}）{note}',
+            check(f'前開襟 z={z_chk:.2f} 開口寬', f'{w_min:.3f}–{w_max:.3f} m（{detail}）',
                   all(rng_ok(w, lo, hi) for _k, w in widths), f'{lo:.2f}–{hi:.2f} m')
     # 層間淨空（最近點距離，≥ 法線淨空）
     trees = {}
@@ -245,7 +258,7 @@ def measure_gauze(res: 'gauze.GauzeResult', body: bpy.types.Object, skirt_obj: b
     Ps, Fs = mesh_arrays(skirt_obj)
     ts = tree_of(Ps, Fs)
     d_sk = min(ts.find_nearest(Vector(p))[3] for p in trees[1][1])
-    say(f'    （參考）最內層紗擺離內裙最近 {d_sk * 1000:.1f} mm')
+    check('最內層紗擺離內裙最小淨空', f'{d_sk * 1000:.1f} mm', d_sk >= 0.008, '≥ 8 mm')
     # 上身 / 闊袖 對身體：有沒有穿入（含手臂）
     tb = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
     sd = []
@@ -285,10 +298,10 @@ def make_mat(name: str, color: tuple, alpha: float = 1.0, rough: float = 0.6, he
     out = N.node('ShaderNodeOutputMaterial')
     bsdf = N.node('ShaderNodeBsdfPrincipled', {'Base Color': (*color, 1.0), 'Roughness': rough, 'Alpha': alpha})
     if hem_tint:
-        # 內裙底邊淡青：物件座標 z 由 0.03 → 0.14 從淡青漸變回白
+        # 內裙底邊淡青：物件座標 z 由 0.09 → 0.22 從淡青漸變回白
         tc = N.node('ShaderNodeTexCoord')
         sep = N.node('ShaderNodeSeparateXYZ', {'Vector': tc.outputs['Object']})
-        f = N.remap(sep.outputs['Z'], 0.03, 0.14, 1.0, 0.0)
+        f = N.remap(sep.outputs['Z'], 0.09, 0.22, 1.0, 0.0)
         col = N.mix(f, color, (0.62, 0.86, 0.84))
         N.link(col, bsdf.inputs['Base Color'])
     N.link(bsdf.outputs['BSDF'], out.inputs['Surface'])

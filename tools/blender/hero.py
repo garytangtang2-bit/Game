@@ -31,11 +31,13 @@ import attire  # noqa: E402
 import eyes as eyemod  # noqa: E402
 import fabric  # noqa: E402
 import garment  # noqa: E402
+import gauze  # noqa: E402
 import hair  # noqa: E402
 import kit  # noqa: E402
 import mhdata  # noqa: E402
 import rigging  # noqa: E402
 import skin  # noqa: E402
+import skirt  # noqa: E402
 import trims  # noqa: E402
 
 UAL = kit.ROOT / 'assets-src' / 'ual' / 'UAL1_Standard.glb'
@@ -329,31 +331,6 @@ def build_eyes(arm: bpy.types.Object, info: dict) -> list[bpy.types.Object]:
     return [eyemod.eyeball(arm, side, c, r) for side, c, r in info['eyes']]
 
 
-# ───────────────────────── 外袍（布料模擬，結果快取） ─────────────────────────
-
-ROBE = garment.RobeSpec()
-
-
-def robe_key() -> str:
-    """快取鍵 = 模擬相關程式碼 + 尺寸 + 身形參數；任何一項改動都會重跑模擬"""
-    src = ''.join(inspect.getsource(f) for f in (
-        garment.build_robe, garment.robe_segments, garment.triangulate, garment.catmull, garment.cloth_modifier,
-        garment.pin_to_arms, garment.tpose_keys, garment.relax, garment.push_out, garment.simulate, garment.cinch_waist))
-    return hashlib.sha1((src + repr(ROBE) + repr(BODY) + repr(FACE) + repr(STATURE)).encode()).hexdigest()[:12]
-
-
-def robe(body: bpy.types.Object, arm: bpy.types.Object) -> garment.SimResult:
-    path = OUT / 'cache' / f'robe_{robe_key()}.npz'
-    if path.exists():
-        print(f'  外袍：讀快取 {path.name}')
-        return garment.load_result(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    print('  外袍：布料模擬')
-    res = garment.build_robe(body, arm, ROBE)
-    garment.save_result(res, path)
-    return res
-
-
 # ───────────────────────── 動畫轉接 ─────────────────────────
 
 def hierarchy(arm: bpy.types.Object) -> list[str]:
@@ -500,45 +477,67 @@ def export(arm: bpy.types.Object, meshes: list[bpy.types.Object], path: Path) ->
     )
 
 
-def render_poses(arm: bpy.types.Object, meshes: list[bpy.types.Object], shots: list[tuple[str, int]], path: Path) -> None:
-    """Workbench 快速渲染幾個動畫格（正面＋側面），檢查權重與轉接"""
-    # 無頭環境沒有 GPU（Workbench/EEVEE 需要 EGL），用 Cycles CPU 低取樣
+def render_poses(arm: bpy.types.Object, meshes: list[bpy.types.Object],
+                 shots: list[tuple[str, int, str]], path: Path, extra_copy: Path | None = None) -> None:
+    """Cycles CPU 快速渲染多姿勢多視角拼圖（正／側／背），檢查權重、穿模與長髮覆蓋外紗"""
     scn = bpy.context.scene
     scn.render.engine = 'CYCLES'
     scn.cycles.device = 'CPU'
-    scn.cycles.samples = 12
+    scn.cycles.samples = 16
     scn.cycles.use_denoising = False
-    scn.render.resolution_x = 360
-    scn.render.resolution_y = 560
+    scn.cycles.max_bounces = 6
+    scn.cycles.transparent_max_bounces = 24
+    tw, th = 320, 520
+    scn.render.resolution_x = tw
+    scn.render.resolution_y = th
     world = bpy.data.worlds.new('w')
     world.use_nodes = True
-    world.node_tree.nodes['Background'].inputs['Color'].default_value = (0.35, 0.37, 0.4, 1)
+    world.node_tree.nodes['Background'].inputs['Color'].default_value = (0.42, 0.44, 0.48, 1)
+    world.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.9
     scn.world = world
     sun = kit.link(bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN')))
-    sun.data.energy = 3.0
+    sun.data.energy = 2.6
     sun.rotation_euler = (math.radians(50), 0, math.radians(30))
+    fill = kit.link(bpy.data.objects.new('fill', bpy.data.lights.new('fill', 'SUN')))
+    fill.data.energy = 1.2
+    fill.rotation_euler = (math.radians(55), 0, math.radians(-145))
     cam = kit.link(bpy.data.objects.new('cam', bpy.data.cameras.new('cam')))
     cam.data.type = 'ORTHO'
-    cam.data.ortho_scale = 2.1
+    cam.data.ortho_scale = 2.0
     scn.camera = cam
+    views = {
+        'front': ((0.0, -4.0, 0.88), (math.pi / 2, 0.0, 0.0)),
+        'side': ((4.0, 0.0, 0.88), (math.pi / 2, 0.0, math.pi / 2)),
+        'back': ((0.0, 4.0, 0.88), (math.pi / 2, 0.0, math.pi)),
+    }
     from PIL import Image
     tiles = []
-    for act_name, frame in shots:
+    for act_name, frame, vname in shots:
         arm.animation_data.action = bpy.data.actions[act_name] if act_name else None
         if arm.animation_data.action and arm.animation_data.action.slots:
             arm.animation_data.action_slot = arm.animation_data.action.slots[0]
+        if not act_name:
+            for pb in arm.pose.bones:
+                pb.rotation_quaternion = (1, 0, 0, 0)
+                pb.location = (0, 0, 0)
         scn.frame_set(frame)
-        for view, (loc, rot) in enumerate((((0, -4, 0.85), (math.pi / 2, 0, 0)), ((4, 0, 0.85), (math.pi / 2, 0, math.pi / 2)))):
-            cam.location = loc
-            cam.rotation_euler = rot
-            p = str(OUT / f'_pose_{len(tiles)}.png')
-            scn.render.filepath = p
-            bpy.ops.render.render(write_still=True)
-            tiles.append(Image.open(p).convert('RGB'))
-    W = Image.new('RGB', (360 * len(tiles), 560), (40, 40, 40))
+        loc, rot = views[vname]
+        cam.location = loc
+        cam.rotation_euler = rot
+        p = str(OUT / f'_pose_{len(tiles)}.png')
+        scn.render.filepath = p
+        bpy.ops.render.render(write_still=True)
+        tiles.append(Image.open(p).convert('RGB'))
+    cols = 6
+    rows = max(1, (len(tiles) + cols - 1) // cols)
+    W = Image.new('RGB', (tw * cols, th * rows), (40, 40, 40))
     for i, t in enumerate(tiles):
-        W.paste(t, (i * 360, 0))
+        W.paste(t, ((i % cols) * tw, (i // cols) * th))
+    path.parent.mkdir(parents=True, exist_ok=True)
     W.save(path)
+    if extra_copy is not None:
+        extra_copy.parent.mkdir(parents=True, exist_ok=True)
+        W.save(extra_copy)
     for i in range(len(tiles)):
         (OUT / f'_pose_{i}.png').unlink()
     arm.animation_data.action = None
@@ -546,11 +545,11 @@ def render_poses(arm: bpy.types.Object, meshes: list[bpy.types.Object], shots: l
 
 # ───────────────────────── 組裝 ─────────────────────────
 
-# 暫用的材質底色（線性）；正式貼圖在後續步驟烘焙
+# 材質底色（線性）；大部分網格會再套用正式程序化貼圖
 COLORS = {
-    'Skin': (0.80, 0.60, 0.50), 'Eye': (0.9, 0.9, 0.9), 'Robe': (0.78, 0.80, 0.82), 'Collar': (0.05, 0.09, 0.2),
-    'Sash': (0.42, 0.05, 0.04), 'Trousers': (0.55, 0.56, 0.55), 'Boots': (0.04, 0.035, 0.03),
-    'Hairpin': (0.84, 0.88, 0.83), 'HairRibbon': hair.RIBBON_LINEAR,
+    'Skin': (0.80, 0.60, 0.50), 'Eye': (0.9, 0.9, 0.9), 'InnerSkirt': (0.86, 0.81, 0.77),
+    'Gauze': (0.92, 0.90, 0.87), 'Collar': (0.05, 0.09, 0.2), 'Sash': (0.42, 0.05, 0.04),
+    'Boots': (0.84, 0.80, 0.73), 'Hairpin': (0.84, 0.88, 0.83), 'HairRibbon': hair.RIBBON_LINEAR,
 }
 
 
@@ -594,20 +593,48 @@ def hair_textures() -> dict[str, Path]:
     return out
 
 
-def robe_textures(rb: bpy.types.Object, occluders: list[bpy.types.Object]) -> dict[str, Path]:
-    """外袍貼圖（繪製 + 高模烘焙）；快取鍵 = 外袍形狀 + fabric.py 原始碼"""
-    key = hashlib.sha1((robe_key() + inspect.getsource(fabric)).encode()).hexdigest()[:12]
-    d = OUT / 'tex' / key
-    paths = {k: d / f'robe_{k}.png' for k in ('albedo', 'normal', 'arm')}
+def inner_textures(shape: skirt.SkirtShape) -> dict[str, Path]:
+    """內裙＋襯裙邊＋中衣＋白長褲程序化貼圖（2048×1024），有快取"""
+    src = (inspect.getsource(fabric.texture_inner_skirt) + inspect.getsource(fabric._soft_mountain_profile)
+           + f'{shape.z_top:.4f}:{skirt.HEM_Z:.4f}:{skirt.PETTI_Z:.4f}:{skirt.PLEATS}')
+    key = hashlib.sha1(src.encode()).hexdigest()[:12]
+    d = OUT / 'tex' / f'inner_{key}'
+    paths = {k: d / f'inner_{k}.png' for k in ('albedo', 'normal', 'arm')}
     if all(p.exists() for p in paths.values()):
-        print(f'  外袍貼圖：讀快取 {key}')
-        fabric.normalize_uv(rb)
+        print(f'  內裙貼圖：讀快取 {key}')
         return paths
     t0 = time.time()
-    print('  外袍貼圖：繪製水墨、刺繡、緣邊；高模烘焙法線與 AO')
-    out = fabric.texture_robe(rb, ROBE, occluders, d)
-    print(f'  外袍貼圖完成 {time.time() - t0:.0f}s')
+    print('  內裙貼圖：程序化繪製暖月白絲、32 道直褶、三層水墨遠山與淡青襯邊')
+    out = fabric.texture_inner_skirt(shape, d)
+    print(f'  內裙貼圖完成 {time.time() - t0:.1f}s')
     return out
+
+
+def gauze_textures(gauze_res: gauze.GauzeResult, spr: gauze.GauzeSpec) -> dict[str, Path]:
+    """外紗（上身廣袖＋3 層斜尖紗擺）程序化貼圖（2048×1024 RGBA），有快取"""
+    src = (inspect.getsource(fabric.texture_gauze) + inspect.getsource(fabric._layer_uv_axes)
+           + str(gauze_res.meta.get('key', '')) + repr(spr))
+    key = hashlib.sha1(src.encode()).hexdigest()[:12]
+    d = OUT / 'tex' / f'gauze_{key}'
+    paths = {k: d / f'gauze_{k}.png' for k in ('albedo', 'normal', 'arm')}
+    if all(p.exists() for p in paths.values()):
+        print(f'  外紗貼圖：讀快取 {key}')
+        return paths
+    t0 = time.time()
+    print('  外紗貼圖：程序化繪製半透明白紗漸變與 4.8 mm 幼金滾邊')
+    out = fabric.texture_gauze(gauze_res, spr, d)
+    print(f'  外紗貼圖完成 {time.time() - t0:.1f}s')
+    return out
+
+
+def boots_textures() -> dict[str, Path]:
+    """象牙米白布靴（#ECE7DE 鞋面 + #DDD6CA 鞋底）程序化貼圖，有快取"""
+    key = hashlib.sha1(inspect.getsource(fabric.texture_boots).encode()).hexdigest()[:12]
+    d = OUT / 'tex' / f'boots_{key}'
+    paths = {k: d / f'boots_{k}.png' for k in ('albedo', 'arm')}
+    if all(p.exists() for p in paths.values()):
+        return paths
+    return fabric.texture_boots(d)
 
 
 def trim_textures(sash: bpy.types.Object) -> dict[str, dict[str, Path]]:
@@ -689,11 +716,11 @@ def textured_material(obj: bpy.types.Object | list[bpy.types.Object], name: str,
 
 
 def face_textures(body: bpy.types.Object, arm: bpy.types.Object, info: dict, eyes: list[bpy.types.Object],
-                  occluders: list[bpy.types.Object]) -> tuple[dict[str, Path], dict[str, Path], Path]:
-    """皮膚（含妝容）、眼球、睫毛貼圖；快取鍵 = 身形 + 外袍（AO）+ skin.py／eyes.py 原始碼"""
+                  occluders: list[bpy.types.Object], outfit_key: str) -> tuple[dict[str, Path], dict[str, Path], Path]:
+    """皮膚（含妝容）、眼球、睫毛貼圖；快取鍵 = 身形 + 新衣物（AO）+ skin.py／eyes.py 原始碼"""
     src = (inspect.getsource(skin) + inspect.getsource(eyemod) + inspect.getsource(close_lips)
            + inspect.getsource(enlarge_eyes) + inspect.getsource(soften_nose_tip) + repr(EYE_SHAPE))
-    key = hashlib.sha1((robe_key() + src).encode()).hexdigest()[:12]
+    key = hashlib.sha1((outfit_key + src).encode()).hexdigest()[:12]
     d = OUT / 'tex' / f'face_{key}'
     sk = {k: d / f'skin_{k}.png' for k in ('albedo', 'normal', 'arm')}
     ey = {'albedo': d / 'eye_albedo.png', 'arm': d / 'eye_arm.png'}
@@ -745,6 +772,224 @@ def cull_body(body: bpy.types.Object, covers: list[bpy.types.Object]) -> int:
     return len(dead)
 
 
+def _join_objects(primary: bpy.types.Object, others: list[bpy.types.Object], name: str) -> bpy.types.Object:
+    """將多個已完成權重與 UV 的物件合併成單一物件（保留各頂點群組），並統一 material_index 為 0"""
+    bpy.ops.object.select_all(action='DESELECT')
+    primary.select_set(True)
+    for o in others:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = primary
+    bpy.ops.object.join()
+    primary.name = name
+    for p in primary.data.polygons:
+        p.material_index = 0
+        p.use_smooth = True
+    return primary
+
+
+def _build_sash_for_gauze(gz: bpy.types.Object, gauze_res: gauze.GauzeResult,
+                          shape: skirt.SkirtShape) -> bpy.types.Object:
+    """
+    腰封包住外紗腰部（含 3 層紗擺最外層與上身腰緣，排除垂落廣袖）：
+    建立只含「最外層紗擺（layer 3）＋外紗上身腰段（|px|<0.25）」的量度代理，
+    讓 attire.sash 由腰中心向外射線直接命中真正最外層，再推出任何靠近外紗的頂點。
+    """
+    z0 = shape.z_top - 0.045
+    z1 = shape.z_top + 0.045
+    cy = float(shape.center(shape.z_top))
+
+    Pg = np.array([v.co for v in gz.data.vertices], dtype=np.float64)
+    fl = gauze_res.face_layer
+    pat = gauze_res.pattern
+    verts: list[tuple[float, float, float]] = []
+    faces: list[list[int]] = []
+
+    def add_filtered(obj: bpy.types.Object, keep_poly) -> None:
+        off = len(verts)
+        verts.extend(tuple(v.co) for v in obj.data.vertices)
+        for fi, poly in enumerate(obj.data.polygons):
+            if keep_poly(fi, poly):
+                faces.append([vi + off for vi in poly.vertices])
+
+    # 1) 外紗最外短層（layer 3）與上身軀幹（排除 |px| >= 0.25 的廣袖）
+    # 不加入更靠內的內裙，免前中開襟極窄縫處把腰封吸凹進去而露出外紗前緣
+    add_filtered(gz, lambda fi, p: (
+        int(fl[fi]) == 3
+        or (int(fl[fi]) == 0 and max(abs(float(pat[v, 0])) for v in p.vertices) < 0.25
+            and min(float(Pg[v, 2]) for v in p.vertices) >= shape.z_top - 0.015)
+    ))
+
+    me = bpy.data.meshes.new('_SashProxy')
+    me.from_pydata(verts, [], faces)
+    me.update()
+    proxy = kit.link(bpy.data.objects.new('_SashProxy', me))
+    sash = attire.sash(proxy, z0=z0, z1=z1, cy=cy)
+    bpy.data.objects.remove(proxy)
+    bpy.data.meshes.remove(me)
+    # 額外確保腰封每個頂點（含上下收邊）都比外紗腰部與 3 層紗擺靠外至少 5 mm，徹底杜絕前中露白縫
+    gauze._push_out_near(sash, gz, 0.005, reach=0.05)
+    return sash
+
+
+def _clothing_torso_tree(objs: list[bpy.types.Object], x_lim: float = 0.22):
+    """建立衣物軀幹／肩／腰／裙（不含外伸廣袖 |x|>x_lim）的 BVHTree，供頭髮防穿模使用"""
+    from mathutils.bvhtree import BVHTree
+    verts, tris = [], []
+    for o in objs:
+        me = o.data
+        me.calc_loop_triangles()
+        off = len(verts)
+        P = [tuple(o.matrix_world @ v.co) for v in me.vertices]
+        verts.extend(P)
+        for lt in me.loop_triangles:
+            vs = lt.vertices[:]
+            cx = (P[vs[0]][0] + P[vs[1]][0] + P[vs[2]][0]) / 3.0
+            if abs(cx) <= x_lim:
+                tris.append((vs[0] + off, vs[1] + off, vs[2] + off))
+    return BVHTree.FromPolygons(verts, tris)
+
+
+def push_hair_outside_clothing(hair_objs: dict[str, bpy.types.Object],
+                               clothes: list[bpy.types.Object],
+                               gz: bpy.types.Object,
+                               shape: skirt.SkirtShape) -> dict[str, float]:
+    """
+    R4a-2（1b）：在建立頭髮彈簧鏈與權重之前，將後髮（part_back）、鬢髮（part_sidelocks）、
+    紅髮帶尾（part_tail_l/r）平滑推出外紗、交領、腰封外面（靜止目標 ≥ 12–16 mm，確保動作下 ≥ 8 mm）。
+    不修改 hair.py；回傳各部位離外紗的最小 3D 距離（公尺）。
+    """
+    tree_all = _clothing_torso_tree(clothes, x_lim=0.22)
+    tree_gz = _clothing_torso_tree([gz], x_lim=0.22)
+    cy = float(shape.center(1.20))
+
+    def ray_back_y(x: float, z: float) -> float | None:
+        ys = []
+        for dx in (-0.012, 0.0, 0.012):
+            hit = tree_all.ray_cast(Vector((x + dx, 0.65, z)), Vector((0.0, -1.0, 0.0)), 0.90)[0]
+            if hit is not None:
+                ys.append(float(hit.y))
+        return max(ys) if ys else None
+
+    def ray_front_y(x: float, z: float) -> float | None:
+        ys = []
+        for dx in (-0.010, 0.0, 0.010):
+            hit = tree_all.ray_cast(Vector((x + dx, -0.65, z)), Vector((0.0, 1.0, 0.0)), 0.90)[0]
+            if hit is not None:
+                ys.append(float(hit.y))
+        return min(ys) if ys else None
+
+    def smooth_outward(me: bpy.types.Mesh, start: int, end: int, axis_sign: float, iters: int = 3) -> None:
+        """只往外推的鄰點平滑（axis_sign=+1 只增 y；-1 只減 y），消除腰封上緣階梯感"""
+        nbr: dict[int, set[int]] = {i: set() for i in range(start, end)}
+        for p in me.polygons:
+            vs = [v for v in p.vertices if start <= v < end]
+            for a in vs:
+                for b in vs:
+                    if a != b:
+                        nbr[a].add(b)
+        for _ in range(iters):
+            new_y = {}
+            for i in range(start, end):
+                if not nbr[i]:
+                    continue
+                avg_y = sum(me.vertices[j].co.y for j in nbr[i]) / len(nbr[i])
+                cur_y = me.vertices[i].co.y
+                if (avg_y - cur_y) * axis_sign > 0.0:
+                    new_y[i] = cur_y + 0.45 * (avg_y - cur_y)
+            for i, yv in new_y.items():
+                me.vertices[i].co.y = yv
+
+    # 1) 後髮（part_back）：全部推到外紗／交領／腰封後方至少 15 mm
+    hair_obj = hair_objs['hair']
+    me_h = hair_obj.data
+    sb, eb_i = int(hair_obj['part_back'][0]), int(hair_obj['part_back'][1])
+    for i in range(sb, eb_i):
+        co = me_h.vertices[i].co
+        ramp = float(kit.smoothstep(1.48, 1.40, co.z))
+        if ramp <= 0.0:
+            continue
+        yb = ray_back_y(co.x, co.z)
+        if yb is not None:
+            target_y = yb + 0.016
+            if co.y < target_y:
+                co.y = co.y + (target_y - co.y) * ramp
+        # 額外 3D 最近點保護（肩胛與頸側斜坡）
+        loc, _n, _idx, d = tree_all.find_nearest(co, 0.04)
+        if loc is not None and d < 0.014:
+            dir_v = Vector((co.x * 0.35, max(co.y - cy, 0.02), 0.0))
+            if dir_v.length > 1e-6:
+                dir_v.normalize()
+                co += dir_v * ((0.014 - d) * ramp)
+    smooth_outward(me_h, sb, eb_i, +1.0, iters=3)
+
+    # 2) 鬢髮（part_sidelocks）：推到交領與外紗前胸前方至少 14 mm
+    ss, es = int(hair_obj['part_sidelocks'][0]), int(hair_obj['part_sidelocks'][1])
+    for i in range(ss, es):
+        co = me_h.vertices[i].co
+        ramp = float(kit.smoothstep(1.48, 1.39, co.z))
+        if ramp <= 0.0:
+            continue
+        yf = ray_front_y(co.x, co.z)
+        if yf is not None:
+            target_y = yf - 0.015
+            if co.y > target_y:
+                co.y = co.y + (target_y - co.y) * ramp
+        loc, _n, _idx, d = tree_all.find_nearest(co, 0.04)
+        if loc is not None and d < 0.013:
+            dir_v = Vector((co.x * 0.4, min(co.y - cy, -0.02), 0.0))
+            if dir_v.length > 1e-6:
+                dir_v.normalize()
+                co += dir_v * ((0.013 - d) * ramp)
+    smooth_outward(me_h, ss, es, -1.0, iters=2)
+    me_h.update()
+
+    # 3) 紅髮帶長尾（part_tail_l / part_tail_r）：推到後髮與外紗後方（比外紗至少 +20 mm、比後髮 +4 mm）
+    rib_obj = hair_objs['ribbon']
+    me_r = rib_obj.data
+    V_back = np.array([me_h.vertices[i].co for i in range(sb, eb_i)], dtype=np.float64)
+    for pkey in ('part_tail_l', 'part_tail_r'):
+        st, et = int(rib_obj[pkey][0]), int(rib_obj[pkey][1])
+        for i in range(st, et):
+            co = me_r.vertices[i].co
+            ramp = float(kit.smoothstep(1.53, 1.45, co.z))
+            if ramp <= 0.0:
+                continue
+            target_y = co.y
+            yb = ray_back_y(co.x, co.z)
+            if yb is not None:
+                target_y = max(target_y, yb + 0.020)
+            if len(V_back):
+                near_h = V_back[(np.abs(V_back[:, 0] - co.x) < 0.025) & (np.abs(V_back[:, 2] - co.z) < 0.025)]
+                if len(near_h):
+                    target_y = max(target_y, float(near_h[:, 1].max()) + 0.004)
+            if co.y < target_y:
+                co.y = co.y + (target_y - co.y) * ramp
+        smooth_outward(me_r, st, et, +1.0, iters=2)
+    me_r.update()
+
+    # 統計各部位（z < 1.42，與衣物重疊高度段）離外紗的最小距離
+    def min_dist_to_gz(obj: bpy.types.Object, start: int, end: int) -> float:
+        dmin = 9.0
+        for i in range(start, end):
+            co = obj.data.vertices[i].co
+            if co.z > 1.42:
+                continue
+            loc, _n, _idx, d = tree_gz.find_nearest(co)
+            if loc is not None and d < dmin:
+                dmin = float(d)
+        return dmin
+
+    dists = {
+        'part_back': min_dist_to_gz(hair_obj, sb, eb_i),
+        'part_sidelocks': min_dist_to_gz(hair_obj, ss, es),
+        'part_tail_l': min_dist_to_gz(rib_obj, int(rib_obj['part_tail_l'][0]), int(rib_obj['part_tail_l'][1])),
+        'part_tail_r': min_dist_to_gz(rib_obj, int(rib_obj['part_tail_r'][0]), int(rib_obj['part_tail_r'][1])),
+    }
+    print('  頭髮推出衣物完成（離外紗最小距離，z ≤ 1.42）：'
+          + '、'.join(f'{k} {v * 1000:.1f}mm' for k, v in dists.items()))
+    return dists
+
+
 def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
     body, arm, info = build_body()
     hair_objs = hair.build_hair(body, arm, info)
@@ -761,45 +1006,77 @@ def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
           f'髮帶尾 {Vr[stl:etl, 2].min():.3f}/{Vr[str_:etr, 2].min():.3f}m）')
     eyes = build_eyes(arm, info)
     lashes = eyemod.lash_cards(arm, info['base'], info['verts'], body)
-    res = robe(body, arm)
-    rb = res.obj
-    for p in rb.data.polygons:
-        p.use_smooth = True
-    surf = garment.Surface(rb)
-    collar = attire.collar(surf, ROBE)
-    sash = attire.sash(rb)
-    trousers, tr_idx = attire.trousers(body)
-    boots = attire.boots(body)
-    print('  衣飾：交領、腰封、褲、靴')
-    tex = robe_textures(rb, [body, collar, sash])
 
+    # ── R4a-2：新內裙（內裙＋襯邊＋中衣＋白長褲）＋新外紗（上身廣袖＋3 層波浪紗擺）──
+    shape = skirt.SkirtShape.from_body(body)
+    inner_sk = skirt.build_inner_skirt(body, shape)
+    bodice, _bod_idx = skirt.build_under_bodice(body, shape)
+    shorts, _sh_idx = skirt.build_undershorts(body, shape)
+    gauze_res = gauze.build_gauze(body, arm, shape, [(bodice, 0.006), (inner_sk, 0.007)])
+    gz = gauze_res.obj
+    for p in gz.data.polygons:
+        p.use_smooth = True
+
+    # 交領跟外紗上身表面（利用外紗未規整前的 2D 紙樣 UV，並推到外紗之上防被紗遮灰）
+    spr = gauze.resolve(gauze.GauzeSpec(), shape.smoothed())
+    surf = garment.Surface(gz)
+    collar = attire.collar(surf, spr)
+    gauze._push_out_near(collar, gz, 0.003, reach=0.04)
+    # 腰封包住外紗腰部（最外層紗擺 + 上身腰緣）
+    sash = _build_sash_for_gauze(gz, gauze_res, shape)
+    boots = attire.boots(body)
+    fabric.layout_boots_uv(boots)
+    print('  衣飾：內裙、中衣、白長褲、外紗、交領、腰封、象牙白靴')
+
+    # 貼圖 UV 規整與程序化貼圖（有快取）
+    fabric.layout_inner_uvs(inner_sk, bodice, shorts, shape)
+    fabric.layout_gauze_uvs(gauze_res)
+    inner_tex = inner_textures(shape)
+    gauze_tex = gauze_textures(gauze_res, spr)
+    boots_tex = boots_textures()
+
+    # ── 骨骼鏈與權重（InnerSkirt 合併前先各自寫好權重）──
     bw = rigging.body_weights(body)
-    chains = rigging.add_chains(arm, rb, res.pattern)
-    W_robe = rigging.robe_weights(rb, res.pattern, res.panel, body, bw, arm, chains)
-    rigging.apply(rb, W_robe)
-    P_robe = np.array([v.co for v in rb.data.vertices])
-    pts = lambda o: np.array([v.co for v in o.data.vertices])  # noqa: E731
-    rigging.apply(collar, rigging.nearest_weights(P_robe, W_robe, pts(collar)))
+    outfit_chains = rigging.add_outfit_chains(arm, shape, gauze_res)
+    pts = lambda o: np.array([v.co for v in o.data.vertices], dtype=np.float64)  # noqa: E731
+    rigging.apply(inner_sk, rigging.inner_skirt_weights(inner_sk, shape, body, bw, outfit_chains))
+    rigging.apply(bodice, rigging.transfer(pts(bodice), body, bw))
+    rigging.apply(shorts, rigging.transfer(pts(shorts), body, bw))
+    inner_skirt = _join_objects(inner_sk, [bodice, shorts], 'InnerSkirt')
+
+    W_gauze = rigging.gauze_weights(gauze_res, shape, body, bw, arm, outfit_chains)
+    rigging.apply(gz, W_gauze)
+    rigging.apply(collar, rigging.nearest_weights(pts(gz), W_gauze, pts(collar)))
     rigging.apply(sash, rigging.transfer(pts(sash), body, bw))
-    rigging.apply(trousers, [bw[i] for i in tr_idx])
     rigging.apply(boots, rigging.transfer(pts(boots), body, bw))
-    garments = [rb, collar, sash, trousers, boots]
+
+    garments = [inner_skirt, gz, collar, sash, boots]
     for o in garments:
         rigging.bind(o, arm)
-    # 頭髮彈簧鏈與權重（不納入 cull_body，不干擾臉部貼圖快取）
+
+    # 1b：先將後髮、鬢髮、紅髮帶尾推到外紗／交領／腰封外面，再建頭髮彈簧鏈與權重
+    push_hair_outside_clothing(hair_objs, [gz, collar, sash, inner_skirt], gz, shape)
     hair_chains = rigging.add_hair_chains(arm, hair_objs)
     rigging.apply_hair_weights(hair_objs, hair_chains)
-    all_chains = {**chains, **hair_chains}
-    n = cull_body(body, garments)
-    print(f'  權重完成；鏈骨 {sum(len(c["bones"]) for c in all_chains.values())} 根（含頭髮 {sum(len(c["bones"]) for c in hair_chains.values())} 根）；刪去被遮住的身體面 {n} 個')
-    for o, m in ((body, 'Skin'), (rb, 'Robe'), (collar, 'Collar'), (sash, 'Sash'), (trousers, 'Trousers'), (boots, 'Boots'),
-                 *((e, 'Eye') for e in eyes)):
+    all_chains = {**outfit_chains, **hair_chains}
+
+    # cull_body：只用不透明衣物作遮擋物（外紗半透明不可遮擋；頭、頸、手臂、手一律保留）
+    n = cull_body(body, [inner_skirt, collar, sash, boots])
+    n_new = sum(len(c['bones']) for c in outfit_chains.values())
+    n_hair = sum(len(c['bones']) for c in hair_chains.values())
+    print(f'  權重完成；鏈骨 {n_new + n_hair} 根（新衣物 {n_new} 根：裙/紗尖/袖；頭髮 {n_hair} 根）；刪去被遮住的身體面 {n} 個')
+
+    # ── 材質 ──
+    for o, m in ((body, 'Skin'), (inner_skirt, 'InnerSkirt'), (gz, 'Gauze'), (collar, 'Collar'), (sash, 'Sash'),
+                 (boots, 'Boots'), *((e, 'Eye') for e in eyes)):
         o.name = m if m != 'Eye' else o.name
         material(o, m)
-    textured_material(rb, 'Robe', tex, sheen=0.35)
+    textured_material(inner_skirt, 'InnerSkirt', inner_tex, sheen=0.25, double_sided=True, alpha=False)
+    textured_material(gz, 'Gauze', gauze_tex, sheen=0.15, double_sided=True, alpha=True)
+    textured_material(boots, 'Boots', boots_tex, sheen=0.12, double_sided=False, alpha=False)
     for o, (name, t) in zip((collar, sash), trim_textures(sash).items()):
         textured_material(o, name, t, sheen=0.3 if name == 'Collar' else 0.15)
-    sk, ey, lash = face_textures(body, arm, info, eyes, [collar, rb, sash])
+    sk, ey, lash = face_textures(body, arm, info, eyes, [collar, inner_skirt, sash], str(gauze_res.meta.get('key', '')))
     textured_material(body, 'Skin', sk, double_sided=False)
     textured_material(eyes, 'Eye', ey, double_sided=False)
     textured_material(lashes, 'Lash', {'albedo': lash}, alpha=True)
@@ -827,8 +1104,16 @@ def main() -> None:
     print(f"  步態速度 {springs['locomotion']}")
     (kit.ROOT / 'src' / 'data' / 'heroRig.json').write_text(json.dumps(springs, ensure_ascii=False, indent=1), encoding='utf-8')
     tris = sum(sum(len(p.vertices) - 2 for p in m.data.polygons) for m in meshes)
-    print(f'  三角形合計 {tris}')
-    render_poses(arm, meshes, [('', 0), ('idle', 20), ('run', 8), ('swordAttack', 14), ('roll', 10)], OUT / 'hero_poses.png')
+    per_mesh = ', '.join(f'{m.name}:{sum(len(p.vertices) - 2 for p in m.data.polygons)}' for m in meshes)
+    print(f'  三角形合計 {tris}（{per_mesh}）')
+    shots = [
+        ('', 0, 'front'), ('', 0, 'side'), ('', 0, 'back'),
+        ('idle', 20, 'front'), ('idle', 20, 'side'), ('idle', 20, 'back'),
+        ('run', 8, 'front'), ('run', 8, 'side'), ('run', 8, 'back'),
+        ('swordAttack', 14, 'front'), ('swordAttack', 14, 'side'), ('roll', 10, 'side'),
+    ]
+    render_poses(arm, meshes, shots, OUT / 'hero_poses.png',
+                 extra_copy=kit.ROOT / 'assets-src' / 'dev' / 'shots' / 'hero_poses.png')
     print(f'完成 {time.time() - t0:.1f}s')
 
 

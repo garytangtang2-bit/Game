@@ -42,7 +42,6 @@ import skirt
 from garment import Segment
 
 CACHE = kit.OUT / 'hero' / 'cache'
-RIPPLE_M = 11          # 紗擺褶波數（三層共用同一相位，層間間距才恆定）
 
 
 # ───────────────────────── 參數 ─────────────────────────
@@ -53,21 +52,27 @@ class LayerSpec:
     name: str
     rank: int
     gap0: float        # 裙頭處離內裙外包絡（含褶峰）法線向外距離
-    flare: float       # 下襬額外外撐量（到下襬逐漸展開）；相鄰層差 ≥ 0.011 確保 3D 淨空 ≥ 8 mm
-    ripple: float      # 同相位柔和褶波振幅
+    flare: float       # 下襬額外外撐量（到下襬逐漸展開）；確保加波浪後層間 3D 淨空 ≥ 8 mm
+    amp: float         # 縱向波浪振幅（公尺，由腰下 0 漸增至下襬 amp；純向外推 0..2*amp）
+    waves: int         # 圓周波浪數（8–12 個波）
+    phase: float       # 波浪相位（弧度，每層錯開）
     hem_front: float   # 前襟邊處下襬高
     hem_tip: float     # 兩側燕尾尖角下襬高（最低點）
     hem_back: float    # 後中下襬高
     tip_deg: float     # 兩側尖角的角度（由正前方量起）
-    open80: float      # z = 0.80 處前襟半開寬（開口寬 = 2 × open80；目標 0.04–0.08 m）
-    open50: float      # z = 0.50 處前襟半開寬（開口寬 = 2 × open50；目標 0.12–0.20 m）
+    open80: float      # z = 0.80 處前襟半開寬（開口寬 = 2 × open80）
+    open50: float      # z = 0.50 處前襟半開寬（開口寬 = 2 × open50）
 
 
-# 依審查表設定三層長片燕尾斜擺與倒 V 開襟（由內到外逐漸開闊，前襟與側尖微錯落顯層次）
+# 依 docs/concept/turnaround.png 放大量度（z = (1047 - y) * 0.00165）與細節清單 069–075 設定三層紗擺：
+#   - 最長層（內）：前 0.38 / 側尖 0.255 / 後 0.32（高於內裙底 0.095 約 16 cm，完整展示下方青綠水墨遠山）
+#   - 中層：前 0.62 / 側尖 0.470 / 後 0.52（對應正面斜尖 0.46–0.51、背面 0.50–0.52）
+#   - 最外短層：前 0.88 / 側尖 0.740 / 後 0.76（對應正面高腰短擺 0.88–0.92、背面 0.73–0.75）
+# 波浪：每層 9–11 個波，相位各錯開約 120°，下襬振幅 0.90–0.95 cm（純向外推，保證層間與內裙淨空皆 ≥ 8 mm）
 LAYERS = (
-    LayerSpec('long',  1, 0.0065, 0.012, 0.0030, 0.210, 0.125, 0.150, 98.0, 0.025, 0.072),
-    LayerSpec('mid',   2, 0.0170, 0.020, 0.0032, 0.400, 0.200, 0.320, 94.0, 0.030, 0.082),
-    LayerSpec('short', 3, 0.0275, 0.028, 0.0035, 0.620, 0.330, 0.500, 90.0, 0.035, 0.092),
+    LayerSpec('long',  1, 0.0092, 0.010, 0.0086, 11, 0.35, 0.380, 0.255, 0.320,  94.0, 0.030, 0.095),
+    LayerSpec('mid',   2, 0.0185, 0.025, 0.0090, 10, 2.45, 0.620, 0.470, 0.520,  96.0, 0.035, 0.105),
+    LayerSpec('short', 3, 0.0278, 0.040, 0.0090,  9, 4.55, 0.880, 0.740, 0.760, 100.0, 0.040, 0.115),
 )
 
 
@@ -477,15 +482,18 @@ def _sim_upper(body: bpy.types.Object, arm: bpy.types.Object, sp: GauzeSpec, sha
 
 # ───────────────────────── 3 層紗擺（長片倒 V 開襟＋兩側燕尾斜尖） ─────────────────────────
 
-def _build_layer(shape: skirt.SkirtShape, ls: LayerSpec, n_rows: int = 18) -> dict:
+def _build_layer(shape: skirt.SkirtShape, ls: LayerSpec, n_rows: int | None = None) -> dict:
     """
     一層長片紗擺（全部由腰封裙頭 z_top 開始垂落）：
       - 前中倒 V 開襟：在裙頭近前中線合攏（半開 6 mm），向下逐漸張開，精準通過 (z=0.80, open80) 與 (z=0.50, open50)；
       - 下襬線為斜弧＋兩側燕尾尖角（絕不水平）：前襟邊高 → 斜墜至兩側尖角最低 → 再斜回後中；
-      - 基準面取自內裙含直褶外包絡 shape.outer_point() 再向外偏移，三層共用同相位褶波，層間 3D 淨空穩定 ≥ 8 mm；
+      - 基準面取自內裙含直褶外包絡 shape.outer_point() 再向外偏移，加上各層錯開相位的柔和縱向波浪
+        （純向外推 0..2·amp，振幅由腰下 0 漸增至下襬 amp），保證層間與內裙 3D 淨空穩定 ≥ 8 mm；
       - 同步計算每個頂點到下襬與前襟邊界的最短 3D 弧長 trim_d（供預覽繪製 4 mm 細金邊）。
     """
     z_top = shape.z_top
+    if n_rows is None:
+        n_rows = {1: 16, 2: 14, 3: 12}.get(ls.rank, 14)
 
     def tt(z):
         return np.clip((z_top - z) / max(z_top - 0.12, 0.1), 0.0, 1.2)
@@ -501,7 +509,7 @@ def _build_layer(shape: skirt.SkirtShape, ls: LayerSpec, n_rows: int = 18) -> di
         return float(ls.open80 + (ls.open50 - ls.open80) * (0.80 - z) / 0.30)
 
     # 預先建立「高度 z → 對應開襟半寬的前襟角 θ_open(z)」查表，確保任意高度皆精準對齊倒 V 線
-    z_lut = np.linspace(0.08, z_top, 96)
+    z_lut = np.linspace(0.15, z_top, 96)
     th_lut = np.zeros_like(z_lut)
     ths_probe = np.linspace(0.01, 1.48, 360)
     for i, zv in enumerate(z_lut):
@@ -516,10 +524,11 @@ def _build_layer(shape: skirt.SkirtShape, ls: LayerSpec, n_rows: int = 18) -> di
             th_lut[i] = float(ths_probe[k - 1] + (ths_probe[k] - ths_probe[k - 1]) * (xo - x0) / max(x1 - x0, 1e-9))
 
     th_t = math.radians(ls.tip_deg)
-    # 在前襟邊（f=0.018）插入一條密邊帶，令預覽 4 mm 金邊在倒 V 轉角處完全均勻無小三角
-    f_col = np.concatenate([[0.0, 0.018], np.linspace(0.07, 1.0, 13)])
+    # 加細圓周取樣（半圈 34 欄、整圈 67 欄），令每道波浪約 6–7 段，下襬波浪起伏圓順不折角；
+    # 並在左／右前襟邊（f=0.015）插入密邊帶，令 4–5 mm 金邊均勻銳利
+    f_col = np.concatenate([[0.0, 0.015], np.linspace(0.055, 1.0, 17)])
     n1 = len(f_col)
-    g_col = np.linspace(0.0, 1.0, 12)[1:]      # 尖角後 → 後中 (1)
+    g_col = np.linspace(0.0, 1.0, 16)[1:]      # 尖角後 → 後中 (1)
     # 下襬高度（左半，由前襟邊 → 尖角 → 後中）：微凹斜弧突顯燕尾斜尖，後中自然柔順交會
     zh_front_side = ls.hem_front + (ls.hem_tip - ls.hem_front) * (0.78 * f_col + 0.22 * (f_col ** 1.6))
     zh_side_back = ls.hem_tip + (ls.hem_back - ls.hem_tip) * (0.68 * g_col + 0.32 * np.sin(0.5 * math.pi * g_col))
@@ -529,7 +538,7 @@ def _build_layer(shape: skirt.SkirtShape, ls: LayerSpec, n_rows: int = 18) -> di
     nc = len(zh)
     mid_c = len(zh_half) - 1                   # 後中欄索引
 
-    # 在下襬最底插入一條近邊密帶（u=0.988），令 4 mm 金邊沿整條斜下襬均勻銳利
+    # 在下襬最底插入一條近邊密帶（u=0.988），令 4–5 mm 金邊沿整條斜下襬均勻銳利
     u = np.concatenate([np.linspace(0.0, 0.96, n_rows - 1), [0.988, 1.0]])
     n_rows = len(u)
     Z = z_top + (zh[None, :] - z_top) * u[:, None]
@@ -545,7 +554,11 @@ def _build_layer(shape: skirt.SkirtShape, ls: LayerSpec, n_rows: int = 18) -> di
         S[r, :mid_c + 1] = s_left
         S[r, mid_c + 1:] = 2 * math.pi - s_left[-2::-1]
 
-    ripple = ls.ripple * kit.smoothstep(0.0, 0.45, tt(Z)) * np.sin(RIPPLE_M * S + 0.7)
+    # 柔和縱向波浪：由腰下（u=0）振幅 0 依 u² 漸增至下襬振幅 ls.amp，純向外推 (1 + sin) ∈ [0, 2·amp]；
+    # 偶對稱 cos(M·(S - π) + phase) 保持左右大致對稱又帶自然微錯落（用 |S - π| 讓左右對稱且後中無接縫）
+    env = (u[:, None] ** 2.0)
+    wave_arg = ls.waves * np.abs(S - math.pi) + ls.phase
+    ripple = ls.amp * env * (1.0 + np.cos(wave_arg))
     P3 = shape.outer_point(Z, S) + shape.normal_h(Z, S) * (off(Z) + ripple)[..., None]
 
     # 計算每個頂點到下襬（最後一列）與左右前襟邊（首尾欄）的最短 3D 弧長，用於預覽 4 mm 金色細邊
@@ -569,7 +582,8 @@ def _build_layer(shape: skirt.SkirtShape, ls: LayerSpec, n_rows: int = 18) -> di
             # (上左, 下左, 下右, 上右)：法線朝外
             faces.append([a, a + nc, b + nc, b])
     return {'P': P3.reshape(-1, 3), 'faces': faces, 'uv': uv, 'trim_d': trim_d,
-            'nr': n_rows, 'nc': nc, 'tip_c': n1 - 1, 'th_o': float(np.interp(0.5, z_lut, th_lut))}
+            'nr': n_rows, 'nc': nc, 'tip_c': n1 - 1, 'th_o': float(np.interp(0.5, z_lut, th_lut)),
+            'amp': ls.amp, 'waves': ls.waves, 'phase': ls.phase}
 
 
 # ───────────────────────── 組裝、快取 ─────────────────────────
@@ -623,7 +637,8 @@ def _assemble(upper: dict, layers: list[dict], meta: dict) -> dict:
         pattern.append(np.stack([np.zeros(n), ly['P'][:, 2]], 1))
         panel.append(np.full(n, -1, np.int8))
         trim_d.append(ly['trim_d'])
-        meta['layers'].append({'start': off, 'nr': ly['nr'], 'nc': ly['nc'], 'tip_c': ly['tip_c'], 'th_o': ly['th_o']})
+        meta['layers'].append({'start': off, 'nr': ly['nr'], 'nc': ly['nc'], 'tip_c': ly['tip_c'],
+                               'th_o': ly['th_o'], 'amp': ly['amp'], 'waves': ly['waves'], 'phase': ly['phase']})
         off += n
     return {'P': np.vstack(P).astype(np.float32), 'F': F, 'UV': np.vstack(UVL).astype(np.float32),
             'flayer': np.asarray(flayer, np.int8), 'vlayer': np.concatenate(vlayer),

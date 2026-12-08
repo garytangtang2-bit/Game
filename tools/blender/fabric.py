@@ -622,3 +622,534 @@ def texture_robe(robe: bpy.types.Object, sp: garment.RobeSpec, occluders: list[b
     nrm, ao = bake_normal_ao(robe, maps.height, occluders)
     kit.save_png(np.clip(0.5 + maps.height / HSCALE, 0, 1), out / 'robe_height.png')
     return save(maps, nrm, ao, out)
+
+
+# ───────────────────────── R4a-2：內裙＋外紗＋白靴程序化貼圖 ─────────────────────────
+
+def _srgb2lin(rgb255: tuple[int, int, int]) -> np.ndarray:
+    c = np.asarray(rgb255, dtype=np.float64) / 255.0
+    return np.where(c <= 0.04045, c / 12.92, np.power((c + 0.055) / 1.055, 2.4))
+
+
+def _save_rgba_srgb(rgb_lin: np.ndarray, alpha: np.ndarray, path: Path) -> None:
+    """RGB 線性轉 sRGB、Alpha 維持線性，存成 RGBA PNG"""
+    c = np.clip(rgb_lin, 0.0, 1.0)
+    srgb = np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1.0 / 2.4) - 0.055)
+    rgba = np.concatenate([srgb, np.clip(alpha[..., None], 0.0, 1.0)], axis=-1)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray((rgba * 255.0 + 0.5).astype(np.uint8), 'RGBA').save(path)
+
+
+def _height_to_normal(hgt: np.ndarray, du: float, dv: float, wrap_x: bool = True) -> np.ndarray:
+    """高度（公尺）→ 切線空間法線（+X 右、+Y 上、+Z 外），輸出 0..1"""
+    if wrap_x:
+        dx = (np.roll(hgt, -1, 1) - np.roll(hgt, 1, 1)) / (2.0 * du)
+    else:
+        dx = np.hstack([hgt[:, 1:2] - hgt[:, 0:1], (hgt[:, 2:] - hgt[:, :-2]) * 0.5, hgt[:, -1:] - hgt[:, -2:-1]]) / du
+    dy_rows = np.vstack([hgt[1:2] - hgt[0:1], (hgt[2:] - hgt[:-2]) * 0.5, hgt[-1:] - hgt[-2:-1]]) / dv
+    dy = -dy_rows
+    n = np.stack([-dx, -dy, np.ones_like(hgt)], axis=-1)
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    return n * 0.5 + 0.5
+
+
+def layout_inner_uvs(sk: bpy.types.Object, bodice: bpy.types.Object, shorts: bpy.types.Object, shape) -> None:
+    """
+    將合併前的內裙（白裙 + 淡青襯裙邊）、中衣、白長褲 UV 映射到 2048×1024 非重疊圖集：
+      - 主內裙（material_index 0）：u ∈ [0, 1]（無縫繞圈 θ/2π），v ∈ [0.22, 0.98]（HEM_Z → z_top）
+      - 淡青襯裙邊（material_index 1）：u ∈ [0, 1]，v ∈ [0.02, 0.09]
+      - 貼身中衣：u ∈ [0.02, 0.48]，v ∈ [0.11, 0.20]
+      - 白長褲：u ∈ [0.52, 0.98]，v ∈ [0.11, 0.20]
+    """
+    import skirt as skmod
+    z_top = float(shape.z_top)
+    hem_z = float(skmod.HEM_Z)
+    petti_z = float(skmod.PETTI_Z)
+
+    me = sk.data
+    uv = np.zeros(len(me.loops) * 2, np.float32)
+    me.uv_layers[0].data.foreach_get('uv', uv)
+    uv = uv.reshape(-1, 2)
+    vz = np.array([v.co.z for v in me.vertices], dtype=np.float64)
+    for p in me.polygons:
+        is_petti = p.material_index == 1
+        for li in p.loop_indices:
+            vi = me.loops[li].vertex_index
+            z = vz[vi]
+            if is_petti:
+                t = float(np.clip((z - petti_z) / max(0.140 - petti_z, 1e-4), 0.0, 1.0))
+                uv[li, 1] = 0.02 + 0.07 * t
+            else:
+                t = float(np.clip((z - hem_z) / max(z_top - hem_z, 1e-4), 0.0, 1.0))
+                uv[li, 1] = 0.22 + 0.76 * t
+    me.uv_layers[0].data.foreach_set('uv', uv.ravel())
+
+    def remap_box(obj: bpy.types.Object, u0: float, u1: float, v0: float, v1: float) -> None:
+        m = obj.data
+        if not m.uv_layers:
+            m.uv_layers.new(name='UVMap')
+        a = np.zeros(len(m.loops) * 2, np.float32)
+        m.uv_layers[0].data.foreach_get('uv', a)
+        a = a.reshape(-1, 2)
+        umin, umax = float(a[:, 0].min()), float(a[:, 0].max())
+        vmin, vmax = float(a[:, 1].min()), float(a[:, 1].max())
+        a[:, 0] = u0 + (u1 - u0) * np.clip((a[:, 0] - umin) / max(umax - umin, 1e-5), 0.0, 1.0)
+        a[:, 1] = v0 + (v1 - v0) * np.clip((a[:, 1] - vmin) / max(vmax - vmin, 1e-5), 0.0, 1.0)
+        m.uv_layers[0].data.foreach_set('uv', a.ravel())
+
+    remap_box(bodice, 0.02, 0.48, 0.11, 0.20)
+    remap_box(shorts, 0.52, 0.98, 0.11, 0.20)
+
+
+def _soft_mountain_profile(theta: np.ndarray, cycles: float, seed: int) -> np.ndarray:
+    """
+    柔和國畫山形輪廓（非規則三角形）：以低頻圓潤山峰疊加輕微次峰與起伏，
+    值域約 [0, 1]，沿圓周 2π 完全無縫。
+    """
+    zero = np.zeros_like(theta)
+    r = cycles / (2.0 * math.pi)
+    cx, sx = r * np.cos(theta), r * np.sin(theta)
+    # 主山勢：平滑正弦包絡 + 低頻 fBM 扭曲，形成圓頂錯落的群峰
+    n1 = 0.5 + 0.5 * fbm3(cx, sx, zero + 1.3, octaves=3, seed=seed, gain=0.45)
+    n2 = 0.5 + 0.5 * fbm3(cx * 2.1, sx * 2.1, zero + 4.7, octaves=3, seed=seed + 19, gain=0.42)
+    # 柔和峰形：避免尖刺，峰頂圓潤、谷地緩落
+    raw = 0.68 * (n1 ** 1.25) + 0.32 * (n2 ** 1.35)
+    lo, hi = float(raw.min()), float(raw.max())
+    return np.clip((raw - lo) / max(hi - lo, 1e-6), 0.0, 1.0)
+
+
+def texture_inner_skirt(shape, out: Path, w: int = 2048, h: int = 1024, seed: int = 19) -> dict[str, Path]:
+    """
+    程序化繪製 InnerSkirt 圖集（2048×1024，不透明雙面）：
+      - 主內裙（v ∈ [0.22, 0.98]）：暖月白絲 (238,232,226) + 32 道直褶明暗法線/AO +
+        三層柔和青綠水墨遠山（z 0.095–0.44，正面峰約 0.43、側面 0.41、背面 0.38；
+        近山 #758E8C、中峰 #9AB0AC、遠峰 #C2CECA，向上自然暈染融入米白）+ 底緣淡青暈染。
+      - 淡青襯裙邊（v ∈ [0.02, 0.09]）：淡青灰綠 (150,174,170)。
+      - 貼身中衣（[0.02,0.48]×[0.11,0.20]）：素白象牙絲 (232,227,218)。
+      - 白長褲（[0.52,0.98]×[0.11,0.20]）：象牙米白 (236,231,222)。
+    """
+    import skirt as skmod
+    z_top = float(shape.z_top)
+    hem_z = float(skmod.HEM_Z)
+
+    c_silk = _srgb2lin((238, 232, 226))       # 暖月白絲 #EEE8E2
+    c_bodice = _srgb2lin((232, 227, 218))     # 中衣素白 #E8E3DA
+    c_pants = _srgb2lin((236, 231, 222))      # 白長褲 #ECE7DE
+    c_petti = _srgb2lin((148, 172, 168))      # 淡青襯裙邊 #94ACA8
+    c_far = _srgb2lin((194, 206, 202))        # 遠峰 #C2CECA
+    c_mid = _srgb2lin((154, 176, 172))        # 中峰 #9AB0AC
+    c_near = _srgb2lin((117, 142, 140))       # 近山 #758E8C
+    c_hem_wash = _srgb2lin((148, 170, 166))   # 底擺淡青暈染 #94AAA6
+
+    u_1d = (np.arange(w, dtype=np.float64) + 0.5) / w
+    v_1d = 1.0 - (np.arange(h, dtype=np.float64) + 0.5) / h
+    U, V = np.meshgrid(u_1d, v_1d)
+
+    albedo = np.broadcast_to(c_silk, (h, w, 3)).copy()
+    height = np.zeros((h, w), dtype=np.float64)
+    ao = np.ones((h, w), dtype=np.float64)
+    rough = np.full((h, w), 0.56, dtype=np.float64)
+    metal = np.zeros((h, w), dtype=np.float64)
+
+    # ── 1) 主內裙區（v >= 0.21，上下略溢 0.01 防 mipmap 邊界滲色）──
+    m_sk = V >= 0.205
+    th_1d = u_1d * (2.0 * math.pi)
+    z_sk = hem_z + (z_top - hem_z) * np.clip((V - 0.22) / 0.76, 0.0, 1.0)
+    TH = np.broadcast_to(th_1d[None, :], (h, w))
+
+    # 32 道直褶：褶峰 1、褶谷 0，越往下襬越深
+    p_depth = np.clip((z_top - z_sk) / max(z_top - hem_z, 1e-4), 0.0, 1.0)
+    pleat = (0.5 + 0.5 * np.cos(skmod.PLEATS * TH)) ** 1.10
+    # 絲綢微織紋（經緯細紋，週期無縫）
+    weave = (0.5 + 0.5 * np.sin(2.0 * math.pi * U * 260.0)) * 0.5 + (0.5 + 0.5 * np.sin(2.0 * math.pi * V * 180.0)) * 0.5
+    silk_grain = 0.985 + 0.03 * weave
+
+    # 山高包絡（第 065 項）：正面 θ=0 約 0.435、側面 ±π/2 約 0.410、背面 π 約 0.385
+    z_env = 0.410 + 0.025 * np.cos(th_1d)
+    # 額外於正面中心與兩側微托主峰，令正面開襟處與側面皆見層次豐富的山頭
+    focus_front = np.exp(-((np.sin(0.5 * th_1d) / 0.22) ** 2))
+    focus_side = np.exp(-((np.cos(th_1d) / 0.35) ** 2))
+    focus_back = np.exp(-((np.cos(0.5 * th_1d) / 0.28) ** 2))
+
+    # 三層疊嶂山形（皆為圓潤自然水墨山脊，不呈規則三角形）
+    p_far = _soft_mountain_profile(th_1d, 3.2, seed + 1)
+    p_mid = _soft_mountain_profile(th_1d + 0.55, 4.4, seed + 17)
+    p_near = _soft_mountain_profile(th_1d - 0.40, 5.2, seed + 33)
+
+    # 遠峰：高至 z_env（前 0.43、側 0.41、背 0.38），山谷落在 ~0.24
+    r_far = 0.225 + (z_env - 0.225) * np.clip(0.18 + 0.76 * p_far + 0.14 * focus_front + 0.06 * focus_side, 0.0, 1.0)
+    # 中峰：高至 ~0.34（前）、0.32（側）、0.30（背），錯開主峰位置
+    r_mid = 0.165 + (z_env - 0.090 - 0.165) * np.clip(0.15 + 0.78 * p_mid + 0.12 * focus_side + 0.08 * focus_back, 0.0, 1.0)
+    # 近山：高至 ~0.23（前）、0.21（側）、0.20（背），厚重青綠墨韻
+    r_near = 0.120 + (z_env - 0.195 - 0.120) * np.clip(0.16 + 0.80 * p_near + 0.10 * focus_front, 0.0, 1.0)
+
+    # 水墨皴擦與雲霧筆觸（只計算主裙下半部 z < 0.50 以節省時間）
+    m_mtn = m_sk & (z_sk < 0.52)
+    rows_mtn = np.nonzero(m_mtn.any(axis=1))[0]
+    sk_col = np.broadcast_to(c_silk, (h, w, 3)).copy() * silk_grain[:, :, None]
+    mtn_rough_add = np.zeros((h, w), dtype=np.float64)
+
+    if len(rows_mtn):
+        r0, r1 = int(rows_mtn[0]), int(rows_mtn[-1]) + 1
+        zs = z_sk[r0:r1]
+        ths = TH[r0:r1]
+        # 皴擦雜訊（繞圈無縫）
+        brush = ring_fbm(ths, zs, cycles=22.0, zfreq=26.0, octaves=3, seed=seed + 51)
+        mist = 0.5 + 0.5 * ring_fbm(ths, zs, cycles=6.0, zfreq=9.0, octaves=3, seed=seed + 67)
+        stroke = 0.86 + 0.24 * (0.5 + 0.5 * ring_fbm(ths, zs, cycles=48.0, zfreq=14.0, octaves=2, seed=seed + 83))
+
+        # 由遠到近逐層暈染疊加（國畫青綠山水：山頭微濃、山腰雲霧略淡、向上融入米白）
+        col_sub = sk_col[r0:r1].copy()
+
+        # 層 1：遠峰 #C2CECA（極淡如煙嵐）
+        rf = r_far[None, :] + 0.008 * brush
+        in_far = smoothstep(rf + 0.026, rf - 0.016, zs)
+        fade_far = 0.42 + 0.58 * np.exp(-np.clip(rf - zs, 0.0, None) / 0.11)
+        w_far = np.clip(in_far * fade_far * (0.76 + 0.24 * mist) * stroke, 0.0, 0.92)
+        col_sub = col_sub * (1.0 - w_far[:, :, None]) + c_far[None, None, :] * w_far[:, :, None]
+
+        # 層 2：中峰 #9AB0AC（霧灰青）
+        rm = r_mid[None, :] + 0.006 * brush
+        in_mid = smoothstep(rm + 0.014, rm - 0.009, zs)
+        # 山脊頂略濃、山腳融入煙霧再往下與近山相接
+        fade_mid = 0.50 + 0.50 * np.exp(-np.clip(rm - zs, 0.0, None) / 0.085)
+        w_mid = np.clip(in_mid * fade_mid * (0.80 + 0.20 * mist) * stroke, 0.0, 0.95)
+        col_sub = col_sub * (1.0 - w_mid[:, :, None]) + c_mid[None, None, :] * w_mid[:, :, None]
+
+        # 層 3：近山 #758E8C（較實灰青墨綠，帶細膩皴擦明暗）
+        rn = r_near[None, :] + 0.0045 * brush
+        in_near = smoothstep(rn + 0.009, rn - 0.006, zs)
+        fade_near = 0.62 + 0.38 * np.exp(-np.clip(rn - zs, 0.0, None) / 0.070)
+        w_near = np.clip(in_near * fade_near * (0.84 + 0.16 * stroke), 0.0, 0.96)
+        col_sub = col_sub * (1.0 - w_near[:, :, None]) + c_near[None, None, :] * w_near[:, :, None]
+
+        # 底擺淡青微暈染（z 0.095–0.125 柔和過渡到襯裙邊）
+        hem_band = smoothstep(hem_z + 0.032, hem_z + 0.004, zs) * 0.35
+        col_sub = col_sub * (1.0 - hem_band[:, :, None]) + c_hem_wash[None, None, :] * hem_band[:, :, None]
+
+        sk_col[r0:r1] = col_sub
+        mtn_rough_add[r0:r1] = 0.07 * np.maximum.reduce([w_far, w_mid, w_near])
+
+    # 直褶柔和明暗（在平光下亦保留細膩布褶層次，且不影響主體米白色相）
+    valley = 1.0 - pleat
+    sk_col *= (1.0 - (0.035 + 0.055 * p_depth) * valley)[:, :, None]
+    sk_ao = np.clip(1.0 - (0.07 + 0.13 * p_depth) * valley - 0.08 * smoothstep(z_top - 0.06, z_top, z_sk), 0.68, 1.0)
+    sk_h = 0.00055 * p_depth * pleat + 0.00004 * weave
+    sk_rough = 0.54 + mtn_rough_add + 0.04 * valley
+
+    albedo[m_sk] = sk_col[m_sk]
+    ao[m_sk] = sk_ao[m_sk]
+    height[m_sk] = sk_h[m_sk]
+    rough[m_sk] = sk_rough[m_sk]
+
+    # ── 2) 淡青襯裙邊（v < 0.10）──
+    m_pet = V < 0.105
+    pet_col = c_petti[None, None, :] * (0.97 + 0.04 * weave[:, :, None]) * (1.0 - 0.06 * valley[:, :, None])
+    albedo[m_pet] = pet_col[m_pet]
+    ao[m_pet] = (0.94 - 0.08 * valley)[m_pet]
+    height[m_pet] = (0.00025 * pleat + 0.00004 * weave)[m_pet]
+    rough[m_pet] = 0.56
+
+    # ── 3) 中衣（左）與白長褲（右）（0.105 <= v < 0.205）──
+    m_midband = (V >= 0.105) & (V < 0.205)
+    m_bod = m_midband & (U < 0.50)
+    m_pan = m_midband & (U >= 0.50)
+    albedo[m_bod] = (c_bodice[None, None, :] * silk_grain[:, :, None])[m_bod]
+    rough[m_bod] = 0.58
+    ao[m_bod] = 0.96
+    height[m_bod] = (0.00004 * weave)[m_bod]
+
+    albedo[m_pan] = (c_pants[None, None, :] * silk_grain[:, :, None])[m_pan]
+    rough[m_pan] = 0.62
+    ao[m_pan] = 0.95
+    height[m_pan] = (0.00004 * weave)[m_pan]
+
+    # 法線圖：主裙圓周約 1.45 m，高度約 0.96 m
+    nrm = _height_to_normal(height, du=1.45 / w, dv=1.25 / h, wrap_x=True)
+    arm = np.stack([np.clip(ao, 0.0, 1.0), np.clip(rough, 0.0, 1.0), metal], axis=-1)
+
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {k: out / f'inner_{k}.png' for k in ('albedo', 'normal', 'arm')}
+    kit.save_png(albedo, paths['albedo'], srgb=True)
+    kit.save_png(nrm, paths['normal'])
+    kit.save_png(arm, paths['arm'])
+    return paths
+
+
+# 外紗圖集 UV 區塊常數（2048×1024）
+_GAUZE_UX0, _GAUZE_UX_SPAN = -0.68, 1.36
+_GAUZE_UZ0, _GAUZE_UZ_SPAN = 0.56, 0.86
+_GAUZE_LAYER_U = {1: (0.015, 0.315), 2: (0.350, 0.650), 3: (0.685, 0.985)}
+_GAUZE_LAYER_V = (0.020, 0.480)
+
+
+def _layer_uv_axes(P3: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """求紗擺 (nr, nc, 3) 網格的正規化弧長參數 col_t (nc,) 與 row_t (nr,)，令邊緣對齊像素且紋素均勻"""
+    nr, nc, _ = P3.shape
+    rmid = nr // 2
+    ds_c = np.linalg.norm(np.diff(P3[rmid], axis=0), axis=1)
+    cs = np.concatenate([[0.0], np.cumsum(ds_c)])
+    col_t = cs / max(float(cs[-1]), 1e-6)
+
+    # 每列到下襬（最後一列）的弧長平均，1 = 腰頭、0 = 下襬
+    ds_r = np.linalg.norm(np.diff(P3, axis=0), axis=2).mean(axis=1)
+    rs = np.concatenate([[0.0], np.cumsum(ds_r)])
+    row_t = 1.0 - rs / max(float(rs[-1]), 1e-6)
+    return col_t, row_t
+
+
+def layout_gauze_uvs(res) -> None:
+    """
+    將外紗（上身廣袖＋3 層斜尖紗擺）UV 規整至 2048×1024 非重疊圖集（必須在 attire.collar 之後呼叫）：
+      - 上身前片：[0.01, 0.49] × [0.51, 0.99]
+      - 上身後片：[0.51, 0.99] × [0.51, 0.99]
+      - 3 層紗擺（各自獨立矩形，下襬與前 V 開襟邊嚴格對齊像素軸線，4–5 mm 金邊零鋸齒）：
+        層 1 [0.015, 0.315]、層 2 [0.350, 0.650]、層 3 [0.685, 0.985]，v ∈ [0.02, 0.48]
+    """
+    me = res.obj.data
+    uv = np.zeros(len(me.loops) * 2, np.float32)
+    me.uv_layers[0].data.foreach_get('uv', uv)
+    uv = uv.reshape(-1, 2)
+    fl = res.face_layer
+    P = np.array([v.co for v in me.vertices], dtype=np.float64)
+
+    # 先預先算好 3 層紗擺的頂點 (u, v)
+    layer_uv_map: dict[int, tuple[int, np.ndarray, np.ndarray]] = {}
+    for k, ly in enumerate(res.meta['layers'], start=1):
+        s, nr, nc = int(ly['start']), int(ly['nr']), int(ly['nc'])
+        P3 = P[s:s + nr * nc].reshape(nr, nc, 3)
+        col_t, row_t = _layer_uv_axes(P3)
+        u0, u1 = _GAUZE_LAYER_U[k]
+        v0, v1 = _GAUZE_LAYER_V
+        uu = u0 + (u1 - u0) * col_t
+        vv = v0 + (v1 - v0) * row_t
+        layer_uv_map[k] = (s, uu, vv)
+
+    for fi, poly in enumerate(me.polygons):
+        k = int(fl[fi])
+        if k == 0:
+            for li in poly.loop_indices:
+                u_raw, v_raw = float(uv[li, 0]), float(uv[li, 1])
+                is_back = u_raw > 0.75
+                px = (u_raw - 1.5) if is_back else u_raw
+                u_n = np.clip((px - _GAUZE_UX0) / _GAUZE_UX_SPAN, 0.0, 1.0)
+                v_n = np.clip((v_raw - _GAUZE_UZ0) / _GAUZE_UZ_SPAN, 0.0, 1.0)
+                uv[li, 0] = (0.51 if is_back else 0.01) + 0.48 * u_n
+                uv[li, 1] = 0.51 + 0.48 * v_n
+        else:
+            s, uu, vv = layer_uv_map[k]
+            nc = int(res.meta['layers'][k - 1]['nc'])
+            for li in poly.loop_indices:
+                vi = me.loops[li].vertex_index - s
+                r, c = divmod(vi, nc)
+                uv[li, 0] = uu[c]
+                uv[li, 1] = vv[r]
+
+    me.uv_layers[0].data.foreach_set('uv', uv.ravel())
+
+
+def texture_gauze(res, spr, out: Path, w: int = 2048, h: int = 1024) -> dict[str, Path]:
+    """
+    程序化繪製外紗圖集（2048×1024 RGBA）：
+      - 白紗底色 (246,244,240)，紗擺向下漸變至極淡霧青白 #CFD7D3（第 075 項）；
+      - Alpha：身片／紗擺約 0.44–0.50、廣袖略透約 0.40（清晰透出膚色）；
+      - 所有外緣（領口、廣袖口、3 層紗擺斜下襬與倒 V 前開襟邊）皆有約 4.8 mm 幼金滾邊
+        (205,172,105)，金邊 alpha ≈ 0.96、金屬度 0.85、微浮雕法線。
+    """
+    import gauze as gmod
+    c_white = _srgb2lin((246, 244, 240))    # 白紗 #F6F4F0
+    c_mist = _srgb2lin((207, 215, 211))     # 下擺霧青白 #CFD7D3
+    c_gold = _srgb2lin((205, 172, 105))     # 香檳金滾邊 #CDAC69
+
+    u_1d = (np.arange(w, dtype=np.float64) + 0.5) / w
+    v_1d = 1.0 - (np.arange(h, dtype=np.float64) + 0.5) / h
+    U, V = np.meshgrid(u_1d, v_1d)
+
+    albedo = np.broadcast_to(c_white, (h, w, 3)).copy()
+    alpha = np.full((h, w), 0.46, dtype=np.float64)
+    gold = np.zeros((h, w), dtype=np.float64)
+    height = np.zeros((h, w), dtype=np.float64)
+    rough = np.full((h, w), 0.46, dtype=np.float64)
+    ao = np.full((h, w), 0.96, dtype=np.float64)
+    valid = np.zeros((h, w), dtype=bool)
+
+    # 細薄歐根紗經緯微網紋
+    weave_u = np.sin(2.0 * math.pi * U * 380.0)
+    weave_v = np.sin(2.0 * math.pi * V * 240.0)
+    weave = 0.5 + 0.25 * weave_u + 0.25 * weave_v
+    height += 0.00003 * weave
+
+    # ── 1) 上半部（v >= 0.50）：前片（左）與後片（右）──
+    def paint_upper_panel(is_back: bool) -> None:
+        u0, u1 = (0.51, 0.99) if is_back else (0.01, 0.49)
+        v0, v1 = 0.51, 0.99
+        c0, c1 = int(math.floor(u0 * w)), int(math.ceil(u1 * w))
+        r0, r1 = int(math.floor((1.0 - v1) * h)), int(math.ceil((1.0 - v0) * h))
+        pw, ph = c1 - c0, r1 - r0
+        px_1d = _GAUZE_UX0 + ((np.arange(pw) + 0.5) / pw) * _GAUZE_UX_SPAN
+        pz_1d = _GAUZE_UZ0 + (1.0 - (np.arange(ph) + 0.5) / ph) * _GAUZE_UZ_SPAN
+        PX, PZ = np.meshgrid(px_1d, pz_1d)
+
+        # 用 2D 紙樣多邊形計算領口與袖口邊緣的精確歐氏距離（公尺）
+        segs = gmod.gauze_segments(spr, not is_back)
+        trim_img = Image.new('L', (pw, ph), 0)
+        dr = ImageDraw.Draw(trim_img)
+
+        def to_local_px(pts: np.ndarray) -> list[tuple[float, float]]:
+            xs = (pts[:, 0] - _GAUZE_UX0) / _GAUZE_UX_SPAN * pw
+            ys = (1.0 - (pts[:, 1] - _GAUZE_UZ0) / _GAUZE_UZ_SPAN) * ph
+            return [(float(x), float(y)) for x, y in zip(xs, ys)]
+
+        for sg in segs:
+            if sg.name.startswith(('cuff', 'neck')):
+                pts = garment.catmull(sg.ctrl, 0.002)
+                dr.line(to_local_px(pts), fill=255, width=1)
+        # 水平與垂直每像素公尺數（接近等比，用 sampling 算精確歐氏距離）
+        sx_m = _GAUZE_UX_SPAN / pw
+        sy_m = _GAUZE_UZ_SPAN / ph
+        d_edge = ndimage.distance_transform_edt(np.asarray(trim_img) == 0, sampling=(sy_m, sx_m))
+        g_mask = smoothstep(0.0054, 0.0040, d_edge)
+
+        # 廣袖（|px| > 0.20）略透（alpha ≈ 0.40）讓手臂膚色清晰透出；胸背約 0.48
+        sl_t = smoothstep(0.18, 0.28, np.abs(PX))
+        a_panel = 0.48 - 0.08 * sl_t + 0.025 * (weave[r0:r1, c0:c1] - 0.5)
+        # 廣袖最下垂處微微泛極淡霧青呼應裙擺（極輕微 12%）
+        mist_t = smoothstep(0.95, 0.65, PZ) * sl_t * 0.14
+        col_panel = c_white[None, None, :] * (1.0 - mist_t[:, :, None]) + c_mist[None, None, :] * mist_t[:, :, None]
+
+        albedo[r0:r1, c0:c1] = col_panel
+        alpha[r0:r1, c0:c1] = a_panel
+        gold[r0:r1, c0:c1] = np.maximum(gold[r0:r1, c0:c1], g_mask)
+        valid[r0:r1, c0:c1] = True
+
+    paint_upper_panel(False)
+    paint_upper_panel(True)
+
+    # ── 2) 下半部（v < 0.50）：3 層斜尖紗擺 ──
+    P = np.array([v.co for v in res.obj.data.vertices], dtype=np.float64)
+    v0_l, v1_l = _GAUZE_LAYER_V
+    r0_l, r1_l = int(math.floor((1.0 - v1_l) * h)), int(math.ceil((1.0 - v0_l) * h))
+    ph_l = r1_l - r0_l
+    vt_1d = 1.0 - (np.arange(ph_l) + 0.5) / ph_l   # 1 = 腰頭、0 = 下襬
+
+    for k, ly in enumerate(res.meta['layers'], start=1):
+        s, nr, nc = int(ly['start']), int(ly['nr']), int(ly['nc'])
+        P3 = P[s:s + nr * nc].reshape(nr, nc, 3)
+        col_t, row_t = _layer_uv_axes(P3)
+        u0_l, u1_l = _GAUZE_LAYER_U[k]
+        c0_l, c1_l = int(math.floor(u0_l * w)), int(math.ceil(u1_l * w))
+        pw_l = c1_l - c0_l
+        ut_1d = (np.arange(pw_l) + 0.5) / pw_l
+
+        # 計算每個網格點到下襬、左前襟、右前襟的真實 3D 弧長（公尺），再雙線性內插至像素格
+        d_hem = np.zeros((nr, nc), dtype=np.float64)
+        for r in range(nr - 2, -1, -1):
+            d_hem[r] = d_hem[r + 1] + np.linalg.norm(P3[r] - P3[r + 1], axis=1)
+        d_left = np.zeros((nr, nc), dtype=np.float64)
+        for c in range(1, nc):
+            d_left[:, c] = d_left[:, c - 1] + np.linalg.norm(P3[:, c] - P3[:, c - 1], axis=1)
+        d_right = np.zeros((nr, nc), dtype=np.float64)
+        for c in range(nc - 2, -1, -1):
+            d_right[:, c] = d_right[:, c + 1] + np.linalg.norm(P3[:, c] - P3[:, c + 1], axis=1)
+
+        # row_t 由 1 遞減至 0，反轉為遞增以便 np.interp 雙線性內插
+        rt_asc = row_t[::-1]
+        Z_asc = P3[::-1, :, 2]
+        dh_asc = d_hem[::-1, :]
+        dl_asc = d_left[::-1, :]
+        dr_asc = d_right[::-1, :]
+
+        # 先沿欄內插到 pw_l，再沿列內插到 ph_l
+        def interp_grid(G_asc: np.ndarray) -> np.ndarray:
+            tmp = np.empty((nr, pw_l), dtype=np.float64)
+            for r in range(nr):
+                tmp[r] = np.interp(ut_1d, col_t, G_asc[r])
+            out_g = np.empty((ph_l, pw_l), dtype=np.float64)
+            for c in range(pw_l):
+                out_g[:, c] = np.interp(vt_1d, rt_asc, tmp[:, c])
+            return out_g
+
+        Z_px = interp_grid(Z_asc)
+        d_edge = np.minimum(interp_grid(dh_asc), np.minimum(interp_grid(dl_asc), interp_grid(dr_asc)))
+        # 4.8 mm 幼金滾邊（像素對齊邊界，銳利清晰無鋸齒）
+        g_mask = smoothstep(0.0054, 0.0040, d_edge)
+
+        # 色彩漸變（第 075 項）：上段乳白象牙 #F6F4F0 → 向下漸變至極淡霧青白 #CFD7D3
+        grad_t = smoothstep(0.86, 0.28, Z_px)
+        col_ly = c_white[None, None, :] * (1.0 - grad_t[:, :, None]) + c_mist[None, None, :] * grad_t[:, :, None]
+        # 紗擺透明度：腰下約 0.49、向下擺漸透至 0.43，保留層次又不掩蓋內裙遠山
+        a_ly = 0.43 + 0.06 * smoothstep(0.45, 0.98, Z_px) + 0.02 * (weave[r0_l:r1_l, c0_l:c1_l] - 0.5)
+
+        albedo[r0_l:r1_l, c0_l:c1_l] = col_ly
+        alpha[r0_l:r1_l, c0_l:c1_l] = a_ly
+        gold[r0_l:r1_l, c0_l:c1_l] = np.maximum(gold[r0_l:r1_l, c0_l:c1_l], g_mask)
+        valid[r0_l:r1_l, c0_l:c1_l] = True
+
+    # 合成金邊：顏色、近不透明 alpha≈0.96、粗糙度 0.30、金屬度 0.85、浮起 0.35 mm
+    stitch = 0.5 + 0.5 * np.sin(2.0 * math.pi * (U + V) * 420.0)
+    albedo = albedo * (1.0 - gold[:, :, None]) + c_gold[None, None, :] * gold[:, :, None]
+    alpha = alpha * (1.0 - gold) + 0.96 * gold
+    rough = rough * (1.0 - gold) + 0.30 * gold
+    metal = 0.85 * gold
+    height += gold * (0.00032 + 0.00008 * stitch)
+
+    # 對 UV 島外做像素外擴，杜絕 mipmap 滲色黑邊
+    albedo = dilate(albedo, valid)
+    alpha = dilate(alpha, valid)
+    rough = dilate(rough, valid)
+    metal = dilate(metal, valid)
+    ao = dilate(ao, valid)
+    height = dilate(height, valid)
+
+    nrm = _height_to_normal(height, du=2.8 / w, dv=1.8 / h, wrap_x=False)
+    arm = np.stack([np.clip(ao, 0.0, 1.0), np.clip(rough, 0.0, 1.0), np.clip(metal, 0.0, 1.0)], axis=-1)
+
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {k: out / f'gauze_{k}.png' for k in ('albedo', 'normal', 'arm')}
+    _save_rgba_srgb(albedo, alpha, paths['albedo'])
+    kit.save_png(nrm, paths['normal'])
+    kit.save_png(arm, paths['arm'])
+    return paths
+
+
+def layout_boots_uv(boots: bpy.types.Object) -> None:
+    """為布靴建立按高度展開的簡易 UV（v = z / 0.15），供鞋面象牙白與鞋底分色"""
+    me = boots.data
+    if not me.uv_layers:
+        me.uv_layers.new(name='UVMap')
+    P = np.array([v.co for v in me.vertices], dtype=np.float64)
+    uv = np.zeros((len(me.loops), 2), dtype=np.float32)
+    for li, lp in enumerate(me.loops):
+        p = P[lp.vertex_index]
+        u = 0.5 + 0.45 * math.atan2(p[0], -p[1]) / math.pi
+        v = float(np.clip(p[2] / 0.15, 0.0, 1.0))
+        uv[li] = (u, v)
+    me.uv_layers[0].data.foreach_set('uv', uv.ravel())
+
+
+def texture_boots(out: Path, size: int = 128) -> dict[str, Path]:
+    """
+    象牙米白布靴程序化貼圖（R4a-2 過渡配色，刺繡與鞋頭形狀留待 R4d）：
+      - 鞋面（z ≥ 0.015）：象牙米白緞 #ECE7DE
+      - 鞋底（z < 0.015）：千層底米白 #DDD6CA
+    """
+    c_upper = _srgb2lin((236, 231, 222))   # #ECE7DE
+    c_sole = _srgb2lin((221, 214, 202))    # #DDD6CA
+    v_1d = 1.0 - (np.arange(size, dtype=np.float64) + 0.5) / size
+    z = v_1d[:, None] * 0.15
+    is_upper = smoothstep(0.014, 0.017, z)
+    seam = np.exp(-(((z - 0.0155) / 0.0018) ** 2))
+
+    albedo = np.broadcast_to(c_sole, (size, size, 3)).copy()
+    albedo = albedo * (1.0 - is_upper[:, :, None]) + c_upper[None, None, :] * is_upper[:, :, None]
+    albedo *= (1.0 - 0.08 * seam)[:, :, None]
+    ao = np.broadcast_to(0.95 - 0.14 * seam, (size, size)).copy()
+    rough = np.broadcast_to(0.76 * (1.0 - is_upper) + 0.52 * is_upper, (size, size)).copy()
+    metal = np.zeros((size, size), dtype=np.float64)
+    arm = np.stack([ao, rough, metal], axis=-1)
+
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {k: out / f'boots_{k}.png' for k in ('albedo', 'arm')}
+    kit.save_png(albedo, paths['albedo'], srgb=True)
+    kit.save_png(arm, paths['arm'])
+    return paths
