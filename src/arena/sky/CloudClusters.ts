@@ -1,5 +1,5 @@
 import {
-  BufferGeometry, Color, DoubleSide, Euler, Group, InstancedBufferAttribute, InstancedMesh, Matrix4,
+  BufferGeometry, Color, DoubleSide, Euler, FrontSide, Group, InstancedBufferAttribute, InstancedMesh, Matrix4,
   Quaternion, ShaderMaterial, Vector3,
 } from 'three';
 import type { QualityLevel } from '../../render/Quality';
@@ -7,6 +7,7 @@ import type { CloudTuning } from '../tuning';
 import { buildCumulusLobes, type CloudLobeSpec } from './CloudClusterData';
 import { createSmoothCloudGeometry } from './CloudGeometry';
 import { applyCloudQualityDefines, TOON_CLOUD_FRAG, TOON_CLOUD_VERT } from './CloudShaders';
+import { CLOUD_HALO_FRAG, CLOUD_HALO_VERT } from './CloudSoftShaders';
 import { installSkyShaderCheckHook } from './ShaderCheck';
 
 /** 積雲瓣體按距離分級細分：近景 detail 2/3，遠地平線 detail 1（80 三角形，省 75%） */
@@ -95,7 +96,9 @@ export class CloudClusters {
   readonly group = new Group();
   readonly mesh: InstancedMesh;
   readonly farMesh: InstancedMesh;
+  readonly haloMesh: InstancedMesh;
   readonly material: ShaderMaterial;
+  readonly haloMaterial: ShaderMaterial;
   private readonly nearGeos: Record<QualityLevel, BufferGeometry>;
   private readonly farGeos: Record<QualityLevel, BufferGeometry>;
   private readonly nearBand: BandData;
@@ -118,6 +121,12 @@ export class CloudClusters {
     const farLow = createSmoothCloudGeometry(1, CLUSTER_DETAIL_FAR, 314, 0.20);
     this.farGeos = { high: farHigh, medium: farLow, low: farLow };
 
+    const sunNorm = sunDir.clone().normalize();
+    const colorHigh = new Color(tuning.colorHigh);
+    const colorLow = new Color(tuning.colorLow);
+    const colorRim = new Color('#ffd2a6');
+    const colorFog = new Color('#c9a4dc');
+
     this.material = new ShaderMaterial({
       name: 'ToonSolidCumulusClouds',
       transparent: false,
@@ -127,28 +136,60 @@ export class CloudClusters {
       uniforms: {
         uTime: { value: 0 },
         uSpeed: { value: Math.min(0.65, Math.max(0.05, tuning.speed)) },
-        uSunDir: { value: sunDir.clone().normalize() },
-        uColorHigh: { value: new Color(tuning.colorHigh) },
-        uColorLow: { value: new Color(tuning.colorLow) },
-        uColorInk: { value: new Color('#241c52') },
-        uColorSunRim: { value: new Color('#ffdf98') },
-        uFogColor: { value: new Color('#b892d4') },
+        uSunDir: { value: sunNorm.clone() },
+        uColorHigh: { value: colorHigh.clone() },
+        uColorLow: { value: colorLow.clone() },
+        uColorInk: { value: new Color('#4c3a73') },
+        uColorSunRim: { value: colorRim.clone() },
+        uFogColor: { value: colorFog.clone() },
         uGlobalOpacity: { value: tuning.opacity },
       },
       vertexShader: TOON_CLOUD_VERT,
       fragmentShader: TOON_CLOUD_FRAG,
     });
 
+    this.haloMaterial = new ShaderMaterial({
+      name: 'CumulusSoftHalo',
+      transparent: true,
+      depthWrite: false,
+      side: FrontSide,
+      fog: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uSpeed: { value: Math.min(0.65, Math.max(0.05, tuning.speed)) },
+        uShellExpand: { value: 1.11 },
+        uSunDir: { value: sunNorm.clone() },
+        uColorHigh: { value: colorHigh.clone() },
+        uColorLow: { value: colorLow.clone() },
+        uColorSunRim: { value: colorRim.clone() },
+        uFogColor: { value: colorFog.clone() },
+        uGlobalOpacity: { value: tuning.opacity },
+      },
+      vertexShader: CLOUD_HALO_VERT,
+      fragmentShader: CLOUD_HALO_FRAG,
+    });
+
     this.mesh = populateCloudBand(this.nearBand.lobes, [nearMid, nearHigh, nearLow], this.material, 'solidCumulusCloudsNear');
     this.farMesh = populateCloudBand(this.farBand.lobes, [farLow, farHigh], this.material, 'solidCumulusCloudsFar');
+    // 近中景積雲蓬鬆半透明外殼：共用 nearLow 幾何與實例矩陣，只增 1 draw call、低畫質關閉
+    this.haloMesh = new InstancedMesh(nearLow, this.haloMaterial, Math.max(1, this.nearBand.lobes.length));
+    this.haloMesh.name = 'cumulusCloudsHalo';
+    this.haloMesh.instanceMatrix = this.mesh.instanceMatrix;
+    this.haloMesh.count = this.mesh.count;
+    this.haloMesh.castShadow = false;
+    this.haloMesh.receiveShadow = false;
+    this.haloMesh.renderOrder = 1;
+    this.haloMesh.frustumCulled = true;
+    this.haloMesh.boundingSphere = this.mesh.boundingSphere;
+
     installSkyShaderCheckHook(this.mesh);
-    this.group.add(this.mesh, this.farMesh);
+    this.group.add(this.mesh, this.farMesh, this.haloMesh);
 
     this.applyQuality('medium');
     this.applyTuning(tuning);
   }
 
-  /** 依畫質與距離帶切換細分幾何、實例數與著色器路徑 */
+  /** 依畫質與距離帶切換細分幾何、實例數、半透明蓬鬆外殼與著色器路徑 */
   applyQuality(level: QualityLevel): void {
     this.quality = level;
     const low = level === 'low';
@@ -157,6 +198,8 @@ export class CloudClusters {
     applyCloudQualityDefines(this.material, low);
     this.mesh.count = this.nearBand.counts[level];
     this.mesh.visible = this.mesh.count > 0;
+    this.haloMesh.count = this.mesh.count;
+    this.haloMesh.visible = !low && this.haloMesh.count > 0;
     this.farMesh.count = this.farBand.counts[level];
     this.farMesh.visible = this.farMesh.count > 0;
   }
@@ -170,34 +213,43 @@ export class CloudClusters {
   }
 
   applyTuning(tuning: CloudTuning): void {
-    const u = this.material.uniforms;
-    if (u['uSpeed']) u['uSpeed'].value = Math.min(0.65, Math.max(0.05, tuning.speed));
-    (u['uColorHigh']?.value as Color | undefined)?.set(tuning.colorHigh);
-    (u['uColorLow']?.value as Color | undefined)?.set(tuning.colorLow);
-    if (u['uGlobalOpacity']) u['uGlobalOpacity'].value = tuning.opacity;
+    const speed = Math.min(0.65, Math.max(0.05, tuning.speed));
+    for (const mat of [this.material, this.haloMaterial]) {
+      const u = mat.uniforms;
+      if (u['uSpeed']) u['uSpeed'].value = speed;
+      (u['uColorHigh']?.value as Color | undefined)?.set(tuning.colorHigh);
+      (u['uColorLow']?.value as Color | undefined)?.set(tuning.colorLow);
+      if (u['uGlobalOpacity']) u['uGlobalOpacity'].value = tuning.opacity;
+    }
   }
 
   setSunDirection(dir: Vector3): void {
     (this.material.uniforms['uSunDir']?.value as Vector3 | undefined)?.copy(dir).normalize();
+    (this.haloMaterial.uniforms['uSunDir']?.value as Vector3 | undefined)?.copy(dir).normalize();
   }
 
   setFogColor(hex: string): void {
     (this.material.uniforms['uFogColor']?.value as Color | undefined)?.set(hex);
+    (this.haloMaterial.uniforms['uFogColor']?.value as Color | undefined)?.set(hex);
   }
 
   update(dt: number): void {
     const uTime = this.material.uniforms['uTime'];
     if (uTime) uTime.value = (uTime.value as number) + dt;
+    const hTime = this.haloMaterial.uniforms['uTime'];
+    if (hTime) hTime.value = (hTime.value as number) + dt;
   }
 
   dispose(): void {
     this.mesh.dispose();
     this.farMesh.dispose();
+    this.haloMesh.dispose();
     this.nearGeos.high.dispose();
     this.nearGeos.medium.dispose();
     this.nearGeos.low.dispose();
     this.farGeos.high.dispose();
     this.farGeos.low.dispose();
     this.material.dispose();
+    this.haloMaterial.dispose();
   }
 }

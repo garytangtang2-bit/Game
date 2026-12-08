@@ -73,15 +73,15 @@ float billowNoise(vec3 p) {
 }
 `;
 
-/** 僅供片元著色器使用之微分抗鋸齒色階與螢幕空間抖色溶解（嚴禁注入頂點著色器） */
+/** 僅供片元著色器使用之微分抗鋸齒色階、島嶼軟交界與螢幕抖色（嚴禁注入頂點著色器） */
 export const CLOUD_FRAG_UTILS_GLSL = /* glsl */ `
-// 參考 smoke-column.js 的 styleStep：清脆 fwidth 抗鋸齒色階邊界（僅限片元著色器）
-float styleStep(float edge, float value) {
-  float aa = clamp(fwidth(value) * 1.15, 0.012, 0.045);
+// 參考 smoke-column.js 的 styleStep：加入可調柔邊係數，使 cel 分層細碎柔和不僵硬（僅限片元）
+float softCelStep(float edge, float value, float softness) {
+  float aa = max(clamp(fwidth(value) * 1.35, 0.016, 0.055), softness);
   return smoothstep(edge - aa, edge + aa, value);
 }
 
-// 螢幕空間交錯梯度雜訊（兼用於防色帶與極遠邊界不透明抖色溶解）
+// 螢幕空間交錯梯度雜訊（兼用於邊緣蓬鬆抖色柔化與極遠邊界淡出）
 float screenDither(vec2 fragCoord) {
   return fract(52.9829189 * fract(dot(fragCoord, vec2(0.06711056, 0.00583715))));
 }
@@ -90,9 +90,29 @@ float screenDither(vec2 fragCoord) {
 vec3 sunsetAerialColor(vec3 viewDir, vec3 sunDir, vec3 fogColor) {
   float up = max(viewDir.y, 0.0);
   float sunFwd = max(dot(viewDir, sunDir), 0.0);
-  vec3 coolSky = mix(fogColor, vec3(0.46, 0.36, 0.72), smoothstep(0.02, 0.36, up));
-  vec3 warmHorizon = mix(vec3(0.96, 0.62, 0.68), vec3(1.0, 0.80, 0.56), pow(sunFwd, 1.8));
-  return mix(coolSky, warmHorizon, pow(sunFwd, 1.4) * 0.68 + (1.0 - smoothstep(0.0, 0.24, up)) * 0.22);
+  vec3 coolSky = mix(fogColor, vec3(0.54, 0.44, 0.78), smoothstep(0.02, 0.36, up));
+  vec3 warmHorizon = mix(vec3(0.98, 0.68, 0.72), vec3(1.0, 0.84, 0.62), pow(sunFwd, 1.6));
+  return mix(coolSky, warmHorizon, pow(sunFwd, 1.35) * 0.68 + (1.0 - smoothstep(0.0, 0.26, up)) * 0.26);
+}
+
+// 解析式主島與三座衛星島軟交界遮罩（模擬 soft-particle depth fade，避免雲體與懸崖切出硬線）
+float islandSoftMask(vec3 wp, float pad) {
+  float ang = atan(wp.z, wp.x);
+  float edgeR = 36.0 + cos(ang * 4.0) * 2.4 + sin(ang * 3.0 + 0.5) * 1.7 + cos(ang * 7.0 - 0.8) * 1.15;
+  // 懸崖隨深度內縮成錐底，令雲海可輕輕貼近島底但絕不穿出硬邊
+  float taper = smoothstep(-24.0, -3.5, wp.y);
+  float rEff = edgeR * mix(0.58, 1.0, taper);
+  float rMain = length(wp.xz);
+  float mainTop = smoothstep(-21.0, -4.5, wp.y);
+  float mainFade = smoothstep(rEff - 2.0, rEff + pad, rMain);
+  float c = mix(1.0, mainFade, mainTop);
+
+  float satTop = smoothstep(-16.0, -3.0, wp.y);
+  float d1 = length(wp.xz - vec2(-34.0, -47.0));
+  float d2 = length(wp.xz - vec2(33.0, -47.0));
+  float d3 = length(wp.xz - vec2(57.0, -3.0));
+  float satFade = smoothstep(11.5, 11.5 + pad * 0.9, min(d1, min(d2, d3)));
+  return c * mix(1.0, satFade, satTop);
 }
 `;
 
@@ -117,30 +137,29 @@ varying float vRelief;
 
 ${CLOUD_NOISE_COMMON_GLSL}
 
-// 強低頻脊狀位移（塑造分瓣凹凸）＋細層次膨脹＋平底壓縮（絕不含任何微分函數）
+// 強低頻脊狀位移（大瓣）＋中頻圓捲＋高頻細小凸起與捲邊（絕不含任何微分函數）
 vec3 cloudSurface(vec3 dir, float seed, float dispAmp, float flatBottom, float flowT, out float reliefOut) {
-  vec3 driftOff = vec3(seed * 1.7 + flowT * 0.12, -flowT * 0.08 + seed * 0.4, seed * 0.9 - flowT * 0.09);
-  vec3 lowP = dir * 1.32 + driftOff;
+  vec3 driftOff = vec3(seed * 1.7 + flowT * 0.065, -flowT * 0.038 + seed * 0.4, seed * 0.9 - flowT * 0.052);
+  vec3 lowP = dir * 1.38 + driftOff;
   #ifdef CLOUD_LOW_QUALITY
-    // 低畫質單八度低頻脊狀位移（每點 3 次 noise3）
     float lowRidge = ridgeFbm(lowP);
     float disp = (lowRidge - 0.44) * dispAmp * 1.15;
     reliefOut = clamp(lowRidge * 1.18, 0.0, 1.0);
   #else
-    // 中／高畫質：強低頻脊狀大瓣（2 八度）＋高頻細瓣（1 八度）
     float lowRidge = ridgeFbm(lowP);
-    float finePuff = noise3(dir * 2.85 + driftOff * 1.35 + vec3(3.1, -2.4, 5.7));
-    float combined = lowRidge * 0.74 + finePuff * 0.26;
-    float disp = (combined - 0.45) * dispAmp * 1.24;
-    reliefOut = clamp(lowRidge * 0.78 + finePuff * 0.32, 0.0, 1.0);
+    float midPuff = billowNoise(dir * 2.65 + driftOff * 1.25 + vec3(3.1, -2.4, 5.7));
+    float fineCurl = noise3(dir * 5.20 - driftOff * 1.65 + vec3(-4.7, 6.2, 1.9));
+    float combined = lowRidge * 0.58 + midPuff * 0.28 + fineCurl * 0.14;
+    float disp = (combined - 0.46) * dispAmp * 1.32;
+    reliefOut = clamp(lowRidge * 0.62 + midPuff * 0.26 + fineCurl * 0.22, 0.0, 1.0);
   #endif
 
-  // 底部減少位移幅度並明顯壓平、微外展，形成經典平底積雲底部輪廓
-  float underWeight = smoothstep(-0.08, -0.78, dir.y) * flatBottom;
-  float effDisp = disp * (1.0 - underWeight * 0.55);
+  // 底部減少位移幅度並略壓平、微外展，保留平底積雲結構但不僵硬
+  float underWeight = smoothstep(-0.06, -0.76, dir.y) * flatBottom;
+  float effDisp = disp * (1.0 - underWeight * 0.48);
   vec3 p = dir * (1.0 + effDisp);
   float flatFloor = -0.34;
-  float squashedY = flatFloor + (p.y - flatFloor) * (1.0 - flatBottom * 0.72);
+  float squashedY = flatFloor + (p.y - flatFloor) * (1.0 - flatBottom * 0.68);
   p.y = mix(p.y, squashedY, underWeight);
   p.xz *= 1.0 + underWeight * 0.14;
   return p;
@@ -151,8 +170,6 @@ void main() {
   vMeta = aCloudMeta;
   vForm = aCloudForm;
   float seed = aCloudParams.z;
-  float driftAmp = aCloudParams.w;
-  float phase = aCloudMeta.x;
   float dispAmp = aCloudMeta.y;
   float flatBottom = aCloudForm.z;
   float flowT = uTime * max(0.05, uSpeed);
@@ -177,16 +194,8 @@ void main() {
   vLocalPos = displaced;
   vRelief = reliefCenter;
 
-  // 柔和連續飄移（只依靜態 phase 與 uTime 正弦滑移，永不穿島或閃爍）
-  float freq = 0.068 * uSpeed;
-  vec3 drift = vec3(
-    sin(uTime * freq + phase) * driftAmp,
-    cos(uTime * freq * 0.65 + phase * 1.3) * min(0.65, driftAmp * 0.15),
-    cos(uTime * freq * 0.82 - phase * 0.7) * driftAmp * 0.58
-  );
-
+  // 雲團本體保持穩定不整團飄移，僅由雲面噪聲隨時間輕微流動
   vec4 wp = modelMatrix * instanceMatrix * vec4(displaced, 1.0);
-  wp.xyz += drift;
   vWorldPos = wp.xyz;
 
   // 正確處理非均勻縮放（平底寬瓣）的法線逆轉置
@@ -233,21 +242,7 @@ varying float vRelief;
 ${CLOUD_NOISE_COMMON_GLSL}
 ${CLOUD_FRAG_UTILS_GLSL}
 
-// 主島與三座衛星島避讓距離遮罩（防止雲體穿入可踏競技場）
-float islandClearance(vec3 wp) {
-  float rMain = length(wp.xz);
-  float mainTop = smoothstep(-13.5, -5.0, wp.y);
-  float mainOk = smoothstep(34.5, 42.5, rMain);
-  float c = mix(1.0, mainOk, mainTop);
-
-  float satTop = smoothstep(-13.0, -3.5, wp.y);
-  float d1 = length(wp.xz - vec2(-34.0, -47.0));
-  float d2 = length(wp.xz - vec2(33.0, -47.0));
-  float d3 = length(wp.xz - vec2(57.0, -3.0));
-  float satOk = smoothstep(12.2, 18.5, min(d1, min(d2, d3)));
-  return c * mix(1.0, satOk, satTop);
-}
-
+// 改用共用解析式島嶼軟交界（islandSoftMask）於片元內做漸進噪聲柔化
 void main() {
   if (uGlobalOpacity < 0.04) discard;
   float warmth = vParams.x;
@@ -264,101 +259,103 @@ void main() {
   vec3 N = normalize(vNormalW) * (gl_FrontFacing ? 1.0 : -1.0);
   vec3 L = normalize(uSunDir);
 
-  // 遠距降低高頻雜訊權重，確保無 TAA 下遠處零閃爍且輪廓乾淨
-  float detailLod = 1.0 - smoothstep(120.0, 340.0, camDist);
+  // 遠距平滑降頻，無 TAA 下零閃爍且輪廓自然柔和
+  float detailLod = 1.0 - smoothstep(110.0, 310.0, camDist);
   float flowT = uTime * max(0.05, uSpeed);
-  vec3 drift = vec3(seed * 0.65 + flowT * 0.10, -flowT * 0.07, seed * 0.42);
+  vec3 drift = vec3(seed * 0.65 + flowT * 0.055, -flowT * 0.032, seed * 0.42 - flowT * 0.042);
   vec3 lowP = vLocalPos * 1.65 + drift;
   float lowRidge = ridgeFbm(lowP);
   #ifdef CLOUD_LOW_QUALITY
-    float finePuff = 0.5;
+    float fineWisp = 0.5;
     float formField = lowRidge;
     float microCrevice = lowRidge;
   #else
-    float finePuff = billowNoise(vLocalPos * 3.35 + drift * 1.45 + vec3(5.2, -3.1, 2.7));
-    float formField = mix(lowRidge, lowRidge * 0.68 + finePuff * 0.32, 0.35 + 0.65 * detailLod);
-    // 沿太陽方向差分取樣脊狀雜訊，雕出單瓣內部的凸起與凹槽立體感
-    float litStep = ridgeFbm(lowP + L * 0.24);
-    float microCrevice = clamp(lowRidge + (litStep - lowRidge) * 1.15 * detailLod, 0.0, 1.0);
+    float finePuff = billowNoise(vLocalPos * 3.45 + drift * 1.35 + vec3(5.2, -3.1, 2.7));
+    float fineWisp = noise3(vLocalPos * 6.40 - drift * 1.85 + vec3(-2.3, 4.1, 6.8));
+    float formField = mix(lowRidge, lowRidge * 0.54 + finePuff * 0.30 + fineWisp * 0.16, 0.35 + 0.65 * detailLod);
+    // 沿太陽方向差分取樣脊狀雜訊，雕出細小凸起與捲邊光影
+    float litStep = ridgeFbm(lowP + L * 0.22);
+    float microCrevice = clamp(lowRidge * 0.72 + fineWisp * 0.28 + (litStep - lowRidge) * 1.05 * detailLod, 0.0, 1.0);
   #endif
 
-  // 僅於避讓浮空島或高空薄雲（baseErosion > 0.1）做不透明侵蝕裁切，主體積雲保持扎實飽滿
+  // 1) 邊緣柔化：輪廓處以噪聲侵蝕＋微抖色散開，打破硬球與膠質感；島嶼交界做軟交界淡出
   float ndotv = abs(dot(N, V));
-  float clearMask = islandClearance(vWorldPos);
-  float edgeThin = pow(1.0 - ndotv, 1.8);
-  float dissolve = baseErosion * (0.25 + 0.90 * edgeThin) + (1.0 - clearMask) * 0.94;
-  if (dissolve > 0.03 && formField < dissolve) discard;
-
-  // 抖色淡出僅於極遠邊界（far edge）觸發，近中景全實心零點狀雜訊
-  float farMask = 1.0 - smoothstep(maxFadeDist * 0.84, maxFadeDist, camDist);
-  float nearMask = smoothstep(7.0, 14.0, camDist);
   float dither = screenDither(gl_FragCoord.xy);
-  float edgeFade = farMask * nearMask;
-  if (edgeFade < 0.995 && dither > edgeFade) discard;
+  float clearMask = islandSoftMask(vWorldPos, 9.5);
+  float edgeThin = pow(max(1.0 - ndotv, 0.0), 1.65);
+  float rimSoftFade = smoothstep(0.06, 0.36, ndotv + (formField - 0.45) * 0.48);
+  float dissolve = baseErosion * (0.22 + 0.85 * edgeThin) + edgeThin * 0.34 + (1.0 - clearMask) * 0.92;
+  if (dissolve > 0.04 && formField + (dither - 0.5) * 0.14 < dissolve) discard;
 
-  // 真實太陽方向受光＋微抬升天光（確保低仰角夕陽照亮雲冠頂面，同時保留深沉背光陰影）
-  vec3 Ltop = normalize(L + vec3(0.0, 0.38, 0.0));
+  float farMask = 1.0 - smoothstep(maxFadeDist * 0.80, maxFadeDist, camDist);
+  float nearMask = smoothstep(6.5, 14.5, camDist);
+  float softAlphaMask = clamp(farMask * nearMask * mix(0.62, 1.0, rimSoftFade) * smoothstep(0.05, 0.65, clearMask + (formField - 0.5) * 0.35), 0.0, 1.0);
+  if (softAlphaMask < 0.992 && dither > softAlphaMask) discard;
+
+  // 真實太陽方向（sunDiscDirection）受光＋柔和天光包裹，令暗面維持通透淡紫而非死黑
+  vec3 Ltop = normalize(L + vec3(0.0, 0.34, 0.0));
   float ndl = dot(N, L);
   float ndlTop = dot(N, Ltop);
-  float sunWrap = clamp(ndlTop * 0.64 + 0.36, 0.0, 1.0);
-  float directSun = smoothstep(-0.22, 0.72, ndl);
+  float sunWrap = clamp(ndlTop * 0.58 + 0.42, 0.0, 1.0);
+  float directSun = smoothstep(-0.24, 0.72, ndl);
 
-  // 假閉塞：朝叢集中心、底層大瓣、瓣腹下方與表面脊谷縫隙壓暗，徹底消除平白霧球感
-  float bottomOcc = smoothstep(-0.72, 0.58, vLocalDir.y);
-  float clusterShade = mix(0.30, 1.0, clusterOcc * 0.62 + heightNorm * 0.38);
-  float creviceOcc = smoothstep(0.14, 0.82, microCrevice * 0.62 + vRelief * 0.38);
-  float ao = clamp(clusterShade * mix(0.46, 1.0, bottomOcc) * mix(0.58, 1.0, creviceOcc), 0.14, 1.0);
+  // 柔和假閉塞：保留雲瓣層次但大幅減輕過暗的塑膠感陰影
+  float bottomOcc = smoothstep(-0.74, 0.54, vLocalDir.y);
+  float clusterShade = mix(0.46, 1.0, clusterOcc * 0.58 + heightNorm * 0.42);
+  float creviceOcc = smoothstep(0.14, 0.84, microCrevice * 0.58 + vRelief * 0.42);
+  float ao = clamp(clusterShade * mix(0.62, 1.0, bottomOcc) * mix(0.72, 1.0, creviceOcc), 0.28, 1.0);
 
-  // 結合方向受光、內部瓣脊與假閉塞計算最終色階光值（覆蓋整個 0.08..0.98 區間）
-  float lightVal = (sunWrap * 0.62 + directSun * 0.24 + clamp(N.y * 0.5 + 0.5, 0.0, 1.0) * 0.14) * mix(0.42, 1.08, ao);
-  lightVal += (microCrevice - 0.48) * 0.24 * detailLod;
-  lightVal = clamp(lightVal, 0.0, 1.0);
+  // 2) 細碎 5 階 cel 分層（4 道斷點＋高頻噪聲邊界擾動，徹底打破大塊平色）
+  float lightVal = (sunWrap * 0.58 + directSun * 0.26 + clamp(N.y * 0.5 + 0.5, 0.0, 1.0) * 0.16) * mix(0.56, 1.08, ao);
+  lightVal += (microCrevice - 0.48) * 0.22 * detailLod;
+  float bandJitter = (fineWisp - 0.5) * 0.13 * detailLod + (formField - 0.5) * 0.08;
+  float jitteredLight = clamp(lightVal + bandJitter, 0.0, 1.0);
 
-  // 四階夕陽色盤（對照 key art：深紫藍底縫 → 薰衣草紫中暗 → 暖粉桃中亮 → 暖桃金頂冠，絕非灰白）
-  vec3 deepCrevice = mix(vec3(0.14, 0.11, 0.34), uColorInk * 0.88, 0.38);
-  vec3 lavenderMid = mix(vec3(0.44, 0.31, 0.68), uColorLow, 0.36);
-  vec3 peachMid = mix(vec3(0.95, 0.56, 0.64), uColorHigh, 0.32);
-  vec3 goldCrown = mix(vec3(1.0, 0.76, 0.50), vec3(1.0, 0.91, 0.64), warmth);
+  // 目標圖夕陽蓬鬆雲色盤：暗面淡紫 → 次暗薰衣草粉 → 中間調暖白 → 暖粉桃金 → 頂冠粉金亮面
+  vec3 softViolet = mix(vec3(0.42, 0.34, 0.62), uColorLow * 0.92, 0.42);
+  vec3 mistyMauve = mix(vec3(0.62, 0.49, 0.76), uColorLow * 1.12, 0.36);
+  vec3 warmCream  = mix(vec3(0.96, 0.88, 0.89), uColorHigh * 1.04, 0.24);
+  vec3 peachGold  = mix(vec3(1.00, 0.76, 0.66), uColorHigh, 0.30);
+  vec3 pinkGold   = mix(vec3(1.00, 0.86, 0.70), vec3(1.00, 0.92, 0.78), warmth);
 
-  // 清脆 fwidth 抗鋸齒三道色階斷點
-  float bLavender = styleStep(0.27, lightVal);
-  float bPeach = styleStep(0.50, lightVal + warmth * 0.05);
-  float bGold = styleStep(0.73, lightVal + warmth * 0.09);
+  float bMauve = softCelStep(0.24, jitteredLight, 0.055);
+  float bCream = softCelStep(0.43, jitteredLight + warmth * 0.04, 0.062);
+  float bPeach = softCelStep(0.62, jitteredLight + warmth * 0.07, 0.058);
+  float bGold  = softCelStep(0.79, jitteredLight + warmth * 0.10, 0.050);
 
-  vec3 col = mix(deepCrevice, lavenderMid, bLavender);
-  col = mix(col, peachMid, bPeach);
-  col = mix(col, goldCrown, bGold * (0.72 + 0.28 * warmth));
+  vec3 col = mix(softViolet, mistyMauve, bMauve);
+  col = mix(col, warmCream, bCream);
+  col = mix(col, peachGold, bPeach * (0.68 + 0.32 * warmth));
+  col = mix(col, pinkGold, bGold * (0.72 + 0.28 * warmth));
 
-  // 雲底平腹與叢集深縫額外冷紫藍壓暗（強化瓣間分界與體積厚度）
-  float underDark = smoothstep(0.12, -0.58, N.y) * (1.0 - directSun * 0.55);
-  float cavityDark = (1.0 - ao) * (1.0 - bPeach * 0.55);
-  col = mix(col, deepCrevice * 0.82, clamp(underDark * (0.68 - tier * 0.16) + cavityDark * 0.38, 0.0, 0.82));
+  // 輕柔雲底淡紫壓色（唔再壓成深黑紫塑膠塊）
+  float underTint = smoothstep(0.08, -0.62, N.y) * (1.0 - directSun * 0.52);
+  col = mix(col, softViolet * 0.88, clamp(underTint * (0.42 - tier * 0.12), 0.0, 0.46));
 
-  // 太陽掠過處的纖細暖金亮邊（收窄 Fresnel 次方至 3.2，不泛白一片）
+  // 向陽面粉金色輪廓光（rim，方向用 sunDiscDirection，加前向銀邊散射令雲緣發亮蓬鬆）
   float sunFwd = max(dot(-V, L), 0.0);
-  float thinRim = pow(max(1.0 - ndotv, 0.0001), 3.2);
-  float grazeMask = smoothstep(0.28, 0.86, thinRim)
-    * smoothstep(-0.18, 0.55, ndl + 0.22)
-    * (0.35 + 0.65 * pow(sunFwd, 1.6))
-    * smoothstep(-0.35, 0.45, N.y);
-  vec3 rimGlow = uColorSunRim * grazeMask * (0.78 + 0.48 * warmth);
+  float softRim = pow(max(1.0 - ndotv, 0.0001), 2.15);
+  float sunSide = smoothstep(-0.28, 0.62, ndl + 0.18);
+  float rimMask = smoothstep(0.14, 0.84, softRim) * sunSide * (0.42 + 0.58 * pow(sunFwd, 1.35));
+  vec3 pinkGoldRim = mix(vec3(1.0, 0.78, 0.66), uColorSunRim, 0.48);
+  vec3 rimGlow = pinkGoldRim * rimMask * (0.85 + 0.52 * warmth) * (0.75 + 0.35 * formField);
   col += (vec3(1.0) - col) * (vec3(1.0) - exp(-rimGlow));
 
-  // 背光輪廓極細深紫墨邊（強化多瓣重疊處的分離感）
-  float backEdge = smoothstep(0.64, 0.90, pow(max(1.0 - ndotv, 0.0001), 2.4))
-    * smoothstep(0.18, -0.45, ndl)
-    * (1.0 - sunFwd * 0.72);
-  col = mix(col, deepCrevice * 0.64, backEdge * 0.46);
-  if (!gl_FrontFacing) col *= 0.76;
-
-  // 遠景大氣透視朝夕陽天空色靠攏，但保留受光與暗部的剪影對比（不洗平）
-  float aerial = smoothstep(145.0, 440.0, camDist);
+  // 雲緣輕度空氣提亮（取代硬黑紫墨邊，令邊緣散開融入霧氣）
+  float airHalo = smoothstep(0.32, 0.92, pow(max(1.0 - ndotv, 0.0001), 1.85)) * (0.45 + 0.55 * formField);
   vec3 skyTarget = sunsetAerialColor(-V, L, uFogColor);
-  float silhouetteKeep = mix(0.76, 1.08, bPeach);
-  col = mix(col, skyTarget * silhouetteKeep, aerial * 0.46);
+  col = mix(col, mix(skyTarget, pinkGoldRim, sunSide * 0.48), airHalo * 0.34);
+  if (!gl_FrontFacing) col *= 0.86;
 
-  // 線性 HDR 動態範圍壓縮（維持夕陽高飽和與立體反差，低於 Bloom 門檻 0.96 不爆白）
-  col = (vec3(1.0) - exp(-col * 1.28)) * 0.76;
+  // 3) 近、中、遠三層大氣層次（近層清晰蓬鬆 → 中層暖粉薄霧 → 遠層柔和融入天色）
+  float midLayer = smoothstep(105.0, 235.0, camDist);
+  float farLayer = smoothstep(235.0, 445.0, camDist);
+  float aerialMix = midLayer * 0.30 + farLayer * 0.44;
+  float silhouetteKeep = mix(0.90, 1.06, bCream);
+  col = mix(col, skyTarget * silhouetteKeep, clamp(aerialMix, 0.0, 0.74));
+
+  // 線性 HDR 動態範圍壓縮（保持柔亮空氣感，低於 Bloom 門檻 0.96 不爆白）
+  col = (vec3(1.0) - exp(-col * 1.24)) * 0.78;
   col += (dither - 0.5) * (0.8 / 255.0);
   gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
 }
@@ -440,57 +437,63 @@ void main() {
   float dither = screenDither(gl_FragCoord.xy);
   if (farMask < 0.995 && dither > farMask) discard;
 
-  // 片元雙層滾動雲浪場＋沿太陽方向斜率差分，在波谷與波峰間雕出密密麻麻的立體雲枕起伏
-  float detailLod = 1.0 - smoothstep(125.0, 380.0, camDist);
+  // 片元雙層滾動雲浪場＋高頻捲邊＋沿太陽方向斜率差分，雕出蓬鬆雲枕細節
+  float detailLod = 1.0 - smoothstep(115.0, 350.0, camDist);
   float flowT = uTime * max(0.05, uSpeed);
-  vec3 wPos = vec3(vWorldPos.x * 0.026 + flowT * 0.032, flowT * 0.018, vWorldPos.z * 0.026 + flowT * 0.016);
+  vec3 wPos = vec3(vWorldPos.x * 0.026 + flowT * 0.020, flowT * 0.012, vWorldPos.z * 0.026 + flowT * 0.010);
   float macroRidge = ridgeFbm(wPos);
   #ifdef CLOUD_LOW_QUALITY
+    float fineWisp = 0.5;
     float billowHeight = vCrest * 0.60 + macroRidge * 0.40;
     float sunSlope = 0.0;
   #else
-    float fineBillow = billowNoise(wPos * 2.15 + vec3(4.3, -2.1, 7.9));
-    float billowHeight = vCrest * 0.46 + macroRidge * 0.36 + mix(0.5, fineBillow, detailLod) * 0.18;
-    // 沿太陽水平方向前採一步，令面向太陽的波枕斜坡亮起暖桃金、背陽波谷沉入深紫藍
-    vec3 sunStep = vec3(L.x, 0.0, L.z) * 0.32;
+    float fineBillow = billowNoise(wPos * 2.25 + vec3(4.3, -2.1, 7.9));
+    float fineWisp = noise3(wPos * 4.80 - vec3(2.1, -3.5, 5.4));
+    float billowHeight = vCrest * 0.44 + macroRidge * 0.34 + mix(0.5, fineBillow * 0.72 + fineWisp * 0.28, detailLod) * 0.22;
+    vec3 sunStep = vec3(L.x, 0.0, L.z) * 0.30;
     float aheadRidge = ridgeFbm(wPos + sunStep);
-    float sunSlope = (macroRidge - aheadRidge) * 1.45 * (0.45 + 0.55 * detailLod);
+    float sunSlope = (macroRidge - aheadRidge) * 1.35 * (0.45 + 0.55 * detailLod);
   #endif
 
   vec3 Ltop = normalize(L + vec3(0.0, 0.36, 0.0));
   float ndlTop = dot(N, Ltop);
-  float wrapSun = clamp(ndlTop * 0.62 + 0.38, 0.0, 1.0);
+  float wrapSun = clamp(ndlTop * 0.58 + 0.42, 0.0, 1.0);
   float sunFwd = max(dot(-V, L), 0.0);
 
-  // 波谷假閉塞：低谷處強壓暗成深紫藍，波峰頂處敞亮受夕陽直照
-  float valleyAo = smoothstep(0.14, 0.78, billowHeight);
-  float lightVal = clamp((wrapSun * 0.46 + billowHeight * 0.54) * mix(0.45, 1.06, valleyAo) + sunSlope * 0.32, 0.0, 1.0);
+  // 柔和波谷壓色＋噪聲擾動 5 階細碎色帶（與積雲一致：淡紫暗面 → 暖白中間調 → 粉金波峰）
+  float valleyAo = smoothstep(0.14, 0.80, billowHeight);
+  float lightVal = (wrapSun * 0.44 + billowHeight * 0.56) * mix(0.58, 1.06, valleyAo) + sunSlope * 0.28;
+  float jitteredLight = clamp(lightVal + (fineWisp - 0.5) * 0.13 * detailLod, 0.0, 1.0);
 
-  // 與積雲統一的四階夕陽色盤：深紫藍波谷 → 薰衣草紫波腰 → 暖粉桃波背 → 暖桃金波峰
-  vec3 deepValley = mix(vec3(0.12, 0.10, 0.32), uColorInk * 0.86, 0.40);
-  vec3 lavenderSlope = mix(vec3(0.42, 0.30, 0.66), uColorLow, 0.38);
-  vec3 peachWave = mix(vec3(0.94, 0.56, 0.65), uColorHigh, 0.34);
-  vec3 goldCrest = mix(vec3(1.0, 0.76, 0.50), vec3(1.0, 0.90, 0.62), pow(sunFwd, 1.5));
+  vec3 softViolet = mix(vec3(0.40, 0.32, 0.60), uColorLow * 0.90, 0.42);
+  vec3 mistyMauve = mix(vec3(0.60, 0.47, 0.74), uColorLow * 1.12, 0.38);
+  vec3 warmCream  = mix(vec3(0.95, 0.87, 0.89), uColorHigh * 1.04, 0.26);
+  vec3 peachWave  = mix(vec3(1.00, 0.75, 0.66), uColorHigh, 0.32);
+  vec3 pinkGold   = mix(vec3(1.00, 0.85, 0.68), vec3(1.00, 0.92, 0.76), pow(sunFwd, 1.4));
 
-  float bLavender = styleStep(0.28, lightVal);
-  float bPeach = styleStep(0.52, lightVal + pow(sunFwd, 1.8) * 0.08);
-  float bGold = styleStep(0.75, lightVal + pow(sunFwd, 1.8) * 0.14);
+  float bMauve = softCelStep(0.25, jitteredLight, 0.058);
+  float bCream = softCelStep(0.45, jitteredLight + pow(sunFwd, 1.6) * 0.05, 0.065);
+  float bPeach = softCelStep(0.64, jitteredLight + pow(sunFwd, 1.6) * 0.08, 0.060);
+  float bGold  = softCelStep(0.81, jitteredLight + pow(sunFwd, 1.6) * 0.12, 0.052);
 
-  vec3 col = mix(deepValley, lavenderSlope, bLavender);
-  col = mix(col, peachWave, bPeach);
-  col = mix(col, goldCrest, bGold * (0.68 + 0.32 * pow(sunFwd, 1.4)));
+  vec3 col = mix(softViolet, mistyMauve, bMauve);
+  col = mix(col, warmCream, bCream);
+  col = mix(col, peachWave, bPeach * (0.65 + 0.35 * pow(sunFwd, 1.2)));
+  col = mix(col, pinkGold, bGold * (0.70 + 0.30 * pow(sunFwd, 1.3)));
 
-  // 波峰朝太陽處點綴纖細暖金反光，絕不過曝成白片
-  float crestRim = smoothstep(0.60, 0.90, billowHeight) * pow(sunFwd, 2.4) * smoothstep(0.0, 0.45, sunSlope + 0.25);
-  vec3 sunGlint = uColorSunRim * (crestRim * 0.55 + pow(sunFwd, 8.0) * 0.28 * bPeach);
+  // 波峰向陽處點綴粉金輪廓反光
+  float crestRim = smoothstep(0.56, 0.88, billowHeight) * pow(sunFwd, 2.0) * smoothstep(-0.05, 0.45, sunSlope + 0.22);
+  vec3 pinkGoldRim = mix(vec3(1.0, 0.78, 0.66), uColorSunRim, 0.48);
+  vec3 sunGlint = pinkGoldRim * (crestRim * 0.58 + pow(sunFwd, 7.0) * 0.24 * bCream);
   col += (vec3(1.0) - col) * (vec3(1.0) - exp(-sunGlint));
 
-  // 遠方漸入夕陽大氣色，但拉遠起點（215..520 m）並保留波峰波谷明暗剪影
-  float hz = smoothstep(215.0, 520.0, radial);
+  // 近、中、遠三層距離感：中段漸帶暖粉薄霧，遠方柔和融入夕陽天色
+  float midLayer = smoothstep(115.0, 250.0, radial);
+  float farLayer = smoothstep(250.0, 515.0, radial);
   vec3 hzCol = sunsetAerialColor(-V, L, uFogColor);
-  col = mix(col, hzCol * mix(0.80, 1.06, bPeach), hz * 0.64);
+  col = mix(col, hzCol * mix(0.88, 1.06, bCream), clamp(midLayer * 0.26 + farLayer * 0.52, 0.0, 0.78));
 
-  col = (vec3(1.0) - exp(-col * 1.26)) * 0.74;
+  col = (vec3(1.0) - exp(-col * 1.22)) * 0.76;
   col += (dither - 0.5) * (0.8 / 255.0);
   gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
 }

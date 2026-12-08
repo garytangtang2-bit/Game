@@ -9,6 +9,7 @@ import { createCloudBedGeometry, createSmoothCloudGeometry } from './CloudGeomet
 import {
   applyCloudQualityDefines, CLOUD_BED_FRAG, CLOUD_BED_VERT, TOON_CLOUD_FRAG, TOON_CLOUD_VERT,
 } from './CloudShaders';
+import { CLOUD_HALO_FRAG, CLOUD_HALO_VERT } from './CloudSoftShaders';
 
 const DEFAULT_SEA_HEIGHT = -11;
 /** 雲海波枕按距離分級細分：近景 detail 2（92 頂點），遠海與低畫質 detail 1（42 頂點） */
@@ -99,6 +100,7 @@ export class CloudSeaSurface {
   readonly group = new Group();
   readonly billowMesh: InstancedMesh;
   readonly farBillowMesh: InstancedMesh;
+  readonly haloMesh: InstancedMesh;
   readonly bedMesh: Mesh;
   private readonly billowGeo: BufferGeometry;
   private readonly billowGeoLow: BufferGeometry;
@@ -106,6 +108,7 @@ export class CloudSeaSurface {
   private readonly bedGeo: BufferGeometry;
   private readonly bedGeoLow: BufferGeometry;
   private readonly billowMat: ShaderMaterial;
+  private readonly haloMat: ShaderMaterial;
   private readonly bedMat: ShaderMaterial;
   private readonly nearBand: BillowBand;
   private readonly farBand: BillowBand;
@@ -125,9 +128,9 @@ export class CloudSeaSurface {
       sunDir: sunDir.clone().normalize(),
       high: new Color(tuning.colorHigh),
       low: new Color(tuning.colorLow),
-      ink: new Color('#221a4e'),
-      rim: new Color('#ffdf98'),
-      fog: new Color('#b892d4'),
+      ink: new Color('#4c3a73'),
+      rim: new Color('#ffd2a6'),
+      fog: new Color('#c9a4dc'),
     };
 
     this.billowMat = new ShaderMaterial({
@@ -151,8 +154,39 @@ export class CloudSeaSurface {
       fragmentShader: TOON_CLOUD_FRAG,
     });
 
+    this.haloMat = new ShaderMaterial({
+      name: 'CloudSeaSoftHalo',
+      transparent: true,
+      depthWrite: false,
+      side: FrontSide,
+      fog: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uSpeed: { value: Math.min(0.65, Math.max(0.05, tuning.speed)) },
+        uShellExpand: { value: 1.09 },
+        uSunDir: { value: sharedColors.sunDir.clone() },
+        uColorHigh: { value: sharedColors.high.clone() },
+        uColorLow: { value: sharedColors.low.clone() },
+        uColorSunRim: { value: sharedColors.rim.clone() },
+        uFogColor: { value: sharedColors.fog.clone() },
+        uGlobalOpacity: { value: tuning.opacity },
+      },
+      vertexShader: CLOUD_HALO_VERT,
+      fragmentShader: CLOUD_HALO_FRAG,
+    });
+
     this.billowMesh = buildBillowBandMesh(this.nearBand.lobes, [this.billowGeo, this.billowGeoLow], this.billowMat, 'cloudSeaBillowsNear');
     this.farBillowMesh = buildBillowBandMesh(this.farBand.lobes, [this.farBillowGeo], this.billowMat, 'cloudSeaBillowsFar');
+    // 近海波枕半透明蓬鬆外殼：共用低細分幾何與實例矩陣，只增 1 draw call、低畫質關閉
+    this.haloMesh = new InstancedMesh(this.billowGeoLow, this.haloMat, Math.max(1, this.nearBand.lobes.length));
+    this.haloMesh.name = 'cloudSeaBillowsHalo';
+    this.haloMesh.instanceMatrix = this.billowMesh.instanceMatrix;
+    this.haloMesh.count = this.billowMesh.count;
+    this.haloMesh.castShadow = false;
+    this.haloMesh.receiveShadow = false;
+    this.haloMesh.renderOrder = 1;
+    this.haloMesh.frustumCulled = true;
+    this.haloMesh.boundingSphere = this.billowMesh.boundingSphere;
 
     this.bedGeo = createCloudBedGeometry(560, BED_SEGS_FULL[0], BED_SEGS_FULL[1]);
     this.bedGeoLow = createCloudBedGeometry(560, BED_SEGS_LOW[0], BED_SEGS_LOW[1]);
@@ -187,14 +221,14 @@ export class CloudSeaSurface {
     if (this.bedGeoLow.boundingSphere) this.bedGeoLow.boundingSphere.radius += 20;
     this.bedMesh.frustumCulled = true;
 
-    this.group.add(this.bedMesh, this.billowMesh, this.farBillowMesh);
+    this.group.add(this.bedMesh, this.billowMesh, this.farBillowMesh, this.haloMesh);
     this.applyQuality('medium');
     this.applyTuning(tuning);
   }
 
   /**
-   * 畫質切換：低畫質改用低細分波枕與深底層網格，並啟用 CLOUD_LOW_QUALITY；
-   * 中／高畫質近海保 detail 2、遠海降為 detail 1。
+   * 畫質切換：低畫質改用低細分波枕與深底層網格，關閉半透明蓬鬆外殼並啟用 CLOUD_LOW_QUALITY；
+   * 中／高畫質近海保 detail 2 並啟用柔邊半透明外殼、遠海降為 detail 1。
    */
   applyQuality(level: QualityLevel): void {
     const low = level === 'low';
@@ -204,6 +238,8 @@ export class CloudSeaSurface {
     applyCloudQualityDefines(this.bedMat, low);
     this.billowMesh.count = this.nearBand.counts[level];
     this.billowMesh.visible = this.billowMesh.count > 0;
+    this.haloMesh.count = this.billowMesh.count;
+    this.haloMesh.visible = !low && this.haloMesh.count > 0;
     this.farBillowMesh.count = this.farBand.counts[level];
     this.farBillowMesh.visible = this.farBillowMesh.count > 0;
   }
@@ -211,7 +247,8 @@ export class CloudSeaSurface {
   applyTuning(tuning: CloudTuning): void {
     const speed = Math.min(0.65, Math.max(0.05, tuning.speed));
     this.group.position.y = tuning.height - DEFAULT_SEA_HEIGHT;
-    for (const mat of [this.billowMat, this.bedMat]) {
+    const mats = [this.billowMat, this.haloMat, this.bedMat];
+    for (const mat of mats) {
       const u = mat.uniforms;
       if (u['uSpeed']) u['uSpeed'].value = speed;
       (u['uColorHigh']?.value as Color | undefined)?.set(tuning.colorHigh);
@@ -221,33 +258,37 @@ export class CloudSeaSurface {
   }
 
   setSunDirection(dir: Vector3): void {
-    for (const mat of [this.billowMat, this.bedMat]) {
-      (mat.uniforms['uSunDir']?.value as Vector3 | undefined)?.copy(dir).normalize();
-    }
+    (this.billowMat.uniforms['uSunDir']?.value as Vector3 | undefined)?.copy(dir).normalize();
+    (this.haloMat.uniforms['uSunDir']?.value as Vector3 | undefined)?.copy(dir).normalize();
+    (this.bedMat.uniforms['uSunDir']?.value as Vector3 | undefined)?.copy(dir).normalize();
   }
 
   setFogColor(hex: string): void {
-    for (const mat of [this.billowMat, this.bedMat]) {
-      (mat.uniforms['uFogColor']?.value as Color | undefined)?.set(hex);
-    }
+    (this.billowMat.uniforms['uFogColor']?.value as Color | undefined)?.set(hex);
+    (this.haloMat.uniforms['uFogColor']?.value as Color | undefined)?.set(hex);
+    (this.bedMat.uniforms['uFogColor']?.value as Color | undefined)?.set(hex);
   }
 
   update(dt: number): void {
-    for (const mat of [this.billowMat, this.bedMat]) {
-      const uTime = mat.uniforms['uTime'];
-      if (uTime) uTime.value = (uTime.value as number) + dt;
-    }
+    const t1 = this.billowMat.uniforms['uTime'];
+    if (t1) t1.value = (t1.value as number) + dt;
+    const t2 = this.haloMat.uniforms['uTime'];
+    if (t2) t2.value = (t2.value as number) + dt;
+    const t3 = this.bedMat.uniforms['uTime'];
+    if (t3) t3.value = (t3.value as number) + dt;
   }
 
   dispose(): void {
     this.billowMesh.dispose();
     this.farBillowMesh.dispose();
+    this.haloMesh.dispose();
     this.billowGeo.dispose();
     this.billowGeoLow.dispose();
     this.farBillowGeo.dispose();
     this.bedGeo.dispose();
     this.bedGeoLow.dispose();
     this.billowMat.dispose();
+    this.haloMat.dispose();
     this.bedMat.dispose();
   }
 }
