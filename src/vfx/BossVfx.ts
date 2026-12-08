@@ -1,6 +1,39 @@
-import { Vector3 } from 'three';
-import type { VfxHandle } from './types';
+import { Vector3, type Camera, type Scene, type WebGLRenderer } from 'three';
+import type { VfxHandle, VfxId } from './types';
 import type { VfxManager } from './VfxManager';
+
+/** 全部 Boss 專用特效 ID（預警＋攻擊＋狂暴＋登場＋死亡） */
+export const BOSS_VFX_IDS: readonly VfxId[] = [
+  'standalone/spell-indicator-circle',
+  'standalone/spell-indicator-sector',
+  'standalone/spell-indicator-rectangle',
+  'presets/magma-fissure',
+  'standalone/hellfire-pillar',
+  'standalone/thousand-slashes',
+  'standalone/dark-gravity-sphere',
+  'standalone/dark-annihilation-beam',
+  'standalone/dark-lightning',
+  'standalone/dark-pillar-burst',
+  'standalone/colorful-big-explosion',
+];
+
+/**
+ * 每個 Boss 特效的深度預熱時間點（涵蓋成形、蓄力、撞擊爆點、持續與收尾換材階段），
+ * 確保如 hellfire-pillar 延遲建構、colorful-big-explosion 雲團換材等路徑於載入期全部編譯完畢。
+ */
+const BOSS_PREWARM_SAMPLES: Readonly<Partial<Record<VfxId, readonly number[]>>> = {
+  'standalone/spell-indicator-circle': [0.25, 0.85],
+  'standalone/spell-indicator-sector': [0.25, 0.85],
+  'standalone/spell-indicator-rectangle': [0.25, 0.85],
+  'presets/magma-fissure': [0.08, 0.35, 0.95],
+  'standalone/hellfire-pillar': [0.15, 0.75, 1.55, 2.55, 3.65],
+  'standalone/thousand-slashes': [0.08, 0.45, 1.15, 2.05],
+  'standalone/dark-gravity-sphere': [0.45, 2.1, 4.12, 4.95],
+  'standalone/dark-annihilation-beam': [0.45, 1.85, 2.22, 4.2, 6.45],
+  'standalone/dark-lightning': [0.35, 1.58, 3.55],
+  'standalone/dark-pillar-burst': [0.55, 1.35, 3.8, 12.5],
+  'standalone/colorful-big-explosion': [0.15, 0.38, 0.85, 1.75],
+};
 
 /**
  * Boss 特效的關鍵時間點（視覺秒數，speed=1；speed≠1 時除以 speed）。
@@ -42,6 +75,14 @@ function flatDir(direction: Vector3): Vector3 {
  */
 export class BossVfx {
   constructor(private readonly vfx: VfxManager) {}
+
+  /**
+   * 載入期深度預熱全部 Boss 特效（預警圈＋4 招攻擊＋狂暴＋登場＋死亡）：
+   * 透過 VfxManager.prewarmIds 於多階段時間點＋全子網格強制可見下完成著色器編譯與 GPU PSO 連結。
+   */
+  async prewarm(renderer: WebGLRenderer, camera: Camera, scene: Scene): Promise<void> {
+    await this.vfx.prewarmIds(BOSS_VFX_IDS, renderer, camera, scene, BOSS_PREWARM_SAMPLES);
+  }
 
   /**
    * 圓形預警（size＝半徑，單位米）。progressMode:'manual'：Boss 每幀呼叫 handle.setProgress(0..1)，

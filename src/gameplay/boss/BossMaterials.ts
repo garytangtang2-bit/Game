@@ -16,11 +16,11 @@ export interface BossMaterialUniforms {
 
 /** 巨型石魔像全套共享材質（共 4 種材質，確保全體 draw calls ≤ 25） */
 export interface BossMaterialSet {
-  /** 主石體＋發光符文裂紋材質（沿用 ProceduralStoneTex 並疊加 00GameDevs 水彩細節＋符文發光） */
+  /** 主石體＋窄符文溝槽材質（深暖灰褐劈面古石＋苔蘚／地衣／邊緣磨損／墨縫／窄符文發光） */
   readonly stoneRune: MeshStandardMaterial;
-  /** 肩背青苔、細草、樹根與斷柱裝飾材質（隨風微擺草葉） */
+  /** 肩背古堡斷柱、石環、青苔、小灌木、草簇與垂藤材質 */
   readonly mossDecor: MeshStandardMaterial;
-  /** 胸口弱點核心＋雙眼熔金發光結晶材質 */
+  /** 胸口弱點核心＋雙狹窄眼縫熔金發光材質 */
   readonly coreGlow: MeshStandardMaterial;
   /** 斷臂／死亡／投石動態岩石碎片材質 */
   readonly debrisRock: MeshStandardMaterial;
@@ -28,9 +28,9 @@ export interface BossMaterialSet {
   dispose(): void;
 }
 
-/** 夕陽配色的熔金橙符文色與狂暴血紅符文色 */
-export const RUNE_COLOR_NORMAL = new Color('#ff8c1a');
-export const RUNE_COLOR_ENRAGED = new Color('#ff1e12');
+/** 熔金橙符文色（常態）與狂暴血紅符文色 */
+export const RUNE_COLOR_NORMAL = new Color('#ff9620');
+export const RUNE_COLOR_ENRAGED = new Color('#ff1c12');
 
 const BOSS_NOISE_GLSL = /* glsl */ `
 float bHash3(vec3 p) {
@@ -64,9 +64,10 @@ float bFbm3(vec3 p) {
 
 /**
  * 建立巨型石魔像共用材質：
- * - 參考 00GameDevs `objects/building/stone-arch.js`（createWatercolorMaterial）與 `VISUAL_STANDARD.md` §4；
- * - 直接沿用 `src/arena/ProceduralStoneTex.ts` 程序化石紋（只讀），不引入外部貼圖；
- * - 以頂點屬性 `aRuneSeam`（x=縫隙符文權重、y=拳部蓄力權重）在 shader 中計算自發光熔金符文、受傷閃白與夕陽暖金輪廓光。
+ * - 參考 00GameDevs `stone-arch.js`（createWatercolorMaterial）與 `angular-rock.js`；
+ * - 沿用 `ProceduralStoneTex` 法線與粗糙度細節，頂點色負責深暖灰褐逐面色差；
+ * - 發光嚴格限定於 `aStoneMeta.y > 0.5`（接縫窄符文溝槽與胸／臂刻線，≤ 8% 表面積），
+ *   一般石面絕不出現橙色斑塊。
  */
 export function createBossMaterials(sunDir: Vector3): BossMaterialSet {
   const stoneTex = getStoneTextures();
@@ -82,51 +83,47 @@ export function createBossMaterials(sunDir: Vector3): BossMaterialSet {
   };
 
   const stoneRune = new MeshStandardMaterial({
-    color: new Color('#9a8f96'),
-    map: stoneTex.albedo,
+    color: new Color('#ffffff'),
     normalMap: stoneTex.normal,
     roughnessMap: stoneTex.roughness,
-    roughness: 0.92,
-    metalness: 0.06,
+    roughness: 0.93,
+    metalness: 0.04,
     vertexColors: true,
   });
+  stoneRune.normalScale.set(0.65, 0.65);
   patchStoneRuneShader(stoneRune, uniforms);
 
   const mossDecor = new MeshStandardMaterial({
     color: new Color('#ffffff'),
-    roughness: 0.88,
-    metalness: 0.04,
+    roughness: 0.90,
+    metalness: 0.03,
     vertexColors: true,
   });
   patchMossDecorShader(mossDecor, uniforms);
 
   const coreGlow = new MeshStandardMaterial({
-    color: new Color('#ffba52'),
-    emissive: new Color('#ff7b18'),
-    emissiveIntensity: 1.8,
-    roughness: 0.28,
-    metalness: 0.15,
+    color: new Color('#ffc258'),
+    emissive: new Color('#ff841a'),
+    emissiveIntensity: 1.75,
+    roughness: 0.25,
+    metalness: 0.12,
     vertexColors: true,
   });
   patchCoreGlowShader(coreGlow, uniforms);
 
   const debrisRock = new MeshStandardMaterial({
-    color: new Color('#8c828c'),
-    map: stoneTex.albedo,
+    color: new Color('#ffffff'),
     normalMap: stoneTex.normal,
     roughnessMap: stoneTex.roughness,
     roughness: 0.94,
-    metalness: 0.05,
+    metalness: 0.04,
     vertexColors: true,
   });
+  debrisRock.normalScale.set(0.6, 0.6);
   patchDebrisShader(debrisRock, uniforms);
 
   return {
-    stoneRune,
-    mossDecor,
-    coreGlow,
-    debrisRock,
-    uniforms,
+    stoneRune, mossDecor, coreGlow, debrisRock, uniforms,
     dispose(): void {
       stoneRune.dispose();
       mossDecor.dispose();
@@ -136,19 +133,23 @@ export function createBossMaterials(sunDir: Vector3): BossMaterialSet {
   };
 }
 
-/** 主石體＋縫隙熔金符文著色器修補（水彩顏料暈染、3 級夕陽輪廓、縫隙發光符文、受傷閃白） */
+/**
+ * 主石體＋窄符文溝槽著色器修補：
+ * - 深暖灰褐古石＋水彩濃淡顆粒＋朝上面青苔＋地衣斑點＋硬稜邊緣磨損高光＋墨暗細縫；
+ * - 自發光嚴格只出現於 `vStoneMeta.y > 0.5`（顯式接縫符文條與胸／前臂刻線），絕不覆蓋岩面。
+ */
 function patchStoneRuneShader(mat: MeshStandardMaterial, u: BossMaterialUniforms): void {
   addShaderPatch(mat, (shader) => {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
-attribute vec2 aRuneSeam;
-varying vec2 vRuneSeam;
+attribute vec4 aStoneMeta;
+varying vec4 vStoneMeta;
 varying vec3 vBossLocalPos;
 varying vec3 vBossWorldPos;
 varying vec3 vBossWorldNormal;`)
       .replace('#include <project_vertex>', `#include <project_vertex>
-vRuneSeam = aRuneSeam;
+vStoneMeta = aStoneMeta;
 vBossLocalPos = position;
 vec4 bWp = modelMatrix * vec4(transformed, 1.0);
 vBossWorldPos = bWp.xyz;
@@ -158,50 +159,78 @@ vBossWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`);
       .replace('#include <common>', `#include <common>
 uniform float uBossTime, uRunePower, uHitFlash, uFistBoost, uEnrageFactor;
 uniform vec3 uRuneColor, uSunDir;
-varying vec2 vRuneSeam;
+varying vec4 vStoneMeta;
 varying vec3 vBossLocalPos, vBossWorldPos, vBossWorldNormal;
 ${BOSS_NOISE_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 {
-  vec3 lp = vBossLocalPos * 0.85;
-  float drift = (bNoise3(lp * 1.4) - 0.5) * 0.55;
-  float pool = bFbm3(lp + vec3(drift, drift * 0.6, -drift * 0.4));
-  float grain = bNoise3(lp * 9.5) - 0.5;
-  float ridge = 1.0 - abs(bNoise3(lp * 2.2 + vec3(3.1, 1.7, 5.2)) * 2.0 - 1.0);
-  // 00GameDevs createWatercolorMaterial 風格：石材顏料濃淡、粗石顆粒與墨暗深縫
-  diffuseColor.rgb *= (0.85 + pool * 0.28 + grain * 0.10);
-  float inkCrevice = smoothstep(0.74, 0.95, ridge) * 0.34;
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.05, 0.09), inkCrevice);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), uHitFlash * 0.72);
+  vec3 lp = vBossLocalPos * 1.15;
+  vec3 wn = normalize(vBossWorldNormal);
+  // 1) 00GameDevs createWatercolorMaterial 風格：石材水彩暈染、微礦粒與鑿痕肌理
+  float drift = bNoise3(lp * 0.9) * 1.6;
+  float pool = bFbm3(lp + vec3(drift * 0.45, drift * 0.3, -drift * 0.25));
+  float grain = bNoise3(lp * 16.0);
+  float finePits = bNoise3(lp * 34.0);
+  float bloom = smoothstep(0.32, 0.78, pool);
+  vec3 warmDust = vec3(0.56, 0.50, 0.43);
+  diffuseColor.rgb = mix(diffuseColor.rgb, warmDust, 0.14 * bloom);
+  diffuseColor.rgb *= 0.86 + pool * 0.24 + (grain - 0.5) * 0.16 + (finePits - 0.5) * 0.08;
+
+  // 2) 地衣斑點（lichen spots）：乾燥淺灰綠／赭白小斑塊點綴於朝外風化面
+  float lichenMacro = bNoise3(lp * 1.65 + vec3(4.2, 1.9, 7.1));
+  float lichenSpot = smoothstep(0.66, 0.80, bNoise3(lp * 6.8 + vec3(1.5, 3.7, 2.2)))
+    * smoothstep(0.42, 0.72, lichenMacro) * (1.0 - vStoneMeta.y);
+  vec3 lichenCol = vec3(0.46, 0.50, 0.39);
+  diffuseColor.rgb = mix(diffuseColor.rgb, lichenCol, lichenSpot * 0.42);
+
+  // 3) 朝上面青苔（moss on top-facing surfaces）：世界法線朝上且避開符文溝槽
+  float upMask = smoothstep(0.46, 0.82, wn.y);
+  float mossPatch = smoothstep(0.36, 0.70, bFbm3(lp * 1.4 + vec3(2.3, 0.0, 5.1)));
+  float mossAmt = clamp(upMask * mossPatch * (0.48 + 0.52 * vStoneMeta.w), 0.0, 0.82) * (1.0 - vStoneMeta.y);
+  vec3 mossCol = mix(vec3(0.16, 0.26, 0.10), vec3(0.28, 0.38, 0.14), grain);
+  diffuseColor.rgb = mix(diffuseColor.rgb, mossCol, mossAmt);
+
+  // 4) 墨暗石縫與岩紋細裂（ink-dark crevices，純深色不發光）
+  float crackField = 1.0 - abs(bNoise3(lp * 2.4 + vec3(3.1, 1.7, 5.2)) * 2.0 - 1.0);
+  float fineCrack = 1.0 - abs(bNoise3(lp * 5.6 - vec3(1.4, 4.1, 2.9)) * 2.0 - 1.0);
+  float inkCrevice = (smoothstep(0.84, 0.96, crackField) * 0.55 + smoothstep(0.88, 0.98, fineCrack) * 0.35) * (1.0 - vStoneMeta.y);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.04, 0.05), clamp(inkCrevice, 0.0, 0.72));
+
+  // 5) 稜角邊緣磨損高光（edge wear highlights）：結合幾何倒角權重與螢幕空間法線曲率
+  float edgeCurv = clamp(length(fwidth(wn)) * 1.8, 0.0, 1.0);
+  float wear = clamp((vStoneMeta.x * 0.65 + edgeCurv * 0.75) * (0.65 + 0.35 * grain), 0.0, 1.0)
+    * (1.0 - mossAmt * 0.85) * (1.0 - vStoneMeta.y);
+  vec3 wearCol = vec3(0.62, 0.56, 0.50);
+  diffuseColor.rgb = mix(diffuseColor.rgb, wearCol, wear * 0.38);
+
+  // 符文溝槽底色壓黑，襯托窄熔金線
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.04, 0.03), vStoneMeta.y * 0.85);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), uHitFlash * 0.78);
 }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 {
-  vec3 lp = vBossLocalPos * 1.15;
-  float crackA = 1.0 - abs(bNoise3(lp * 1.85 + vec3(1.2, uBossTime * 0.06, 4.3)) * 2.0 - 1.0);
-  float crackB = 1.0 - abs(bNoise3(lp * 3.4 - vec3(2.8, 0.9, uBossTime * 0.05)) * 2.0 - 1.0);
-  float veinLine = smoothstep(0.84, 0.97, crackA) + smoothstep(0.87, 0.98, crackB) * 0.65;
-  // 關節縫隙核心（vRuneSeam.x > 0.75）穩定發光；石塊表面透出脈動符文裂紋
-  float seamCore = smoothstep(0.55, 0.96, vRuneSeam.x);
-  float pulseSpeed = mix(2.2, 5.4, uEnrageFactor);
-  float pulse = 0.78 + 0.22 * sin(uBossTime * pulseSpeed + vBossLocalPos.y * 1.4 + vBossLocalPos.x);
-  float fistGlow = vRuneSeam.y * uFistBoost * 1.85;
-  float runeRaw = (seamCore * 1.45 + veinLine * (0.55 + vRuneSeam.x * 0.85)) * pulse * uRunePower;
-  runeRaw += (seamCore + veinLine * 0.7) * fistGlow * uRunePower;
+  // 發光僅嚴格限定於顯式窄符文溝槽件（vStoneMeta.y > 0.5），一般石面為 0
+  float channel = smoothstep(0.55, 0.92, vStoneMeta.y);
+  float pulseSpeed = mix(2.0, 5.2, uEnrageFactor);
+  float wave = 0.76 + 0.24 * sin(uBossTime * pulseSpeed + vBossLocalPos.y * 1.9 + vBossLocalPos.x * 1.1);
+  float fistCharge = vStoneMeta.z * uFistBoost * 1.95;
+  float runeRaw = channel * (1.15 + fistCharge) * wave * uRunePower;
   // 防過曝壓縮（VISUAL_STANDARD §4：1 - exp(-x)）
-  vec3 runeCol = mix(uRuneColor, vec3(1.0, 0.92, 0.75), clamp(runeRaw * 0.28, 0.0, 0.65));
-  vec3 runeLight = runeCol * (1.0 - exp(-runeRaw * 1.25)) * 2.6;
-  // 夕陽暖金輪廓光
+  vec3 runeCol = mix(uRuneColor, vec3(1.0, 0.93, 0.72), clamp(runeRaw * 0.32, 0.0, 0.62));
+  vec3 runeLight = runeCol * (1.0 - exp(-runeRaw * 1.35)) * 2.45;
+
+  // 夕陽暖金輪廓光（sunset rim light）
   vec3 wn = normalize(vBossWorldNormal);
   vec3 vd = normalize(cameraPosition - vBossWorldPos);
-  float fresnel = pow(1.0 - clamp(dot(wn, vd), 0.0, 1.0), 2.6);
-  float sunFace = smoothstep(-0.2, 0.8, dot(wn, uSunDir));
-  vec3 sunsetRim = vec3(0.98, 0.48, 0.16) * fresnel * (0.38 + 0.62 * sunFace) * 0.52;
-  totalEmissiveRadiance += runeLight + sunsetRim + vec3(0.95, 0.96, 1.0) * uHitFlash * 1.1;
+  float fresnel = pow(1.0 - clamp(dot(wn, vd), 0.0, 1.0), 3.0);
+  float sunFace = smoothstep(-0.15, 0.85, dot(wn, uSunDir));
+  vec3 sunsetRim = vec3(1.0, 0.52, 0.18) * fresnel * (0.28 + 0.72 * sunFace) * 0.44;
+  totalEmissiveRadiance += runeLight + sunsetRim + vec3(0.96, 0.97, 1.0) * uHitFlash * 1.15;
 }`);
-  }, 'boss-stone-rune-v1');
+  }, 'boss-stone-rune-v2');
 }
 
-/** 肩背青苔／草叢／樹根／古堡斷柱裝飾修補（細草微風搖曳＋水彩筆觸＋夕陽邊光） */
+/** 肩背古堡斷柱／石環／小灌木／草簇／垂藤修補（隨風輕擺＋水彩石紋與葉粒＋夕陽輪廓光） */
 function patchMossDecorShader(mat: MeshStandardMaterial, u: BossMaterialUniforms): void {
   addShaderPatch(mat, (shader) => {
     Object.assign(shader.uniforms, u);
@@ -213,9 +242,9 @@ varying vec3 vDecorWorldPos;
 varying vec3 vDecorNormal;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 if (aWindWeight > 0.01) {
-  float sw = sin(uBossTime * 2.3 + position.x * 2.7 + position.z * 2.1) * 0.14 * aWindWeight;
+  float sw = sin(uBossTime * 2.2 + position.x * 2.5 + position.z * 2.1) * 0.14 * aWindWeight;
   transformed.x += sw;
-  transformed.z += cos(uBossTime * 1.9 + position.y * 2.4) * 0.09 * aWindWeight;
+  transformed.z += cos(uBossTime * 1.85 + position.y * 2.3) * 0.09 * aWindWeight;
 }`)
       .replace('#include <project_vertex>', `#include <project_vertex>
 vDecorWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
@@ -229,22 +258,23 @@ varying vec3 vDecorWorldPos, vDecorNormal;
 ${BOSS_NOISE_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 {
-  float wash = bFbm3(vDecorWorldPos * 1.1);
-  diffuseColor.rgb *= (0.86 + wash * 0.28);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), uHitFlash * 0.55);
+  float wash = bFbm3(vDecorWorldPos * 1.35);
+  float grain = bNoise3(vDecorWorldPos * 11.0) - 0.5;
+  diffuseColor.rgb *= (0.85 + wash * 0.26 + grain * 0.10);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), uHitFlash * 0.6);
 }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 {
   vec3 wn = normalize(vDecorNormal);
   vec3 vd = normalize(cameraPosition - vDecorWorldPos);
-  float fr = pow(1.0 - clamp(dot(wn, vd), 0.0, 1.0), 2.5);
-  float sunFace = smoothstep(-0.2, 0.8, dot(wn, uSunDir));
-  totalEmissiveRadiance += vec3(0.95, 0.52, 0.2) * fr * (0.35 + 0.65 * sunFace) * 0.35;
+  float fr = pow(1.0 - clamp(dot(wn, vd), 0.0, 1.0), 2.8);
+  float sunFace = smoothstep(-0.15, 0.85, dot(wn, uSunDir));
+  totalEmissiveRadiance += vec3(0.98, 0.52, 0.18) * fr * (0.30 + 0.70 * sunFace) * 0.34;
 }`);
-  }, 'boss-moss-decor-v1');
+  }, 'boss-moss-decor-v2');
 }
 
-/** 胸口弱點核心＋發光雙眼修補（蓄力過載、狂暴脈動、受擊閃白、死亡熄滅） */
+/** 胸口弱點核心＋狹窄雙眼縫修補（高亮度熔金脈動、狂暴轉紅、受擊閃白、死亡熄滅） */
 function patchCoreGlowShader(mat: MeshStandardMaterial, u: BossMaterialUniforms): void {
   addShaderPatch(mat, (shader) => {
     Object.assign(shader.uniforms, u);
@@ -262,24 +292,30 @@ varying vec3 vCoreLocal;
 ${BOSS_NOISE_GLSL}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 {
-  float swirl = bFbm3(vCoreLocal * 2.6 + vec3(0.0, -uBossTime * 1.2, uBossTime * 0.7));
-  float pulse = 0.85 + 0.15 * sin(uBossTime * mix(3.4, 7.5, uEnrageFactor));
-  float power = (1.1 + uCoreCharge * 2.8) * pulse * uRunePower;
-  vec3 hot = mix(uRuneColor, vec3(1.0, 0.96, 0.82), clamp(0.35 + swirl * 0.45 + uCoreCharge * 0.45, 0.0, 1.0));
-  vec3 glow = hot * (1.0 - exp(-power * 1.15)) * 3.2;
-  totalEmissiveRadiance = glow + vec3(1.0) * uHitFlash * 2.4;
+  float swirl = bFbm3(vCoreLocal * 2.8 + vec3(0.0, -uBossTime * 1.35, uBossTime * 0.75));
+  float pulse = 0.82 + 0.18 * sin(uBossTime * mix(3.2, 7.2, uEnrageFactor));
+  float power = (1.35 + uCoreCharge * 2.9) * pulse * uRunePower;
+  vec3 hot = mix(uRuneColor, vec3(1.0, 0.96, 0.80), clamp(0.38 + swirl * 0.44 + uCoreCharge * 0.45, 0.0, 1.0));
+  vec3 glow = hot * (1.0 - exp(-power * 1.2)) * 3.4;
+  totalEmissiveRadiance = glow + vec3(1.0) * uHitFlash * 2.5;
 }`);
-  }, 'boss-core-glow-v1');
+  }, 'boss-core-glow-v2');
 }
 
-/** 碎片池石塊修補（受擊與碎裂時快速熄滅符文餘溫） */
+/** 碎片池石塊修補（深暖灰褐稜岩＋邊緣磨損＋夕陽邊光，無橙斑） */
 function patchDebrisShader(mat: MeshStandardMaterial, u: BossMaterialUniforms): void {
   addShaderPatch(mat, (shader) => {
     Object.assign(shader.uniforms, u);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute vec4 aStoneMeta;
+varying vec4 vDebrisMeta;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vDebrisMeta = aStoneMeta;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-uniform vec3 uSunDir;`)
+varying vec4 vDebrisMeta;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-diffuseColor.rgb *= 0.92;`);
-  }, 'boss-debris-v1');
+diffuseColor.rgb = mix(diffuseColor.rgb * 0.92, vec3(0.58, 0.52, 0.46), vDebrisMeta.x * 0.28);`);
+  }, 'boss-debris-v2');
 }

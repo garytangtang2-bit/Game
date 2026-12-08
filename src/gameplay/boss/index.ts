@@ -2,6 +2,11 @@ export { BossAI, type BossAiDecision } from './BossAI';
 export { BossAttacks, type BossAttackRuntimeContext } from './BossAttacks';
 export { BossColliders } from './BossColliders';
 export { BossDebrisPool } from './BossDebrisPool';
+export {
+  runBossFirstUseTest,
+  type BossFirstUseEntry,
+  type BossFirstUseReport,
+} from './BossFirstUseDebug';
 export { createBossMaterials, type BossMaterialSet, type BossMaterialUniforms } from './BossMaterials';
 export { BasicBossPoseDriver } from './BossPoseDriver';
 export { BossRig, type BossBonePiece } from './BossRig';

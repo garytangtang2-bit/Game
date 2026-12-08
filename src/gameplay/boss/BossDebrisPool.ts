@@ -43,7 +43,6 @@ export class BossDebrisPool {
       seed: 777,
       detail: 1,
       tone: 0.94,
-      runeWeight: 0.12,
     });
     this.instMesh = new InstancedMesh(rockGeo, mats.debrisRock, MAX_DEBRIS);
     this.instMesh.instanceMatrix.setUsage(DynamicDrawUsage);
@@ -58,9 +57,7 @@ export class BossDebrisPool {
       pos: [0, 0, 0],
       seed: 888,
       detail: 2,
-      tone: 1.0,
-      runeWeight: 0.85,
-      fistWeight: 0.6,
+      tone: 0.96,
     });
     this.thrownRock = new Mesh(boulderGeo, mats.stoneRune);
     this.thrownRock.name = 'bossThrownBoulder';
@@ -90,6 +87,28 @@ export class BossDebrisPool {
       this.slots.push({ active: false, body, age: 0, maxAge: 5.5, baseScale: 1 });
     }
     this.instMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** 載入預熱用：暫時顯示碎片 InstancedMesh 與投石巨岩以強制編譯 GPU 管線 */
+  setWarmupVisible(visible: boolean, pos?: Vector3): void {
+    if (visible && pos) {
+      this.tmpPos.copy(pos);
+      this.tmpQuat.identity();
+      this.tmpScale.setScalar(0.25);
+      this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+      this.instMesh.setMatrixAt(0, this.tmpMat);
+      this.instMesh.instanceMatrix.needsUpdate = true;
+      this.instMesh.visible = true;
+      this.thrownRock.position.copy(pos);
+      this.thrownRock.scale.setScalar(0.25);
+      this.thrownRock.visible = true;
+    } else {
+      const hideMat = new Matrix4().makeScale(0, 0, 0);
+      this.instMesh.setMatrixAt(0, hideMat);
+      this.instMesh.instanceMatrix.needsUpdate = true;
+      this.instMesh.visible = false;
+      this.thrownRock.visible = false;
+    }
   }
 
   /** 控制「岩石投擲」期間被撬起並擲出的巨石顯示位置與旋轉 */

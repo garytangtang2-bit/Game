@@ -1,5 +1,5 @@
 import {
-  Group, MathUtils, Quaternion, Vector3, WebGLRenderTarget,
+  Group, HalfFloatType, InstancedMesh, MathUtils, Quaternion, Vector3, WebGLRenderTarget,
   type Camera, type Object3D, type Scene, type WebGLRenderer,
 } from 'three';
 import type { QualityLevel } from '../render/Quality';
@@ -187,26 +187,40 @@ export class VfxManager {
   /**
    * 載入時預熱每個特效：
    * - 有自帶 prewarm() 者（meteor-strike、dark-lightning 等）在預設 render target 上呼叫；
-   * - 其餘以 16×16 暫存 RenderTarget 於數個關鍵時間點各畫一次，強制完成 GLSL 編譯與緩衝上傳；
+   * - 其餘以 16×16 HalfFloatType 暫存 RenderTarget 於數個關鍵時間點各畫一次（連同強制全子網格可見），
+   *   於真實 scene 光照／霧／陰影定義下強制完成 GLSL 編譯、PSO 連結與緩衝上傳；
    * - 實例保留在池中，首次施放直接重用。
    */
   async prewarm(renderer: WebGLRenderer, camera: Camera, scene: Scene): Promise<void> {
     if (this.prewarmed) return;
     this.prewarmed = true;
+    await this.prewarmIds(VFX_IDS, renderer, camera, scene);
+  }
 
-    const scratch = new WebGLRenderTarget(16, 16);
+  /**
+   * 針對指定特效 ID 清單進行深度多階段預熱（供 BossVfx 確保全部 Boss 招式與預警零首幀卡頓）。
+   * 不改動現有生成／回收／併發邏輯，只借用池內實例編譯渲染後立即 reset 歸還。
+   */
+  async prewarmIds(
+    ids: readonly VfxId[],
+    renderer: WebGLRenderer,
+    camera: Camera,
+    scene: Scene,
+    overrideTimes?: Partial<Record<VfxId, readonly number[]>>,
+  ): Promise<void> {
+    const scratch = new WebGLRenderTarget(16, 16, { type: HalfFloatType });
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
     const prevXr = renderer.xr.enabled;
+    const prevShadowAuto = renderer.shadowMap.autoUpdate;
 
     try {
-      for (const id of VFX_IDS) {
+      for (const id of ids) {
         const meta = VFX_LIBRARY[id];
         const pool = this.pools.get(id)!;
         const handle = pool.pop() ?? this.createFreshHandle(meta);
         const g = handle.group;
         if (g.parent !== this.group) this.group.add(g);
-        // 放喺鏡頭前方，確保預熱時不被視錐剔除
         camera.getWorldDirection(this.tmpDir);
         g.position.setFromMatrixPosition(camera.matrixWorld).addScaledVector(this.tmpDir, 8);
         g.quaternion.identity();
@@ -216,7 +230,8 @@ export class VfxManager {
             renderer.setRenderTarget(null);
             await handle.prewarm(renderer, camera, scene);
           }
-          this.prewarmWithScratchTarget(renderer, camera, scratch, handle, meta);
+          const times = overrideTimes?.[id] ?? meta.prewarmTimes;
+          this.prewarmWithScratchTarget(renderer, camera, scene, scratch, handle, meta, times);
         } catch (err) {
           console.warn(`[VfxManager] 預熱 ${id} 失敗，首次施放可能稍有卡頓`, err);
         }
@@ -228,6 +243,7 @@ export class VfxManager {
       renderer.setRenderTarget(prevTarget);
       renderer.autoClear = prevAutoClear;
       renderer.xr.enabled = prevXr;
+      renderer.shadowMap.autoUpdate = prevShadowAuto;
       scratch.dispose();
     }
   }
@@ -404,32 +420,63 @@ export class VfxManager {
   private prewarmWithScratchTarget(
     renderer: WebGLRenderer,
     camera: Camera,
+    scene: Scene,
     scratch: WebGLRenderTarget,
     handle: VfxHandle,
     meta: VfxRegistryEntry,
+    times: readonly number[],
   ): void {
-    const culled: Object3D[] = [];
-    handle.group.traverse((obj) => {
-      if (obj.frustumCulled) {
-        culled.push(obj);
-        obj.frustumCulled = false;
-      }
-    });
+    const culledSet = new Set<Object3D>();
+    const disableCulling = (): void => {
+      handle.group.traverse((obj) => {
+        if (obj.frustumCulled) {
+          culledSet.add(obj);
+          obj.frustumCulled = false;
+        }
+      });
+    };
+    const camPos = this.tmpA.setFromMatrixPosition(camera.matrixWorld);
     try {
       renderer.xr.enabled = false;
+      // 保留 shadowMap.enabled 令材質 shader define 與正式畫面一致，關閉 autoUpdate 避免重繪陰影圖
+      renderer.shadowMap.autoUpdate = false;
       renderer.setRenderTarget(scratch);
       renderer.autoClear = true;
       let prevT = 0;
-      for (const t of meta.prewarmTimes) {
+      for (const t of times) {
         if (handle.seek) handle.seek(t);
         else handle.update(Math.max(0.016, (t - prevT) / Math.max(0.25, meta.defaultOptions.speed ?? 1)));
         prevT = t;
+        if (handle.setCamera) handle.setCamera(camera);
+        else if (handle.setCameraPosition) handle.setCameraPosition(camPos);
+        // 每次推進後重掃子樹，捕捉延遲建構（hellfire-pillar／dark-pillar-burst／colorful-big-explosion 等）的新網格
+        disableCulling();
         handle.group.updateWorldMatrix(true, true);
-        renderer.compile(handle.group, camera);
-        renderer.render(handle.group, camera);
+        renderer.compile(handle.group, camera, scene);
+        renderer.render(scene, camera);
       }
+
+      // 額外強制全子網格可見一次：確保極短暫出現的閃光、碎屑與收尾侵蝕層全部完成 GPU 管線連結
+      const savedVis: [Object3D, boolean][] = [];
+      const savedCounts: [InstancedMesh, number][] = [];
+      handle.group.traverse((obj) => {
+        if (!obj.visible) {
+          savedVis.push([obj, false]);
+          obj.visible = true;
+        }
+        if (obj instanceof InstancedMesh && obj.count === 0) {
+          savedCounts.push([obj, 0]);
+          obj.count = 1;
+        }
+      });
+      disableCulling();
+      handle.group.updateWorldMatrix(true, true);
+      renderer.compile(handle.group, camera, scene);
+      renderer.render(scene, camera);
+      for (const [inst, count] of savedCounts) inst.count = count;
+      for (const [obj, vis] of savedVis) obj.visible = vis;
     } finally {
-      for (const obj of culled) obj.frustumCulled = true;
+      for (const obj of culledSet) obj.frustumCulled = true;
       renderer.setRenderTarget(null);
     }
   }

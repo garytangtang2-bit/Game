@@ -2,9 +2,7 @@ import {
   BufferAttribute, BufferGeometry, Color, CylinderGeometry, IcosahedronGeometry, Matrix4, Quaternion, Vector3,
 } from 'three';
 
-/**
- * 固定種子偽隨機數（mulberry32，依 VISUAL_STANDARD §2，確保每次載入石魔像輪廓一致）
- */
+/** 固定種子偽隨機數（mulberry32，確保每次載入石魔像輪廓與裂面一致） */
 export function createSeededRng(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
@@ -15,157 +13,302 @@ export function createSeededRng(seed: number): () => number {
   };
 }
 
-/** 單塊程序化稜角岩規格（掛入 assemblePart 合併為每骨骼單一 BufferGeometry） */
+/** 單塊稜角岩石或雕刻石件規格（合併為每骨骼單一 BufferGeometry） */
 export interface RockChunkSpec {
   readonly scale: readonly [number, number, number];
   readonly pos: readonly [number, number, number];
   readonly rot?: readonly [number, number, number];
   readonly seed: number;
-  /** IcosahedronGeometry 細分層級（1 = 80 面稜角巨岩，2 = 320 面精細主塊） */
+  /** 細分層級（1 = 粗獷大面稜岩，2 = 高精度劈面巨岩） */
   readonly detail?: 1 | 2;
-  /** 基礎明暗色調（0.72..1.14，寫入頂點色模仿 00GameDevs assembleObject tone） */
+  /** 基礎明暗色調（0.76..1.14，仿照 00GameDevs assembleObject per-part tone） */
   readonly tone?: number;
-  /** 符文縫隙發光權重（0..1，1 = 純發光接縫岩心） */
-  readonly runeWeight?: number;
-  /** 拳頭／招式蓄力發光權重（0..1，重拳舉起時特別增亮） */
+  /** 是否為狹窄發光符文縫／雕刻溝槽件（僅限接縫與刻線，≤ 8% 可見面積） */
+  readonly isRuneChannel?: boolean;
+  /** 拳部／前臂蓄力增亮權重（0..1，重拳砸地蓄力時特別增亮） */
   readonly fistWeight?: number;
-  /** 頂部青苔著色權重（0..1） */
+  /** 頂部青苔權重（0..1） */
   readonly mossTop?: number;
+  /** 幾何形態：預設為劈面稜岩，可選八角雕環、拳關節方稜塊或窄符文條 */
+  readonly shape?: 'angular' | 'carvedBand' | 'knuckle' | 'runeStrip' | 'coreFrame';
 }
 
-const COL_STONE_WARM = new Color('#9b8d8a');
-const COL_STONE_COOL = new Color('#6d6478');
-const COL_STONE_CREVICE = new Color('#332b3d');
-const COL_STONE_MOSS = new Color('#4c752b');
+// 深暖灰褐古岩色盤（對齊夕陽古堡石雕與 angular-rock 風化層次）
+const COL_STONE_BASE = new Color('#584e48');
+const COL_STONE_WARM = new Color('#6e5f55');
+const COL_STONE_DARK = new Color('#3c3532');
+const COL_STONE_CREVICE = new Color('#1e191b');
+const COL_STONE_MOSS = new Color('#4d6b32');
+
 const TMP_COL = new Color();
 const TMP_POS = new Vector3();
 const TMP_QUAT = new Quaternion();
 const TMP_SCALE = new Vector3();
 const TMP_V = new Vector3();
+const TMP_A = new Vector3();
+const TMP_B = new Vector3();
+const TMP_C = new Vector3();
+const TMP_AB = new Vector3();
+const TMP_AC = new Vector3();
+const TMP_N = new Vector3();
+
+/** 生成一組不對稱劈裂平面與切角，用於削出硬朗平坦的岩石塊面 */
+function makeCutPlanes(rng: () => number, count: number, minD: number, maxD: number): [number, number, number, number][] {
+  const planes: [number, number, number, number][] = [];
+  for (let p = 0; p < count; p++) {
+    const theta = (p / count) * Math.PI * 2 + (rng() - 0.5) * 0.9;
+    const phi = (rng() - 0.5) * Math.PI * 0.92;
+    planes.push([
+      Math.cos(phi) * Math.cos(theta),
+      Math.sin(phi),
+      Math.cos(phi) * Math.sin(theta),
+      minD + rng() * (maxD - minD),
+    ]);
+  }
+  return planes;
+}
 
 /**
- * 產生單塊非規則稜角岩石幾何（參考 00GameDevs `objects/nature/angular-rock.js` 與斜切劈面技術）：
- * - 絕不使用方塊或平滑球體：以多面體經雙層 3D 噪聲置換＋5 組不對稱斜切面削出硬朗石棱；
- * - 烘焙頂點色（冷暖古堡石調＋凹縫墨暗＋朝上面微青苔）與 `aRuneSeam(rune, fist)` 屬性。
+ * 依據硬劈裂面削出平坦岩面，並於相交稜線保留輕微倒角與崩角。
+ * 回傳每頂點的平面命中數（供計算邊緣磨損高光 aStoneMeta.x）。
  */
-export function buildAngularRockGeo(spec: RockChunkSpec): BufferGeometry {
-  const rng = createSeededRng(spec.seed);
-  const raw = new IcosahedronGeometry(1.0, spec.detail ?? 1);
-  const geo = raw.index ? raw.toNonIndexed() : raw;
-  const posAttr = geo.getAttribute('position');
+function sculptAngularVertices(
+  posAttr: BufferAttribute,
+  spec: RockChunkSpec,
+  rng: () => number,
+): Float32Array {
   const count = posAttr.count;
-  const uvs = new Float32Array(count * 2);
-  const cols = new Float32Array(count * 3);
-  const runeSeam = new Float32Array(count * 2);
-
-  // 生成 5 組不對稱劈裂平面，削出清晰多面體岩角
-  const planes: [number, number, number, number][] = [];
-  for (let p = 0; p < 5; p++) {
-    const theta = rng() * Math.PI * 2;
-    const phi = (rng() - 0.5) * Math.PI * 0.85;
-    const nx = Math.cos(phi) * Math.cos(theta);
-    const ny = Math.sin(phi);
-    const nz = Math.cos(phi) * Math.sin(theta);
-    planes.push([nx, ny, nz, 0.62 + rng() * 0.22]);
-  }
-
-  const sx = spec.scale[0];
-  const sy = spec.scale[1];
-  const sz = spec.scale[2];
-  const sSeed = spec.seed * 0.73;
-  const tone = spec.tone ?? (0.86 + rng() * 0.24);
-  const runeBase = spec.runeWeight ?? 0.28;
-  const fistBase = spec.fistWeight ?? 0;
-  const mossTop = spec.mossTop ?? 0;
+  const edgeWear = new Float32Array(count);
+  const isKnuckle = spec.shape === 'knuckle';
+  const planes = makeCutPlanes(rng, isKnuckle ? 7 : 9, isKnuckle ? 0.56 : 0.62, isKnuckle ? 0.78 : 0.86);
+  // 額外 3 道銳利崩角切面（chipped corners）
+  const chipPlanes = makeCutPlanes(rng, 3, 0.72, 0.88);
+  const sSeed = spec.seed * 0.83;
+  const sx = spec.scale[0], sy = spec.scale[1], sz = spec.scale[2];
 
   for (let i = 0; i < count; i++) {
     let x = posAttr.getX(i);
     let y = posAttr.getY(i);
     let z = posAttr.getZ(i);
 
-    // 00GameDevs angular-rock 風格雙頻三角置換
-    const n1 = Math.sin(x * 7.8 + sSeed) * Math.cos(z * 6.4 - y * 4.7) * 0.16;
-    const n2 = Math.sin(y * 12.6 + x * 4.3 + sSeed * 1.7) * 0.075;
-    const disp = 1 + n1 + n2;
-    x *= disp;
-    y *= 1 + n1 * 0.72 + n2;
-    z *= disp;
+    // 輕微結構不對稱（保持大面平坦，不做圓潤海綿波紋）
+    const macro = 1 + Math.sin(x * 3.1 + sSeed) * Math.cos(z * 2.8 - y * 2.4) * 0.085;
+    x *= macro;
+    y *= 1 + (macro - 1) * 0.7;
+    z *= macro;
 
-    // 不對稱劈裂面削平，強化岩石塊面稜角
-    let cutAmt = 0;
+    // 主劈裂面硬切（完全壓平至平面，並在邊界留下細微倒角帶）
+    let nearEdges = 0;
     for (const [px, py, pz, dist] of planes) {
       const d = x * px + y * py + z * pz;
       if (d > dist) {
-        const push = (d - dist) * 0.78;
+        const excess = d - dist;
+        // 強平面投影（0.96）保留硬朗塊面與極窄自然倒角
+        const push = excess * 0.96;
         x -= px * push;
         y -= py * push;
         z -= pz * push;
-        cutAmt = Math.max(cutAmt, push);
+        if (excess < 0.14) nearEdges += 1;
+      } else if (dist - d < 0.075) {
+        nearEdges += 0.7;
+      }
+    }
+    // 崩角小切面
+    for (const [px, py, pz, dist] of chipPlanes) {
+      const d = x * px + y * py + z * pz;
+      if (d > dist) {
+        const push = (d - dist) * 0.94;
+        x -= px * push;
+        y -= py * push;
+        z -= pz * push;
+        nearEdges += 0.9;
       }
     }
 
-    const wx = x * sx;
-    const wy = y * sy;
-    const wz = z * sz;
-    posAttr.setXYZ(i, wx, wy, wz);
-
-    // 簡易三軸投影 UV 供 ProceduralStoneTex 正常取樣
-    const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
-    if (ax >= ay && ax >= az) {
-      uvs[i * 2] = wz * 0.35 + 0.5;
-      uvs[i * 2 + 1] = wy * 0.35 + 0.5;
-    } else if (ay >= ax && ay >= az) {
-      uvs[i * 2] = wx * 0.35 + 0.5;
-      uvs[i * 2 + 1] = wz * 0.35 + 0.5;
-    } else {
-      uvs[i * 2] = wx * 0.35 + 0.5;
-      uvs[i * 2 + 1] = wy * 0.35 + 0.5;
-    }
-
-    // 烘焙古堡冷暖岩色＋底部凹縫暗色＋朝上面青苔
-    const upBias = Math.max(0, Math.min(1, y * 0.65 + 0.45));
-    const coolMix = 0.25 + 0.5 * (0.5 + 0.5 * Math.sin(sSeed + y * 2.1));
-    TMP_COL.copy(COL_STONE_WARM).lerp(COL_STONE_COOL, coolMix);
-    TMP_COL.lerp(COL_STONE_CREVICE, (1 - upBias) * 0.42 + Math.min(0.25, cutAmt * 0.5));
-    if (mossTop > 0 && y > 0.22) {
-      TMP_COL.lerp(COL_STONE_MOSS, mossTop * Math.min(1, (y - 0.22) * 1.6));
-    }
-    TMP_COL.multiplyScalar(tone * (0.86 + upBias * 0.22));
-    cols[i * 3] = TMP_COL.r;
-    cols[i * 3 + 1] = TMP_COL.g;
-    cols[i * 3 + 2] = TMP_COL.b;
-
-    // 內凹區與高 runeBase 區域標記符文裂縫權重
-    const recess = Math.max(0, Math.min(1, (1.0 - Math.hypot(x, y, z)) * 3.2));
-    const rune = Math.max(runeBase, Math.min(1, runeBase * 0.55 + recess * 0.75));
-    runeSeam[i * 2] = rune;
-    runeSeam[i * 2 + 1] = fistBase;
+    posAttr.setXYZ(i, x * sx, y * sy, z * sz);
+    edgeWear[i] = Math.min(1, nearEdges * 0.42);
   }
+  return edgeWear;
+}
 
-  geo.setAttribute('uv', new BufferAttribute(uvs, 2));
-  geo.setAttribute('color', new BufferAttribute(cols, 3));
-  geo.setAttribute('aRuneSeam', new BufferAttribute(runeSeam, 2));
-  geo.computeVertexNormals();
+/** 建立前臂雕刻石環、胸口核心石框或狹窄符文條的基礎非索引幾何 */
+function buildSpecialShapeRaw(spec: RockChunkSpec): BufferGeometry {
+  const [sx, sy, sz] = spec.scale;
+  if (spec.shape === 'carvedBand') {
+    // 前臂八角雕刻石環（上下端斜切倒角）
+    const g = new CylinderGeometry(sx, sx * 0.94, sy, 8, 2, false);
+    g.scale(1, 1, sz / Math.max(0.01, sx));
+    const nonIdx = g.toNonIndexed();
+    g.dispose();
+    return nonIdx;
+  }
+  if (spec.shape === 'coreFrame') {
+    // 胸口弱點核心外圍八角厚重石框（8 段獨立倒角石條，圍出中央發光核心凹槽）
+    const pos: number[] = [];
+    const segs = 8;
+    const innerR = sx * 0.68;
+    const outerR = sx;
+    const halfD = sz * 0.5;
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2 + Math.PI / 8;
+      const a1 = ((i + 1) / segs) * Math.PI * 2 + Math.PI / 8;
+      const c0 = Math.cos(a0), s0 = Math.sin(a0);
+      const c1 = Math.cos(a1), s1 = Math.sin(a1);
+      const yScale = sy / Math.max(0.01, sx);
+      const pushQuad = (ax: number, ay: number, az: number, bx: number, by: number, bz: number,
+        cx: number, cy: number, cz: number, dx: number, dy: number, dz: number): void => {
+        pos.push(ax, ay, az, bx, by, bz, cx, cy, cz, ax, ay, az, cx, cy, cz, dx, dy, dz);
+      };
+      // 前面、外緣、內壁斜坡
+      const ix0 = c0 * innerR, iy0 = s0 * innerR * yScale;
+      const ix1 = c1 * innerR, iy1 = s1 * innerR * yScale;
+      const ox0 = c0 * outerR, oy0 = s0 * outerR * yScale;
+      const ox1 = c1 * outerR, oy1 = s1 * outerR * yScale;
+      // 朝 -Z 正面框面
+      pushQuad(ix0, iy0, -halfD, ox0, oy0, -halfD * 0.72, ox1, oy1, -halfD * 0.72, ix1, iy1, -halfD);
+      // 外側厚壁
+      pushQuad(ox0, oy0, -halfD * 0.72, ox0, oy0, halfD, ox1, oy1, halfD, ox1, oy1, -halfD * 0.72);
+      // 內圈斜角（框住核心）
+      pushQuad(ix0, iy0, halfD * 0.7, ix0, iy0, -halfD, ix1, iy1, -halfD, ix1, iy1, halfD * 0.7);
+    }
+    const geo = new BufferGeometry();
+    geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+    return geo;
+  }
+  if (spec.shape === 'runeStrip') {
+    // 狹窄雕刻符文溝條（微凸於接縫，僅佔表面極小比例）
+    const g = new CylinderGeometry(sx * 0.5, sx * 0.5, sy, 5, 1, false);
+    g.scale(1, 1, sz / Math.max(0.01, sx));
+    const nonIdx = g.toNonIndexed();
+    g.dispose();
+    return nonIdx;
+  }
+  const raw = new IcosahedronGeometry(1.0, spec.detail ?? 2);
+  const geo = raw.index ? raw.toNonIndexed() : raw;
   if (raw !== geo) raw.dispose();
   return geo;
 }
 
 /**
- * 仿照 00GameDevs `assembleObject`：將單一骨骼的多塊岩石（1–3 塊主岩＋接縫發光岩心）
- * 烘焙變換並合併為單一 `BufferGeometry`，確保整隻 Boss 的 draw call 維持極低。
+ * 產生單塊非規則劈面稜角岩石幾何（參考 00GameDevs `angular-rock.js` 與 `stone-arch.js`）：
+ * - 以硬劈裂面＋崩角切出清晰平坦塊面，逐三角形計算硬面法線與逐面頂點色差；
+ * - 烘焙 `aStoneMeta(edgeWear, runeChannel, fistWeight, mossTop)`：
+ *   一般岩面 `runeChannel = 0`（絕不出現大塊橙斑），僅窄接縫與刻線件設為 1。
+ */
+export function buildAngularRockGeo(spec: RockChunkSpec): BufferGeometry {
+  const rng = createSeededRng(spec.seed);
+  const isSpecial = spec.shape === 'carvedBand' || spec.shape === 'coreFrame' || spec.shape === 'runeStrip';
+  const geo = buildSpecialShapeRaw(spec);
+  const posAttr = geo.getAttribute('position') as BufferAttribute;
+  const count = posAttr.count;
+  const edgeWear = isSpecial ? new Float32Array(count).fill(spec.shape === 'runeStrip' ? 0 : 0.65)
+    : sculptAngularVertices(posAttr, spec, rng);
+
+  const normals = new Float32Array(count * 3);
+  const uvs = new Float32Array(count * 2);
+  const cols = new Float32Array(count * 3);
+  const meta = new Float32Array(count * 4);
+
+  const tone = spec.tone ?? (0.86 + rng() * 0.22);
+  const isRune = spec.isRuneChannel === true || spec.shape === 'runeStrip';
+  const fistBase = spec.fistWeight ?? 0;
+  const mossTop = spec.mossTop ?? 0;
+  const sx = Math.max(0.05, spec.scale[0]);
+  const sy = Math.max(0.05, spec.scale[1]);
+  const sz = Math.max(0.05, spec.scale[2]);
+
+  // 逐三角形計算硬面法線與逐面石調變化（per-face tone variation）
+  for (let i = 0; i < count; i += 3) {
+    TMP_A.fromBufferAttribute(posAttr, i);
+    TMP_B.fromBufferAttribute(posAttr, i + 1);
+    TMP_C.fromBufferAttribute(posAttr, i + 2);
+    TMP_AB.subVectors(TMP_B, TMP_A);
+    TMP_AC.subVectors(TMP_C, TMP_A);
+    TMP_N.crossVectors(TMP_AB, TMP_AC);
+    if (TMP_N.lengthSq() > 1e-10) TMP_N.normalize();
+    else TMP_N.set(0, 1, 0);
+
+    // 每塊劈面獨立色階微差（依面法線方向雜湊，令相鄰平面界線分明）
+    const faceHash = Math.abs(Math.sin(TMP_N.x * 19.3 + TMP_N.y * 37.1 + TMP_N.z * 53.7 + spec.seed * 0.71));
+    const faceTone = (0.84 + faceHash * 0.28) * tone;
+    const warmMix = 0.2 + 0.65 * Math.abs(Math.sin(TMP_N.x * 7.1 - TMP_N.z * 11.3 + spec.seed));
+    const upFace = Math.max(0, TMP_N.y);
+    const downFace = Math.max(0, -TMP_N.y);
+
+    for (let k = 0; k < 3; k++) {
+      const idx = i + k;
+      const vx = posAttr.getX(idx), vy = posAttr.getY(idx), vz = posAttr.getZ(idx);
+      normals[idx * 3] = TMP_N.x;
+      normals[idx * 3 + 1] = TMP_N.y;
+      normals[idx * 3 + 2] = TMP_N.z;
+
+      // 三軸投影 UV（以世界尺度平滑取樣細石紋）
+      const ax = Math.abs(TMP_N.x), ay = Math.abs(TMP_N.y), az = Math.abs(TMP_N.z);
+      if (ax >= ay && ax >= az) {
+        uvs[idx * 2] = vz * 0.28 + 0.5;
+        uvs[idx * 2 + 1] = vy * 0.28 + 0.5;
+      } else if (ay >= ax && ay >= az) {
+        uvs[idx * 2] = vx * 0.28 + 0.5;
+        uvs[idx * 2 + 1] = vz * 0.28 + 0.5;
+      } else {
+        uvs[idx * 2] = vx * 0.28 + 0.5;
+        uvs[idx * 2 + 1] = vy * 0.28 + 0.5;
+      }
+
+      const normY = vy / sy;
+      TMP_COL.copy(COL_STONE_BASE).lerp(COL_STONE_WARM, warmMix);
+      if (spec.shape === 'carvedBand' || spec.shape === 'coreFrame') {
+        TMP_COL.lerp(COL_STONE_DARK, 0.28);
+      }
+      // 下朝面與內縮凹角壓成墨暗石縫
+      const radial = Math.hypot(vx / sx, vy / sy, vz / sz);
+      const recess = Math.max(0, Math.min(1, (0.82 - radial) * 2.4));
+      TMP_COL.lerp(COL_STONE_CREVICE, downFace * 0.45 + recess * 0.35);
+      // 朝上面微青苔基礎底色（著色器會再補上顆粒與地衣斑點）
+      const mossMask = mossTop > 0 && upFace > 0.42 && normY > 0.05
+        ? Math.min(1, mossTop * ((upFace - 0.42) / 0.58))
+        : 0;
+      if (mossMask > 0.01) TMP_COL.lerp(COL_STONE_MOSS, mossMask * 0.42);
+      TMP_COL.multiplyScalar(faceTone * (0.9 + upFace * 0.14));
+
+      cols[idx * 3] = TMP_COL.r;
+      cols[idx * 3 + 1] = TMP_COL.g;
+      cols[idx * 3 + 2] = TMP_COL.b;
+
+      meta[idx * 4] = edgeWear[idx] ?? 0;
+      meta[idx * 4 + 1] = isRune ? 1.0 : 0.0;
+      meta[idx * 4 + 2] = fistBase;
+      meta[idx * 4 + 3] = mossMask;
+    }
+  }
+
+  geo.setAttribute('normal', new BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new BufferAttribute(cols, 3));
+  geo.setAttribute('aStoneMeta', new BufferAttribute(meta, 4));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * 仿照 00GameDevs `assembleObject`：將單一骨骼的多塊稜角巨岩、嵌入式小岩、雕刻環與窄符文條
+ * 烘焙變換並合併為單一 `BufferGeometry`，確保整隻 Boss 的 draw calls ≤ 25。
  */
 export function mergeRockChunks(specs: readonly RockChunkSpec[]): BufferGeometry {
   const parts: { geo: BufferGeometry; mat: Matrix4 }[] = [];
   let totalVerts = 0;
+  const axX = new Vector3(1, 0, 0);
+  const axY = new Vector3(0, 1, 0);
+  const axZ = new Vector3(0, 0, 1);
 
   for (const s of specs) {
     const g = buildAngularRockGeo(s);
     TMP_POS.set(s.pos[0], s.pos[1], s.pos[2]);
     TMP_QUAT.identity();
     if (s.rot) {
-      TMP_QUAT.setFromAxisAngle(new Vector3(1, 0, 0), s.rot[0]);
-      const qy = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), s.rot[1]);
-      const qz = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), s.rot[2]);
+      TMP_QUAT.setFromAxisAngle(axX, s.rot[0]);
+      const qy = new Quaternion().setFromAxisAngle(axY, s.rot[1]);
+      const qz = new Quaternion().setFromAxisAngle(axZ, s.rot[2]);
       TMP_QUAT.premultiply(qy).premultiply(qz);
     }
     TMP_SCALE.set(1, 1, 1);
@@ -178,7 +321,7 @@ export function mergeRockChunks(specs: readonly RockChunkSpec[]): BufferGeometry
   const norm = new Float32Array(totalVerts * 3);
   const uv = new Float32Array(totalVerts * 2);
   const col = new Float32Array(totalVerts * 3);
-  const rune = new Float32Array(totalVerts * 2);
+  const meta = new Float32Array(totalVerts * 4);
 
   let offset = 0;
   for (const { geo, mat } of parts) {
@@ -186,7 +329,7 @@ export function mergeRockChunks(specs: readonly RockChunkSpec[]): BufferGeometry
     const nA = geo.getAttribute('normal');
     const uA = geo.getAttribute('uv');
     const cA = geo.getAttribute('color');
-    const rA = geo.getAttribute('aRuneSeam');
+    const mA = geo.getAttribute('aStoneMeta');
     const count = pA.count;
 
     for (let i = 0; i < count; i++) {
@@ -196,7 +339,7 @@ export function mergeRockChunks(specs: readonly RockChunkSpec[]): BufferGeometry
       pos[vi * 3 + 1] = TMP_V.y;
       pos[vi * 3 + 2] = TMP_V.z;
 
-      TMP_V.set(nA.getX(i), nA.getY(i), nA.getZ(i)).transformDirection(mat);
+      TMP_V.set(nA.getX(i), nA.getY(i), nA.getZ(i)).transformDirection(mat).normalize();
       norm[vi * 3] = TMP_V.x;
       norm[vi * 3 + 1] = TMP_V.y;
       norm[vi * 3 + 2] = TMP_V.z;
@@ -206,8 +349,10 @@ export function mergeRockChunks(specs: readonly RockChunkSpec[]): BufferGeometry
       col[vi * 3] = cA.getX(i);
       col[vi * 3 + 1] = cA.getY(i);
       col[vi * 3 + 2] = cA.getZ(i);
-      rune[vi * 2] = rA.getX(i);
-      rune[vi * 2 + 1] = rA.getY(i);
+      meta[vi * 4] = mA.getX(i);
+      meta[vi * 4 + 1] = mA.getY(i);
+      meta[vi * 4 + 2] = mA.getZ(i);
+      meta[vi * 4 + 3] = mA.getW(i);
     }
     offset += count;
     geo.dispose();
@@ -218,158 +363,7 @@ export function mergeRockChunks(specs: readonly RockChunkSpec[]): BufferGeometry
   merged.setAttribute('normal', new BufferAttribute(norm, 3));
   merged.setAttribute('uv', new BufferAttribute(uv, 2));
   merged.setAttribute('color', new BufferAttribute(col, 3));
-  merged.setAttribute('aRuneSeam', new BufferAttribute(rune, 2));
+  merged.setAttribute('aStoneMeta', new BufferAttribute(meta, 4));
   merged.computeBoundingSphere();
   return merged;
-}
-
-/**
- * 建構肩背生態與遺跡裝飾合併幾何（1 draw call）：
- * - 青苔團塊、隨風輕擺的細草簇、纏繞細樹根與半埋於肩背的古堡石柱碎件，表現其由浮空島甦醒。
- */
-export function buildShoulderBackDecorGeo(): BufferGeometry {
-  const rng = createSeededRng(9041);
-  const pos: number[] = [];
-  const col: number[] = [];
-  const wind: number[] = [];
-
-  const pushGeo = (
-    geo: BufferGeometry,
-    px: number, py: number, pz: number,
-    rx: number, ry: number, rz: number,
-    baseColor: Color,
-    windTop: number,
-  ): void => {
-    const nonIdx = geo.index ? geo.toNonIndexed() : geo;
-    const pA = nonIdx.getAttribute('position');
-    const m = new Matrix4().compose(
-      new Vector3(px, py, pz),
-      new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), ry)
-        .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), rx))
-        .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), rz)),
-      new Vector3(1, 1, 1),
-    );
-    let minY = Infinity, maxY = -Infinity;
-    for (let i = 0; i < pA.count; i++) {
-      const y = pA.getY(i);
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-    }
-    const spanY = Math.max(0.01, maxY - minY);
-    for (let i = 0; i < pA.count; i++) {
-      const ly = pA.getY(i);
-      const tY = (ly - minY) / spanY;
-      TMP_V.set(pA.getX(i), ly, pA.getZ(i)).applyMatrix4(m);
-      pos.push(TMP_V.x, TMP_V.y, TMP_V.z);
-      const shade = 0.78 + tY * 0.34;
-      col.push(baseColor.r * shade, baseColor.g * shade, baseColor.b * shade);
-      wind.push(windTop * tY * tY);
-    }
-    if (nonIdx !== geo) nonIdx.dispose();
-    geo.dispose();
-  };
-
-  // 1) 左右肩與背部斷裂古堡石柱碎件（斜插於巨岩背脊）
-  const pillarCol = new Color('#9c919b');
-  const pillarSpecs: readonly [number, number, number, number, number, number, number, number][] = [
-    [-2.5, 2.2, -0.7, 0.25, 0.4, 0.35, 0.42, 2.1],
-    [2.2, 2.0, -1.1, -0.22, -0.5, -0.4, 0.36, 1.7],
-    [-0.9, 2.4, -1.5, -0.35, 0.2, 0.15, 0.32, 1.5],
-    [0.8, 1.5, -1.8, -0.42, -0.3, -0.2, 0.28, 1.2],
-  ];
-  for (const [x, y, z, rx, ry, rz, rad, h] of pillarSpecs) {
-    pushGeo(new CylinderGeometry(rad * 0.86, rad, h, 8), x, y, z, rx, ry, rz, pillarCol, 0);
-    // 柱頭碎塊凸緣
-    pushGeo(new CylinderGeometry(rad * 1.18, rad * 1.05, 0.22, 8), x, y - h * 0.38, z, rx, ry, rz, pillarCol, 0);
-  }
-
-  // 2) 青苔軟塊（覆於雙肩與背脊朝上面）
-  const mossColA = new Color('#4d7a2b');
-  const mossColB = new Color('#6e9632');
-  for (let i = 0; i < 14; i++) {
-    const side = i % 2 === 0 ? -1 : 1;
-    const x = side * (0.9 + rng() * 2.4);
-    const y = 1.15 + rng() * 1.15;
-    const z = -1.5 + rng() * 2.1;
-    const g = new IcosahedronGeometry(0.45 + rng() * 0.35, 1);
-    g.scale(1.25, 0.38, 1.1);
-    pushGeo(g, x, y, z, (rng() - 0.5) * 0.4, rng() * 6.28, (rng() - 0.5) * 0.4, i % 3 === 0 ? mossColB : mossColA, 0);
-  }
-
-  // 3) 細草簇（會隨風擺動，aWindWeight = 1）
-  const grassCol = new Color('#6da630');
-  for (let i = 0; i < 26; i++) {
-    const x = (rng() - 0.5) * 5.8;
-    const y = 1.45 + rng() * 0.95;
-    const z = -1.5 + rng() * 2.0;
-    const blade = new CylinderGeometry(0.015, 0.09, 0.55 + rng() * 0.45, 4);
-    blade.translate(0, 0.28, 0);
-    pushGeo(blade, x, y, z, (rng() - 0.5) * 0.5, rng() * 6.28, (rng() - 0.5) * 0.5, grassCol, 1.0);
-  }
-
-  // 4) 垂掛與攀附肩背的細樹根
-  const rootCol = new Color('#583f2e');
-  for (let i = 0; i < 10; i++) {
-    const side = i < 5 ? -1 : 1;
-    const x = side * (1.2 + rng() * 2.0);
-    const y = 0.6 + rng() * 1.4;
-    const z = -1.4 + rng() * 1.5;
-    const root = new CylinderGeometry(0.05, 0.11, 1.3 + rng() * 0.9, 5);
-    pushGeo(root, x, y, z, 0.3 + rng() * 0.5, rng() * 6.28, side * (0.2 + rng() * 0.4), rootCol, 0.25);
-  }
-
-  const out = new BufferGeometry();
-  out.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
-  out.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
-  out.setAttribute('aWindWeight', new BufferAttribute(new Float32Array(wind), 1));
-  out.computeVertexNormals();
-  out.computeBoundingSphere();
-  return out;
-}
-
-/** 建立胸口弱點發光核心多面體幾何（80 面晶體，搭配 coreGlow 材質） */
-export function buildCoreCrystalGeo(): BufferGeometry {
-  const raw = new IcosahedronGeometry(1.05, 1);
-  const geo = raw.index ? raw.toNonIndexed() : raw;
-  const p = geo.getAttribute('position');
-  const cols = new Float32Array(p.count * 3);
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const spike = 1 + 0.14 * Math.sin(x * 5.2 + y * 4.1) * Math.cos(z * 5.7);
-    p.setXYZ(i, x * 1.15 * spike, y * 1.25 * spike, z * 0.72 * spike);
-    cols[i * 3] = 1.0;
-    cols[i * 3 + 1] = 0.82;
-    cols[i * 3 + 2] = 0.45;
-  }
-  geo.setAttribute('color', new BufferAttribute(cols, 3));
-  geo.computeVertexNormals();
-  if (raw !== geo) raw.dispose();
-  return geo;
-}
-
-/** 建立頭部雙發光眼合併幾何（1 draw call） */
-export function buildTwinEyesGeo(): BufferGeometry {
-  const pos: number[] = [];
-  const col: number[] = [];
-  for (const side of [-1, 1] as const) {
-    const raw = new IcosahedronGeometry(0.24, 1);
-    const g = raw.index ? raw.toNonIndexed() : raw;
-    const p = g.getAttribute('position');
-    for (let i = 0; i < p.count; i++) {
-      pos.push(
-        p.getX(i) * 1.35 + side * 0.56,
-        p.getY(i) * 0.72 + 0.18,
-        p.getZ(i) * 0.85 - 1.18,
-      );
-      col.push(1.0, 0.9, 0.55);
-    }
-    if (g !== raw) g.dispose();
-    raw.dispose();
-  }
-  const out = new BufferGeometry();
-  out.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
-  out.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
-  out.computeVertexNormals();
-  out.computeBoundingSphere();
-  return out;
 }

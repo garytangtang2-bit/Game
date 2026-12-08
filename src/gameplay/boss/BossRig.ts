@@ -1,9 +1,7 @@
 import { Group, Mesh, Object3D, Vector3 } from 'three';
 import type { BossMaterialSet } from './BossMaterials';
-import {
-  buildCoreCrystalGeo, buildShoulderBackDecorGeo, buildTwinEyesGeo,
-  mergeRockChunks, type RockChunkSpec,
-} from './BossRockBuilder';
+import { buildCoreCrystalGeo, buildShoulderBackDecorGeo, buildTwinEyesGeo } from './BossDecorBuilder';
+import { mergeRockChunks, type RockChunkSpec } from './BossRockBuilder';
 import type { BossArmSide } from './types';
 
 /** 單一骨骼岩石片段紀錄（支援開局破土組裝位移與斷臂／死亡碎片位置查詢） */
@@ -150,44 +148,58 @@ export class BossRig {
     this.chest.add(this.decorMesh);
   }
 
-  /** 裝配頭、胸、護岩板、脊椎、盆骨等中軸岩石（每部位 1–3 塊不規則巨岩＋縫隙符文岩心） */
+  /** 裝配頭、胸（含核心石框）、護岩板、脊椎、盆骨等中軸岩石（每部位 1–3 塊劈面巨岩＋嵌入小岩＋窄符文線） */
   private buildBodyRocks(): void {
-    // 盆骨（2 塊寬厚基岩＋中央符文縫）
+    // 盆骨（2 塊寬厚劈面基岩＋側嵌小岩）
     this.addPiece('pelvisRock', this.pelvis, [
-      { scale: [2.25, 1.25, 1.65], pos: [0, 0, 0], seed: 101, detail: 2, tone: 0.90, runeWeight: 0.35 },
-      { scale: [1.55, 0.85, 1.35], pos: [-1.05, 0.25, 0.2], rot: [0.1, 0.2, 0.15], seed: 102, tone: 0.84 },
-      { scale: [1.55, 0.85, 1.35], pos: [1.05, 0.25, 0.2], rot: [0.1, -0.2, -0.15], seed: 103, tone: 0.86 },
+      { scale: [2.25, 1.25, 1.65], pos: [0, 0, 0], seed: 101, detail: 2, tone: 0.90 },
+      { scale: [1.45, 0.85, 1.32], pos: [-1.12, 0.25, 0.18], rot: [0.1, 0.22, 0.18], seed: 102, detail: 1, tone: 0.84 },
+      { scale: [1.45, 0.85, 1.32], pos: [1.12, 0.25, 0.18], rot: [0.1, -0.22, -0.18], seed: 103, detail: 1, tone: 0.87 },
+      { scale: [0.68, 0.45, 0.58], pos: [0.0, -0.55, -0.95], rot: [0.2, 0.1, 0.0], seed: 104, detail: 1, tone: 0.78 },
     ], new Vector3(0, -6.5, 0.8), null);
 
-    // 脊椎（2 塊窄腰岩＋強烈發光縫隙）
+    // 脊椎（2 塊窄腰劈面岩＋1 道狹窄腰部接縫符文條）
     this.addPiece('spineRock', this.spine, [
-      { scale: [1.65, 1.35, 1.35], pos: [0, 0.45, 0.15], seed: 111, detail: 1, tone: 0.82, runeWeight: 0.72 },
-      { scale: [1.15, 0.95, 1.15], pos: [0, 1.15, 0.35], seed: 112, detail: 1, tone: 0.92, runeWeight: 0.65 },
+      { scale: [1.62, 1.32, 1.32], pos: [0, 0.48, 0.15], seed: 111, detail: 2, tone: 0.84 },
+      { scale: [1.18, 0.92, 1.15], pos: [0, 1.18, 0.34], seed: 112, detail: 1, tone: 0.92 },
+      { scale: [2.15, 0.14, 1.55], pos: [0, 0.82, 0.16], seed: 113, shape: 'runeStrip', isRuneChannel: true },
     ], new Vector3(0.4, -7.8, -0.6), null);
 
-    // 寬大厚重胸腔（3 塊雄偉岩板＋背部巨石，正面為弱點核心讓出凹槽）
+    // 寬大厚重胸腔（3 塊劈面巨岩＋嵌入小石＋核心八角石框＋少數窄符文刻線）
     this.addPiece('chestRock', this.chest, [
-      { scale: [3.25, 2.15, 2.05], pos: [0, 0.75, 0.45], seed: 121, detail: 2, tone: 0.96, runeWeight: 0.42, mossTop: 0.75 },
-      { scale: [2.1, 1.55, 1.55], pos: [-1.85, 1.25, -0.15], rot: [0.12, 0.28, 0.18], seed: 122, detail: 2, tone: 1.02, mossTop: 0.85 },
-      { scale: [2.1, 1.55, 1.55], pos: [1.85, 1.25, -0.15], rot: [0.12, -0.28, -0.18], seed: 123, detail: 2, tone: 0.98, mossTop: 0.85 },
+      { scale: [3.25, 2.15, 2.02], pos: [0, 0.78, 0.48], seed: 121, detail: 2, tone: 0.96, mossTop: 0.8 },
+      { scale: [2.05, 1.52, 1.52], pos: [-1.88, 1.28, -0.12], rot: [0.12, 0.26, 0.20], seed: 122, detail: 2, tone: 1.04, mossTop: 0.9 },
+      { scale: [2.05, 1.52, 1.52], pos: [1.88, 1.28, -0.12], rot: [0.12, -0.26, -0.20], seed: 123, detail: 2, tone: 0.98, mossTop: 0.9 },
+      // 嵌入式稜角小岩增加輪廓層次
+      { scale: [0.82, 0.65, 0.72], pos: [-2.75, 0.25, -0.65], rot: [0.3, 0.5, -0.2], seed: 124, detail: 1, tone: 0.86 },
+      { scale: [0.78, 0.62, 0.68], pos: [2.68, 0.35, -0.62], rot: [-0.2, -0.4, 0.25], seed: 125, detail: 1, tone: 0.88 },
+      // 胸口核心外圍厚重雕石框（stone frame around chest core）
+      { scale: [1.46, 1.56, 0.62], pos: [0, 0.30, -1.78], seed: 126, tone: 0.94, shape: 'coreFrame' },
+      // 胸前 4 道細窄雕刻符文溝槽（斜向延伸，總面積極小）
+      { scale: [0.11, 1.35, 0.10], pos: [-1.72, 1.08, -1.32], rot: [0.12, 0.25, 0.68], seed: 127, shape: 'runeStrip', isRuneChannel: true },
+      { scale: [0.11, 1.35, 0.10], pos: [1.72, 1.08, -1.32], rot: [0.12, -0.25, -0.68], seed: 128, shape: 'runeStrip', isRuneChannel: true },
+      { scale: [0.10, 0.95, 0.10], pos: [-1.42, -0.42, -1.28], rot: [-0.1, 0.18, -0.52], seed: 129, shape: 'runeStrip', isRuneChannel: true },
+      { scale: [0.10, 0.95, 0.10], pos: [1.42, -0.42, -1.28], rot: [-0.1, -0.18, 0.52], seed: 130, shape: 'runeStrip', isRuneChannel: true },
     ], new Vector3(-0.6, -9.8, 0.5), null);
 
     // 胸口核心兩側可開合護岩板（光束蓄力時外展）
     this.addPiece('coreFlapLRock', this.coreFlapL, [
-      { scale: [0.85, 1.15, 0.48], pos: [0.2, 0, 0], rot: [0, 0.25, 0.12], seed: 131, detail: 1, tone: 0.92, runeWeight: 0.58 },
+      { scale: [0.78, 1.12, 0.42], pos: [0.18, 0, 0], rot: [0, 0.26, 0.12], seed: 131, detail: 1, tone: 0.92 },
     ], new Vector3(-2.4, -9.5, -1.8), null);
     this.addPiece('coreFlapRRock', this.coreFlapR, [
-      { scale: [0.85, 1.15, 0.48], pos: [-0.2, 0, 0], rot: [0, -0.25, -0.12], seed: 132, detail: 1, tone: 0.92, runeWeight: 0.58 },
+      { scale: [0.78, 1.12, 0.42], pos: [-0.18, 0, 0], rot: [0, -0.26, -0.12], seed: 132, detail: 1, tone: 0.92 },
     ], new Vector3(2.4, -9.5, -1.8), null);
 
-    // 頭部（2 塊古拙雕面巨石＋冠脊）
+    // 頭部（2 塊古拙雕面巨岩＋突出的眉脊護岩遮掩狹窄雙眼縫＋窄頸縫）
     this.addPiece('headRock', this.head, [
-      { scale: [1.45, 1.35, 1.35], pos: [0, 0.1, 0], seed: 141, detail: 2, tone: 0.95, runeWeight: 0.48, mossTop: 0.65 },
-      { scale: [1.12, 0.65, 1.05], pos: [0, 1.05, 0.15], rot: [-0.15, 0, 0], seed: 142, detail: 1, tone: 1.04, mossTop: 0.85 },
+      { scale: [1.42, 1.32, 1.32], pos: [0, 0.12, 0.05], seed: 141, detail: 2, tone: 0.95, mossTop: 0.7 },
+      { scale: [1.35, 0.42, 0.72], pos: [0, 0.52, -0.82], rot: [0.12, 0, 0], seed: 143, detail: 1, tone: 1.02, mossTop: 0.6 },
+      { scale: [1.08, 0.62, 1.02], pos: [0, 1.08, 0.18], rot: [-0.15, 0, 0], seed: 142, detail: 1, tone: 1.05, mossTop: 0.85 },
+      { scale: [1.18, 0.11, 1.02], pos: [0, -0.78, 0.0], seed: 144, shape: 'runeStrip', isRuneChannel: true },
     ], new Vector3(0, -13.2, -1.2), null);
   }
 
-  /** 裝配雙臂（可獨立破壞）與雙腿巨岩（每部位 1–3 塊不規則岩石） */
+  /** 裝配雙臂（可獨立破壞，含前臂雕石環與拳頭指節岩）與雙腿劈面巨岩 */
   private buildLimbRocks(): void {
     const buildArm = (side: BossArmSide): void => {
       const s = side === 'left' ? -1 : 1;
@@ -197,28 +209,43 @@ export class BossRig {
       const fo = side === 'left' ? this.forearmL : this.forearmR;
       const fi = side === 'left' ? this.fistL : this.fistR;
 
-      // 巨肩岩甲（2 塊）
+      // 巨肩岩甲（2 塊劈面巨岩＋嵌入小岩＋肩部窄縫）
       this.addPiece(`shoulder_${side}`, sh, [
         { scale: [1.55, 1.35, 1.55], pos: [s * 0.25, 0.45, 0], seed: baseSeed + 1, detail: 2, tone: 1.02, mossTop: 0.9 },
-        { scale: [1.05, 0.95, 1.15], pos: [s * 0.95, 0.85, -0.2], rot: [0.1, 0, -s * 0.35], seed: baseSeed + 2, detail: 1, tone: 0.92, mossTop: 0.7 },
+        { scale: [1.05, 0.95, 1.15], pos: [s * 0.95, 0.85, -0.2], rot: [0.1, 0, -s * 0.35], seed: baseSeed + 2, detail: 1, tone: 0.92, mossTop: 0.75 },
+        { scale: [0.58, 0.48, 0.54], pos: [s * 1.12, 0.12, 0.62], rot: [0.3, s * 0.4, 0.2], seed: baseSeed + 3, detail: 1, tone: 0.84 },
+        { scale: [0.12, 1.25, 0.12], pos: [s * 0.15, 0.10, -0.95], rot: [0.2, 0, s * 0.4], seed: baseSeed + 4, shape: 'runeStrip', isRuneChannel: true },
       ], new Vector3(s * 5.2, -11.4, 0.6), side);
 
-      // 上臂（2 塊）
+      // 上臂（2 塊劈面岩＋肘部窄縫）
       this.addPiece(`upperArm_${side}`, up, [
-        { scale: [1.05, 1.85, 1.08], pos: [0, -1.55, 0], seed: baseSeed + 11, detail: 1, tone: 0.90, runeWeight: 0.45 },
-        { scale: [0.82, 0.92, 0.88], pos: [s * 0.35, -2.65, 0.15], seed: baseSeed + 12, detail: 1, tone: 0.84, runeWeight: 0.62 },
+        { scale: [1.05, 1.85, 1.08], pos: [0, -1.55, 0], seed: baseSeed + 11, detail: 2, tone: 0.90 },
+        { scale: [0.82, 0.92, 0.88], pos: [s * 0.35, -2.65, 0.15], seed: baseSeed + 12, detail: 1, tone: 0.84 },
+        { scale: [0.10, 1.15, 0.10], pos: [s * 0.72, -1.55, -0.35], rot: [0, 0, s * 0.08], seed: baseSeed + 13, shape: 'runeStrip', isRuneChannel: true },
       ], new Vector3(s * 6.0, -9.2, -1.2), side);
 
-      // 前臂（2 塊粗壯護岩）
+      // 前臂（2 塊粗壯護岩＋雕刻石環 carvedBand＋2 道窄符文刻線）
       this.addPiece(`forearm_${side}`, fo, [
-        { scale: [1.22, 1.85, 1.25], pos: [0, -1.45, -0.08], seed: baseSeed + 21, detail: 2, tone: 0.96, runeWeight: 0.48, fistWeight: 0.5 },
-        { scale: [0.95, 1.15, 0.92], pos: [s * 0.42, -2.15, 0.18], seed: baseSeed + 22, detail: 1, tone: 0.88, fistWeight: 0.75 },
+        { scale: [1.22, 1.85, 1.25], pos: [0, -1.45, -0.08], seed: baseSeed + 21, detail: 2, tone: 0.96 },
+        { scale: [0.95, 1.15, 0.92], pos: [s * 0.42, -2.15, 0.18], seed: baseSeed + 22, detail: 1, tone: 0.88 },
+        { scale: [1.34, 0.56, 1.32], pos: [0, -1.35, -0.06], seed: baseSeed + 23, tone: 1.04, shape: 'carvedBand' },
+        { scale: [1.38, 0.10, 1.36], pos: [0, -1.35, -0.06], seed: baseSeed + 24, shape: 'runeStrip', isRuneChannel: true, fistWeight: 0.75 },
+        { scale: [0.10, 1.25, 0.10], pos: [s * 0.86, -1.75, -0.42], rot: [0.05, 0, s * 0.12], seed: baseSeed + 25, shape: 'runeStrip', isRuneChannel: true, fistWeight: 0.8 },
       ], new Vector3(s * 6.8, -6.2, 1.1), side);
 
-      // 重拳（2 塊稜角石拳，重拳砸地蓄力時符文高光）
+      // 重拳（主拳核＋4 塊突出指節棱岩 knuckle＋拇指護岩＋窄指節符文縫）
       this.addPiece(`fist_${side}`, fi, [
-        { scale: [1.52, 1.42, 1.58], pos: [0, -0.65, -0.15], seed: baseSeed + 31, detail: 2, tone: 1.04, runeWeight: 0.68, fistWeight: 1.0 },
-        { scale: [1.05, 0.88, 1.12], pos: [s * 0.48, -1.05, -0.52], seed: baseSeed + 32, detail: 1, tone: 0.94, runeWeight: 0.85, fistWeight: 1.0 },
+        { scale: [1.46, 1.32, 1.48], pos: [0, -0.62, -0.12], seed: baseSeed + 31, detail: 2, tone: 1.02 },
+        // 4 塊突出拳頭指節岩（fist knuckle rocks）
+        { scale: [0.46, 0.42, 0.52], pos: [s * 0.72, -1.18, -0.78], rot: [0.2, s * 0.15, 0], seed: baseSeed + 32, detail: 1, tone: 1.08, shape: 'knuckle' },
+        { scale: [0.48, 0.44, 0.54], pos: [s * 0.24, -1.24, -0.86], rot: [0.15, 0, 0], seed: baseSeed + 33, detail: 1, tone: 1.04, shape: 'knuckle' },
+        { scale: [0.46, 0.42, 0.52], pos: [-s * 0.24, -1.22, -0.82], rot: [0.15, -s * 0.1, 0], seed: baseSeed + 34, detail: 1, tone: 0.98, shape: 'knuckle' },
+        { scale: [0.42, 0.38, 0.48], pos: [-s * 0.68, -1.15, -0.70], rot: [0.2, -s * 0.2, 0], seed: baseSeed + 35, detail: 1, tone: 0.94, shape: 'knuckle' },
+        // 側方拇指護岩
+        { scale: [0.52, 0.58, 0.56], pos: [-s * 0.98, -0.65, -0.45], rot: [0.1, -s * 0.3, s * 0.25], seed: baseSeed + 36, detail: 1, tone: 0.92, shape: 'knuckle' },
+        // 拳背與腕縫窄符文溝槽（重拳蓄力時增亮）
+        { scale: [1.42, 0.11, 0.12], pos: [0, -0.82, -1.16], rot: [0, 0, 1.57], seed: baseSeed + 37, shape: 'runeStrip', isRuneChannel: true, fistWeight: 1.0 },
+        { scale: [1.35, 0.10, 1.32], pos: [0, -0.05, -0.12], seed: baseSeed + 38, shape: 'runeStrip', isRuneChannel: true, fistWeight: 1.0 },
       ], new Vector3(s * 7.4, -3.5, -1.6), side);
     };
 
@@ -230,16 +257,21 @@ export class BossRig {
       const ft = side === 'left' ? this.footL : this.footR;
 
       this.addPiece(`thigh_${side}`, th, [
-        { scale: [1.35, 1.75, 1.42], pos: [0, -1.35, 0], seed: baseSeed + 1, detail: 1, tone: 0.88, runeWeight: 0.36 },
-        { scale: [1.02, 0.95, 1.12], pos: [s * 0.25, -2.35, -0.22], seed: baseSeed + 2, detail: 1, tone: 0.95, runeWeight: 0.52 },
+        { scale: [1.35, 1.75, 1.42], pos: [0, -1.35, 0], seed: baseSeed + 1, detail: 2, tone: 0.88 },
+        { scale: [1.02, 0.95, 1.12], pos: [s * 0.25, -2.35, -0.22], seed: baseSeed + 2, detail: 1, tone: 0.95 },
+        { scale: [0.62, 0.52, 0.58], pos: [s * 0.85, -1.15, 0.35], rot: [0.2, s * 0.4, 0.1], seed: baseSeed + 3, detail: 1, tone: 0.82 },
+        { scale: [1.22, 0.10, 1.18], pos: [0, -2.55, -0.10], seed: baseSeed + 4, shape: 'runeStrip', isRuneChannel: true },
       ], new Vector3(s * 3.1, -5.2, 0.9), null);
 
       this.addPiece(`shin_${side}`, sh, [
-        { scale: [1.28, 1.65, 1.32], pos: [0, -1.25, 0.05], seed: baseSeed + 11, detail: 1, tone: 0.85, runeWeight: 0.44 },
+        { scale: [1.28, 1.65, 1.32], pos: [0, -1.25, 0.05], seed: baseSeed + 11, detail: 2, tone: 0.85 },
+        { scale: [0.68, 0.72, 0.65], pos: [s * 0.45, -0.85, -0.68], rot: [0.15, s * 0.2, 0], seed: baseSeed + 12, detail: 1, tone: 0.92 },
       ], new Vector3(s * 3.6, -2.8, -0.9), null);
 
       this.addPiece(`foot_${side}`, ft, [
-        { scale: [1.55, 0.72, 2.05], pos: [0, -0.12, -0.35], seed: baseSeed + 21, detail: 1, tone: 0.82, runeWeight: 0.30 },
+        { scale: [1.55, 0.72, 2.05], pos: [0, -0.12, -0.35], seed: baseSeed + 21, detail: 2, tone: 0.82 },
+        { scale: [0.78, 0.46, 0.76], pos: [s * 0.55, -0.22, -1.45], seed: baseSeed + 22, detail: 1, tone: 0.90, shape: 'knuckle' },
+        { scale: [0.74, 0.44, 0.74], pos: [-s * 0.48, -0.22, -1.42], seed: baseSeed + 23, detail: 1, tone: 0.86, shape: 'knuckle' },
       ], new Vector3(s * 3.2, -0.8, -1.4), null);
     };
 
