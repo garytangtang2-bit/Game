@@ -331,7 +331,8 @@ export class GroundCracks {
       ig.setAttribute('uv', base.getAttribute('uv'));
       ig.setAttribute('aTransform', this.transformAttr);
       ig.setAttribute('aState', this.stateAttr);
-      ig.instanceCount = maxCracks;
+      // 閒置零成本：無裂紋時 instanceCount = 0 並隱藏群組
+      ig.instanceCount = 0;
       return ig;
     };
 
@@ -359,6 +360,20 @@ export class GroundCracks {
     flashMesh.renderOrder = 3;
 
     this.group.add(scorchMesh, crackMesh, flashMesh);
+    this.group.visible = false;
+  }
+
+  /** 依目前最高活躍槽位同步 instanceCount，無裂紋時完全停繪 */
+  private syncActiveRange(): void {
+    let maxIdx = -1;
+    for (let i = 0; i < this.slots.length; i++) {
+      if (this.slots[i]!.active) maxIdx = i;
+    }
+    const count = maxIdx + 1;
+    this.crackGeo.instanceCount = count;
+    this.scorchGeo.instanceCount = count;
+    this.flashGeo.instanceCount = count;
+    this.group.visible = count > 0;
   }
 
   /** 於地面生成一組放射分岔地裂、餘熱灼痕與衝擊瞬閃 */
@@ -378,6 +393,9 @@ export class GroundCracks {
     s.intensity = Math.max(0.35, Math.min(1.3, intensity));
     s.seed = s.yaw;
     this.writeSlot(this.cursor === 0 ? this.slots.length - 1 : this.cursor - 1, s);
+    this.transformAttr.needsUpdate = true;
+    this.stateAttr.needsUpdate = true;
+    this.syncActiveRange();
   }
 
   private writeSlot(i: number, s: CrackSlot): void {
@@ -407,6 +425,7 @@ export class GroundCracks {
     if (dirty) {
       this.transformAttr.needsUpdate = true;
       this.stateAttr.needsUpdate = true;
+      this.syncActiveRange();
     }
   }
 
@@ -418,6 +437,7 @@ export class GroundCracks {
     }
     this.transformAttr.needsUpdate = true;
     this.stateAttr.needsUpdate = true;
+    this.syncActiveRange();
   }
 
   dispose(): void {

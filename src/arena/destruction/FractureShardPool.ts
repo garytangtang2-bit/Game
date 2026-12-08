@@ -44,6 +44,9 @@ export class FractureShardPool {
   private readonly stoneFree: number[][] = [];
   private readonly roofFree: number[][] = [];
   private readonly woodFree: number[][] = [];
+  private readonly stoneUsed: Uint8Array[] = [];
+  private readonly roofUsed: Uint8Array[] = [];
+  private readonly woodUsed: Uint8Array[] = [];
   private readonly active: ActiveShard[] = [];
   private readonly dirtyMeshes = new Set<InstancedMesh>();
 
@@ -76,6 +79,7 @@ export class FractureShardPool {
       prefix: string,
       outMeshes: InstancedMesh[],
       outFree: number[][],
+      outUsed: Uint8Array[],
       castShadow: boolean,
     ): void => {
       const defCol = new Color('#ffffff');
@@ -84,6 +88,9 @@ export class FractureShardPool {
         mesh.castShadow = castShadow;
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
+        // 閒置零成本：無碎片時 count = 0 並停繪，免浪費 14 draw calls
+        mesh.count = 0;
+        mesh.visible = false;
         mesh.name = `${prefix}_${v}`;
         const free: number[] = [];
         for (let s = cap - 1; s >= 0; s--) {
@@ -95,13 +102,15 @@ export class FractureShardPool {
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         outMeshes.push(mesh);
         outFree.push(free);
+        outUsed.push(new Uint8Array(cap));
         this.group.add(mesh);
       }
     };
 
-    makeGroupMeshes(this.lib.stoneVariants, materials.stoneShard, stonePerVariant, 'stoneShard', this.stoneMeshes, this.stoneFree, true);
-    makeGroupMeshes(this.lib.roofVariants, materials.roofShard, roofPerVariant, 'roofShard', this.roofMeshes, this.roofFree, true);
-    makeGroupMeshes(this.lib.woodVariants, materials.woodShard, woodPerVariant, 'woodShard', this.woodMeshes, this.woodFree, false);
+    // 預設排除碎片投射陰影（僅高畫質由 setShadowsEnabled 啟用）
+    makeGroupMeshes(this.lib.stoneVariants, materials.stoneShard, stonePerVariant, 'stoneShard', this.stoneMeshes, this.stoneFree, this.stoneUsed, false);
+    makeGroupMeshes(this.lib.roofVariants, materials.roofShard, roofPerVariant, 'roofShard', this.roofMeshes, this.roofFree, this.roofUsed, false);
+    makeGroupMeshes(this.lib.woodVariants, materials.woodShard, woodPerVariant, 'woodShard', this.woodMeshes, this.woodFree, this.woodUsed, false);
   }
 
   get count(): number {
@@ -126,11 +135,12 @@ export class FractureShardPool {
   private getPool(cat: ShardCategory): {
     meshes: InstancedMesh[];
     free: number[][];
+    used: Uint8Array[];
     variants: readonly FractureShardVariant[];
   } {
-    if (cat === 'roof') return { meshes: this.roofMeshes, free: this.roofFree, variants: this.lib.roofVariants };
-    if (cat === 'wood') return { meshes: this.woodMeshes, free: this.woodFree, variants: this.lib.woodVariants };
-    return { meshes: this.stoneMeshes, free: this.stoneFree, variants: this.lib.stoneVariants };
+    if (cat === 'roof') return { meshes: this.roofMeshes, free: this.roofFree, used: this.roofUsed, variants: this.lib.roofVariants };
+    if (cat === 'wood') return { meshes: this.woodMeshes, free: this.woodFree, used: this.woodUsed, variants: this.lib.woodVariants };
+    return { meshes: this.stoneMeshes, free: this.stoneFree, used: this.stoneUsed, variants: this.lib.stoneVariants };
   }
 
   private spawnOne(
@@ -198,6 +208,10 @@ export class FractureShardPool {
     this.tmpMat.compose(this.tmpPos, rotQuat, this.tmpScale);
     mesh.setMatrixAt(slotIdx, this.tmpMat);
     mesh.instanceMatrix.needsUpdate = true;
+    const usedMask = pool.used[variantIdx]!;
+    usedMask[slotIdx] = 1;
+    if (slotIdx + 1 > mesh.count) mesh.count = slotIdx + 1;
+    mesh.visible = true;
 
     this.active.push({
       category, variantIdx, slotIdx, body, sx, sy, sz,
@@ -412,6 +426,12 @@ export class FractureShardPool {
     this.physics.world.removeRigidBody(s.body);
     const pool = this.getPool(s.category);
     const mesh = pool.meshes[s.variantIdx]!;
+    const mask = pool.used[s.variantIdx]!;
+    mask[s.slotIdx] = 0;
+    let hi = mesh.count;
+    while (hi > 0 && mask[hi - 1] === 0) hi--;
+    mesh.count = hi;
+    mesh.visible = hi > 0;
     mesh.setMatrixAt(s.slotIdx, this.zeroMat);
     this.dirtyMeshes.add(mesh);
     pool.free[s.variantIdx]!.push(s.slotIdx);
@@ -429,6 +449,15 @@ export class FractureShardPool {
       pool.free[s.variantIdx]!.push(s.slotIdx);
     }
     this.active.length = 0;
+    for (let i = 0; i < this.stoneMeshes.length; i++) {
+      this.stoneUsed[i]!.fill(0); this.stoneMeshes[i]!.count = 0; this.stoneMeshes[i]!.visible = false;
+    }
+    for (let i = 0; i < this.roofMeshes.length; i++) {
+      this.roofUsed[i]!.fill(0); this.roofMeshes[i]!.count = 0; this.roofMeshes[i]!.visible = false;
+    }
+    for (let i = 0; i < this.woodMeshes.length; i++) {
+      this.woodUsed[i]!.fill(0); this.woodMeshes[i]!.count = 0; this.woodMeshes[i]!.visible = false;
+    }
     for (const m of this.dirtyMeshes) m.instanceMatrix.needsUpdate = true;
   }
 

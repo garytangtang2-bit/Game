@@ -62,6 +62,7 @@ export class MeteorFallSkill implements SkillEffect {
       position: inst.targetPos,
       size: 1.45,
       speed: 1.0,
+      isOpponent: ctx.casterId === 'opponent',
     });
   }
 

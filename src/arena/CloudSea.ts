@@ -1,4 +1,4 @@
-import { Group, type Vector3 } from 'three';
+import { type Camera, Group, type Vector3 } from 'three';
 import type { QualityLevel } from '../render/Quality';
 import type { CloudTuning } from './tuning';
 import { CloudClusters } from './sky/CloudClusters';
@@ -21,7 +21,7 @@ export class CloudSea {
     this.group.name = 'cloudSea';
     this.seaSurface = new CloudSeaSurface(tuning, sunDir);
     this.clusters = new CloudClusters(tuning, sunDir);
-    this.group.add(this.seaSurface.group, this.clusters.mesh);
+    this.group.add(this.seaSurface.group, this.clusters.group);
     this.applyTuning(tuning);
   }
 
@@ -34,7 +34,7 @@ export class CloudSea {
   applyTuning(tuning: CloudTuning): void {
     this.seaSurface.applyTuning(tuning);
     this.clusters.applyTuning(tuning);
-    this.clusters.mesh.position.y = tuning.height - DEFAULT_CLOUD_HEIGHT;
+    this.clusters.group.position.y = tuning.height - DEFAULT_CLOUD_HEIGHT;
   }
 
   setSunDirection(dir: Vector3): void {
@@ -47,7 +47,7 @@ export class CloudSea {
     this.clusters.setFogColor(hex);
   }
 
-  update(dt: number): void {
+  update(dt: number, _camera?: Camera): void {
     this.seaSurface.update(dt);
     this.clusters.update(dt);
   }

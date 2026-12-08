@@ -1,4 +1,4 @@
-import { Vector3, type Scene } from 'three';
+import { Vector3, type Camera, type Scene } from 'three';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { QualityLevel } from '../render/Quality';
 import { ArenaTerrain, BUILDING_SLOTS, type BuildingSlot } from './ArenaTerrain';
@@ -63,11 +63,11 @@ export class ArenaLevel {
     this.terrain.setAtmosphere(sunDir, tuning.fog.color, tuning.fog.density);
   }
 
-  update(dt: number, elapsed: number): void {
-    this.cloudSea.update(dt);
-    this.terrain.update(dt, elapsed);
-    this.ground.update(dt);
-    this.destruction.update(dt);
+  update(dt: number, elapsed: number, camera?: Camera): void {
+    this.cloudSea.update(dt, camera);
+    this.terrain.update(dt, elapsed, camera);
+    this.ground.update(dt, camera);
+    this.destruction.update(dt, camera);
   }
 
   reset(): void {

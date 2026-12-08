@@ -5,6 +5,7 @@ import { setupArenaDebugGui, type DebugGuiHandle } from './arena/debugGui';
 import { createTuning, type ArenaTuning } from './arena/tuning';
 import type { GameBus } from './core/Events';
 import { Input } from './core/Input';
+import { collectPerfDebugReport, type PerfDebugReport } from './core/PerfDebug';
 import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
 import { IntroSequence } from './gameplay/camera/IntroCamera';
@@ -12,6 +13,7 @@ import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
 import { resolveCharacterPairSeparation } from './gameplay/character/CharacterPhysics';
 import { COMBAT_CONST, type CombatSkillKind, type CombatTarget, type DamageEvent } from './gameplay/combat/types';
 import { Opponent } from './gameplay/opponent/Opponent';
+import { bindOpponentDebugGui } from './gameplay/opponent/OpponentTuning';
 import { runDebugClipTest, type ClipTestReport } from './gameplay/player/ClipTestRunner';
 import { MageAvatar } from './gameplay/player/MageAvatar';
 import { PlayerController } from './gameplay/player/PlayerController';
@@ -25,6 +27,7 @@ import { SkillManager } from './skills/SkillManager';
 import type { ElementId } from './skills/types';
 import { DamageNumbers } from './ui/DamageNumbers';
 import { DebugPanel } from './ui/DebugPanel';
+import { EnemyMarker } from './ui/EnemyMarker';
 import { Hud } from './ui/Hud';
 import { MatchOverlay } from './ui/MatchOverlay';
 import { PauseMenu } from './ui/PauseMenu';
@@ -86,6 +89,15 @@ export interface DebugFireResult {
   hpAfter: number;
 }
 
+export interface DebugHitTestResult {
+  shots: number;
+  hits: number;
+  hitRate: number;
+  avgSpeed: number;
+  peakSpeed: number;
+  passed: boolean;
+}
+
 export interface ColorSampleResult {
   r: number;
   g: number;
@@ -119,6 +131,7 @@ export class Game {
   readonly bossVfx: BossVfx;
   readonly skills: SkillManager;
   readonly hud: Hud;
+  readonly enemyMarker: EnemyMarker;
   /** 唯讀 UI 狀態與命中事件匯流排（供 UI agent 直接讀取與訂閱 onHit） */
   readonly uiState = new UiState();
   readonly damageNumbers: DamageNumbers;
@@ -201,6 +214,8 @@ export class Game {
     this.wireWorldVfxHooks();
 
     this.hud = new Hud(ui);
+    this.hud.bindUiState(this.uiState);
+    this.enemyMarker = new EnemyMarker(ui);
     this.damageNumbers = new DamageNumbers(ui);
     this.screenFlashEl = document.createElement('div');
     this.screenFlashEl.className = 'screen-flash';
@@ -335,6 +350,7 @@ export class Game {
     );
     this.pause.close();
     this.hud.setVisible(true);
+    this.enemyMarker.setVisible(true);
     this.syncHud();
     this.input.setEnabled(false);
     this.time.resetClock();
@@ -345,6 +361,7 @@ export class Game {
     this.state = 'playing';
     this.pause.close();
     this.hud.setVisible(true);
+    this.enemyMarker.setVisible(true);
     this.player.controlsEnabled = this.playerHp > 0;
     this.opponent.aiEnabled = this.opponent.alive && this.playerHp > 0;
     this.syncHud();
@@ -378,13 +395,14 @@ export class Game {
       opponentMaxHp: this.opponent.maxHp,
       ultCharge: this.ultCharge,
       skills: this.skills.getHudSnapshot(),
-    });
+    }, this.uiState);
   }
 
   private enterPause(reason: 'user' | 'pointerlock' | 'blur', hint = ''): void {
     if (this.state !== 'playing') return;
     this.state = 'paused';
     this.hud.setVisible(false);
+    this.enemyMarker.setVisible(false);
     this.input.setEnabled(false);
     this.input.exitPointerLock();
     this.uiState.pointerLockState = 'unlocked';
@@ -411,6 +429,7 @@ export class Game {
   private toTitle(): void {
     this.state = 'title';
     this.hud.setVisible(false);
+    this.enemyMarker.setVisible(false);
     this.matchOverlay.hideAll();
     this.damageNumbers.clear();
     this.input.setEnabled(false);
@@ -677,13 +696,17 @@ export class Game {
       this.wasPlayerDashing = this.player.dashing;
       this.updateSkillDemoWatch(realDt);
       this.damageNumbers.update(realDt, this.camera.camera);
+      this.enemyMarker.update(
+        this.camera.camera, this.opponent.position,
+        this.opponent.hp, this.opponent.maxHp, this.opponent.alive,
+      );
       this.syncHud();
     } else if (this.state === 'title' || this.state === 'loading') {
       this.updateTitleCamera(realDt);
     }
 
     this.vfx.update(simulating ? gameDt : realDt, realDt, this.camera.camera);
-    this.level.update(simulating ? gameDt : realDt, this.time.elapsed);
+    this.level.update(simulating ? gameDt : realDt, this.time.elapsed, this.camera.camera);
     this.atmosphere.update();
     this.updateScreenFlash(realDt);
     if (this.physicsDebug) this.physics.updateDebug();
@@ -791,6 +814,7 @@ export class Game {
       onSkillBurstTest: () => this.skills.triggerBurstTest(this.camera.camera),
       onCameraChange: () => this.applyCameraTuning(),
     });
+    bindOpponentDebugGui(panel.gui, this.opponent.pace, this.tuning.ai);
   }
 
   enterBench(): void {
@@ -851,6 +875,7 @@ export class Game {
       this.playerHp = Math.max(1, this.playerHp);
       this.state = 'playing';
       this.hud.setVisible(true);
+      this.enemyMarker.setVisible(true);
       this.player.controlsEnabled = true;
       this.input.setEnabled(true);
       if (wasTitleOrEnd || disableOppAi) this.opponent.aiEnabled = false;
@@ -976,6 +1001,91 @@ export class Game {
         resolve: resolve as (res: SkillDemoResult | DebugFireResult) => void,
       };
     });
+  }
+
+  /**
+   * 除錯命中率實測（?debug 下 window.__game.debugHitTest()）：
+   * 在相距 15 m 開闊處啟動對手正常 AI，朝對手當前胸口位置（純瞄準、無預判吸附）連射 20 發普攻，
+   * 並回報命中率（目標 ≥ 60%）與對手平均／峰值水平移動速度。
+   */
+  async debugHitTest(shots = 20): Promise<DebugHitTestResult | null> {
+    if (!this.debugMode) {
+      console.warn('[debugHitTest] 請在網址加上 ?debug 後再使用 debugHitTest');
+      return null;
+    }
+    this.ensureDebugPlaying(false);
+    const oppStart = new Vector3(0, sampleIslandHeight(0, -7.5), -7.5);
+    const playerStart = new Vector3(0, sampleIslandHeight(0, 7.5), 7.5);
+    this.player.teleport(playerStart, 0);
+    this.opponent.reset(oppStart, playerStart);
+    this.opponent.aiEnabled = true;
+    this.skills.reset();
+    this.playerHp = this.playerMaxHp;
+
+    let hits = 0;
+    let speedSum = 0;
+    let speedSamples = 0;
+    let peakSpeed = 0;
+    const unsub = this.uiState.onHit((kind, damage, isEnemy) => {
+      if (kind === 'basic' && isEnemy && damage > 0) hits++;
+    });
+
+    const aimAtOpponentNow = (): void => {
+      const pPos = this.player.position;
+      const oPos = this.opponent.position;
+      const targetY = oPos.y + 0.72;
+      let yaw = Math.atan2(-(oPos.x - pPos.x), -(oPos.z - pPos.z));
+      let pitch = 0.06;
+      for (let iter = 0; iter < 3; iter++) {
+        this.debugAim(yaw, pitch);
+        const camPos = this.camera.camera.position;
+        const vx = oPos.x - camPos.x;
+        const vy = targetY - camPos.y;
+        const vz = oPos.z - camPos.z;
+        yaw = Math.atan2(-vx, -vz);
+        pitch = Math.atan2(-vy, Math.hypot(vx, vz));
+      }
+      this.debugAim(yaw, pitch);
+    };
+
+    const prevHook = this.frameHook;
+    this.frameHook = (dt: number) => {
+      prevHook?.(dt);
+      const v = this.opponent.mover.velocity;
+      const spd = Math.hypot(v.x, v.z);
+      speedSum += spd;
+      speedSamples++;
+      if (spd > peakSpeed) peakSpeed = spd;
+    };
+
+    try {
+      for (let i = 0; i < shots; i++) {
+        if (!this.opponent.alive) this.opponent.hp = this.opponent.maxHp;
+        aimAtOpponentNow();
+        this.skills.fireBasicNow(true);
+        await new Promise<void>((r) => window.setTimeout(r, 260));
+      }
+      await new Promise<void>((r) => window.setTimeout(r, 450));
+    } finally {
+      this.frameHook = prevHook;
+      unsub();
+    }
+
+    const hitRate = shots > 0 ? hits / shots : 0;
+    const avgSpeed = speedSamples > 0 ? speedSum / speedSamples : 0;
+    const result: DebugHitTestResult = {
+      shots,
+      hits,
+      hitRate: Number((hitRate * 100).toFixed(1)),
+      avgSpeed: Number(avgSpeed.toFixed(2)),
+      peakSpeed: Number(peakSpeed.toFixed(2)),
+      passed: hitRate >= 0.6 && avgSpeed <= 3.5 && peakSpeed <= 7.2,
+    };
+    console.log(
+      `[debugHitTest] 命中: ${result.hits}/${result.shots} (${result.hitRate}%) | 對手平均速度: ${result.avgSpeed} m/s | 峰值速度: ${result.peakSpeed} m/s | 達標: ${result.passed ? '是' : '否'}`,
+      result,
+    );
+    return result;
   }
 
   private updateSkillDemoWatch(gameDt: number): void {
@@ -1166,6 +1276,40 @@ export class Game {
       progressMode: meta.category === 'indicator' ? 'auto' : undefined,
       groundY,
     });
+  }
+
+  /**
+   * 除錯效能分析（?debug 下呼叫 window.__game.debugPerf()）：
+   * 遍歷場景統計各頂層群組之 Draw Calls、三角形數與陰影投射量，並輸出 renderer.info。
+   */
+  debugPerf(): PerfDebugReport | null {
+    if (!this.debugMode) {
+      console.warn('[debugPerf] 請在網址加上 ?debug 後再使用 debugPerf');
+      return null;
+    }
+    const report = collectPerfDebugReport(
+      this.scene,
+      this.pipeline.renderer,
+      {
+        sky: this.atmosphere.sky,
+        clouds: this.level.cloudSea.group,
+        avatar: this.avatar.root,
+        opponent: this.opponent.root,
+        vfx: this.vfx.group,
+        skills: this.skills.group,
+      },
+      {
+        quality: this.pipeline.level,
+        renderScale: this.pipeline.dynamicRes.scale,
+        pixelRatio: Number(this.pipeline.pixelRatio.toFixed(2)),
+      },
+    );
+    console.group(`[debugPerf] quality=${report.quality} | scale=${report.renderScale} | pr=${report.pixelRatio}`);
+    console.table(report.groups);
+    console.log('Scene Walk Total:', report.sceneTotal);
+    console.log('renderer.info:', report.rendererInfo);
+    console.groupEnd();
+    return report;
   }
 
   get uiRoot(): HTMLElement {

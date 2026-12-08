@@ -199,14 +199,16 @@ export class DistantIslands {
     this.extraGroup.name = 'distantHorizonBatch';
     this.palette = createDistantMaterialPalette(sunDir);
 
-    const coreAsm = new ObjectAssembler();
-    const extraAsm = new ObjectAssembler();
+    const coreFrontAsm = new ObjectAssembler();
+    const coreFlankAsm = new ObjectAssembler();
+    const extraFrontAsm = new ObjectAssembler();
+    const extraRearAsm = new ObjectAssembler();
     const treePlacements: DistantTreePlacement[] = [];
 
     // 1) 3 座近景可踏衛星島（靜止 bobAmp = 0，嚴密對齊拱橋、可破壞古堡與 Rapier 圓柱碰撞）
     SATELLITE_ISLANDS.forEach((sat, idx) => {
-      coreAsm.setIslandTransform(sat.x, sat.topY, sat.z, 0, 0, 0);
-      appendFloatingIsland(coreAsm, {
+      coreFrontAsm.setIslandTransform(sat.x, sat.topY, sat.z, 0, 0, 0);
+      appendFloatingIsland(coreFrontAsm, {
         radius: sat.radius,
         depth: sat.depth,
         seed: 3001 + idx * 97,
@@ -231,24 +233,38 @@ export class DistantIslands {
       }
     });
 
-    // 2) 遠景 14 組（16 座）浮空古堡島群（依細節分裝入核心層與地平線層）
+    // 2) 遠景 14 組（16 座）浮空古堡島群（依前後空間分區組裝，令鏡頭後方遠島可被視錐剔除）
     for (const cfg of DISTANT_ISLAND_CONFIGS) {
-      const target = cfg.detail === 'low' ? extraAsm : coreAsm;
+      const target = cfg.detail === 'low'
+        ? (cfg.z > 0 ? extraRearAsm : extraFrontAsm)
+        : (cfg.z > 0 ? coreFlankAsm : coreFrontAsm);
       assembleDistantIsland(target, cfg, treePlacements);
       if (cfg.waterfall) this.wfIslands.push(cfg);
     }
 
-    const coreBatch = coreAsm.assembleMeshes(this.palette.materials, 'distantCore');
-    const extraBatch = extraAsm.assembleMeshes(this.palette.materials, 'distantExtra');
-    for (const m of coreBatch.meshes) {
-      // 近景衛星島與核心群接收主光源陰影，令衛星島可破壞高塔投下真實接觸影
-      m.receiveShadow = true;
-      this.islandMeshes.push(m);
-      this.coreGroup.add(m);
+    const coreBatches = [
+      coreFrontAsm.assembleMeshes(this.palette.materials, 'distantCoreFront'),
+      coreFlankAsm.assembleMeshes(this.palette.materials, 'distantCoreFlank'),
+    ];
+    const extraBatches = [
+      extraFrontAsm.assembleMeshes(this.palette.materials, 'distantExtraFront'),
+      extraRearAsm.assembleMeshes(this.palette.materials, 'distantExtraRear'),
+    ];
+    for (const batch of coreBatches) {
+      for (const m of batch.meshes) {
+        // 近景衛星島與核心群接收主光源陰影，絕不投射陰影
+        m.receiveShadow = true;
+        m.castShadow = false;
+        this.islandMeshes.push(m);
+        this.coreGroup.add(m);
+      }
     }
-    for (const m of extraBatch.meshes) {
-      this.islandMeshes.push(m);
-      this.extraGroup.add(m);
+    for (const batch of extraBatches) {
+      for (const m of batch.meshes) {
+        m.castShadow = false;
+        this.islandMeshes.push(m);
+        this.extraGroup.add(m);
+      }
     }
     this.group.add(this.coreGroup, this.extraGroup);
 
@@ -265,12 +281,15 @@ export class DistantIslands {
     this.waterfalls = new InstancedMesh(wfGeo, this.waterfallMat, this.totalWfCount);
     this.waterfalls.name = 'distantWaterfalls';
     this.waterfalls.renderOrder = 3;
-    this.waterfalls.frustumCulled = false;
+    this.waterfalls.castShadow = false;
+    this.waterfalls.frustumCulled = true;
     this.group.add(this.waterfalls);
 
     activeDistantInstances.add(this);
     this.applyQuality('medium');
     this.update(0, 0);
+    this.waterfalls.computeBoundingSphere();
+    if (this.waterfalls.boundingSphere) this.waterfalls.boundingSphere.radius += 2.5;
   }
 
   /** 依畫質切換遠景島嶼層數、松樹與瀑布實例數量 */

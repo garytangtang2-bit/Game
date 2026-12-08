@@ -108,6 +108,7 @@ export class GlacierSpikeSkill implements SkillEffect {
       travelSpeed: SPEAR_SPEED,
       color: '#4fd8ff',
       size: 0.95,
+      isOpponent: ctx.casterId === 'opponent',
     });
   }
 
@@ -195,18 +196,21 @@ export class GlacierSpikeSkill implements SkillEffect {
     flyDir: Vector3,
     isBuilding: boolean,
   ): void {
+    const isOpponent = ctx.casterId === 'opponent';
     this.vfx.spawn('standalone/ice-pillar-skill', {
       position: hitPos,
       normal,
       color: '#22b8f0',
       size: 0.72,
       speed: 1.25,
+      isOpponent,
     });
     this.vfx.spawn('presets/ice-shatter', {
       position: hitPos,
       normal,
       color: '#b8e5ff',
       size: 1.05,
+      isOpponent,
     });
 
     const broken = ctx.destruction.explode(hitPos, 2.2, 10.5, 0.36);

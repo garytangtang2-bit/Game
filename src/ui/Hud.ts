@@ -1,6 +1,7 @@
 import { ELEMENT_META, ELEMENT_ORDER, type ElementId, type SkillsHudSnapshot } from '../skills/types';
 import { h } from './dom';
 import { ELEMENT_SVG, hoodPortraitSvg, LOCK_SVG, ULT_SVG } from './hudIcons';
+import type { ReadonlyUiState } from './UiState';
 
 export interface DuelHudState {
   readonly playerHp: number;
@@ -31,6 +32,9 @@ const ENERGY_SEGMENTS = 10;
 export class Hud {
   readonly el: HTMLDivElement;
   private readonly crosshair: HTMLDivElement;
+  private readonly hitMarker: HTMLDivElement;
+  private hitMarkerTimer = 0;
+  private unsubHit: (() => void) | null = null;
   private readonly playerHpFill: HTMLDivElement;
   private readonly playerHpText: HTMLSpanElement;
   private readonly oppHpFill: HTMLDivElement;
@@ -44,7 +48,8 @@ export class Hud {
   private readonly ultPctText: HTMLSpanElement;
 
   constructor(parent: HTMLElement) {
-    this.crosshair = h('div', { class: 'hud-crosshair' }, h('span', { class: 'hud-crosshair-lock' }));
+    this.hitMarker = h('div', { class: 'hud-hitmarker' });
+    this.crosshair = h('div', { class: 'hud-crosshair' }, h('span', { class: 'hud-crosshair-lock' }), this.hitMarker);
     this.playerHpFill = h('div', { class: 'hud-hp-fill player' });
     this.playerHpText = h('span', { class: 'hud-hp-num' }, '4200 / 4200');
     this.oppHpFill = h('div', { class: 'hud-hp-fill opponent' });
@@ -121,11 +126,28 @@ export class Hud {
     return { root, icon, sweep, cdText };
   }
 
+  /** 綁定 ReadonlyUiState，訂閱 onHit 事件於每次命中敵人時顯示準星 hit marker */
+  bindUiState(uiState: ReadonlyUiState): void {
+    this.unsubHit?.();
+    this.unsubHit = uiState.onHit((kind, damage, isEnemy) => {
+      if (!isEnemy || damage <= 0) return;
+      this.hitMarker.classList.remove('active', 'skill');
+      // 強制 reflow 令連發命中都能重新播放彈出動畫
+      void this.hitMarker.offsetWidth;
+      this.hitMarker.classList.add('active');
+      if (kind === 'skill') this.hitMarker.classList.add('skill');
+      window.clearTimeout(this.hitMarkerTimer);
+      this.hitMarkerTimer = window.setTimeout(() => {
+        this.hitMarker.classList.remove('active', 'skill');
+      }, 200);
+    });
+  }
+
   setVisible(visible: boolean): void {
     this.el.classList.toggle('hidden', !visible);
   }
 
-  update(s: DuelHudState): void {
+  update(s: DuelHudState, uiState?: ReadonlyUiState): void {
     const pRatio = Math.max(0, Math.min(1, s.playerHp / Math.max(1, s.playerMaxHp)));
     const oRatio = Math.max(0, Math.min(1, s.opponentHp / Math.max(1, s.opponentMaxHp)));
     this.playerHpFill.style.transform = `scaleX(${pRatio})`;
@@ -134,8 +156,10 @@ export class Hud {
     this.oppHpText.textContent = `${Math.ceil(s.opponentHp)} / ${Math.round(s.opponentMaxHp)}`;
 
     const sk = s.skills;
+    const isEnemyTarget = uiState ? uiState.aimTarget === 'enemy' : sk.aimLocked;
     this.crosshair.classList.toggle('hit', sk.aimHit);
-    this.crosshair.classList.toggle('locked', sk.aimLocked);
+    this.crosshair.classList.toggle('locked', isEnemyTarget);
+    this.crosshair.classList.toggle('enemy', isEnemyTarget);
     this.updateOrb(this.leftOrb, sk.left.element, sk.left.cooldown, sk.left.cooldownMax);
     this.updateOrb(this.rightOrb, sk.right.element, sk.right.cooldown, sk.right.cooldownMax);
 

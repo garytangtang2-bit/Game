@@ -20,7 +20,11 @@ import { type CharacterRenderStats, measureCharacterRenderStats } from '../chara
 import { OPPONENT_CLOTH_PALETTE, ShaderCloth } from '../character/ShaderCloth';
 import { COMBAT_CONST, type CombatSkillKind, type SkillHazard } from '../combat/types';
 import { OpponentAI, type AiState } from './OpponentAI';
+import { OpponentGroundRing } from './OpponentGroundRing';
 import { OpponentMover, type OpponentMoveCmd } from './OpponentMover';
+import {
+  applyOpponentDefaultsToAiTuning, createOpponentPaceTuning, type OpponentPaceTuning,
+} from './OpponentTuning';
 
 export type OpponentCastCallback = (
   element: CombatSkillKind,
@@ -38,11 +42,13 @@ export class Opponent {
   readonly root = new Group();
   readonly mover: OpponentMover;
   readonly ai: OpponentAI;
+  readonly pace: OpponentPaceTuning;
   maxHp: number = COMBAT_CONST.maxHp;
   hp: number = COMBAT_CONST.maxHp;
   aiEnabled = false;
 
   private readonly physics: PhysicsWorld;
+  private readonly groundRing = new OpponentGroundRing(1.18, '#b84dff', '#ff70e8');
   private anim: CharacterAnimController | null = null;
   private cloth: ShaderCloth | null = null;
   private accMat: MeshStandardMaterial | null = null;
@@ -65,6 +71,8 @@ export class Opponent {
   private ultFloatHeight = 0;
   private ultRaising = false;
   private glowSmooth = 0;
+  private castWindupProgress = 0;
+  private dodgeTellProgress = 0;
   ultCharge = 0;
 
   constructor(
@@ -74,15 +82,19 @@ export class Opponent {
     moveTuning: MoveTuning,
     skillTuning: SkillTuning,
     aiTuning: AiTuning,
+    paceTuning?: OpponentPaceTuning,
   ) {
     this.physics = physics;
+    this.pace = paceTuning ?? createOpponentPaceTuning();
+    applyOpponentDefaultsToAiTuning(aiTuning, this.pace);
     this.root.name = 'opponentMage';
     this.root.add(this.modelHolder);
     this.root.add(this.castVfx.mesh);
+    this.root.add(this.groundRing.group);
     this.leftHandAnchor.name = 'oppHandAnchorL';
     this.rightHandAnchor.name = 'oppHandAnchorR';
-    this.mover = new OpponentMover(physics, startPos, moveTuning);
-    this.ai = new OpponentAI(physics, skillTuning, aiTuning);
+    this.mover = new OpponentMover(physics, startPos, moveTuning, this.pace);
+    this.ai = new OpponentAI(physics, skillTuning, aiTuning, this.pace);
     physics.bind(this.mover.body, this.root);
     this.mover.reset(startPos, this.yawToward(startPos, facePos));
   }
@@ -144,6 +156,12 @@ export class Opponent {
       this.ultCharge >= 100 && !this.ultRaising,
     );
     this.pendingCmd = dec.cmd;
+    this.castWindupProgress = dec.castWindupProgress;
+    this.dodgeTellProgress = dec.dodgeTellProgress;
+    if (dec.dodgeTellStarted) {
+      // 閃避前短暫閃白預告，讓玩家能看清對手即將側閃
+      this.hitFlash.triggerFlash(0.09);
+    }
 
     if (dec.castElement && this.anim && this.hitTimer <= 0) {
       const elem = dec.castElement;
@@ -201,6 +219,9 @@ export class Opponent {
     this.anim?.cancelCast();
     if (this.hp === 0) {
       this.castGen++;
+      this.castWindupProgress = 0;
+      this.dodgeTellProgress = 0;
+      this.groundRing.stop();
       this.anim?.play('Death_A', CROSSFADE.fast, true);
     } else {
       this.hitTimer = 0.28;
@@ -220,11 +241,15 @@ export class Opponent {
     this.ultFloatHeight = 0;
     this.ultRaising = false;
     this.glowSmooth = 0;
+    this.castWindupProgress = 0;
+    this.dodgeTellProgress = 0;
     this.modelHolder.position.y = 0;
+    this.modelHolder.scale.set(1, 1, 1);
     this.hitTimer = 0;
     this.pendingCmd = null;
     this.mover.reset(startPos, this.yawToward(startPos, facePos));
     this.ai.reset();
+    this.groundRing.reset();
     this.castVfx.reset();
     this.cloth?.reset();
     this.footIK.reset();
@@ -250,15 +275,25 @@ export class Opponent {
       dt, this.physics, this.root,
       this.mover.grounded, this.alive && !this.mover.hovering && this.ultFloatHeight < 0.02,
     );
-    const targetY = this.ultFloatHeight > 0.01 ? this.ultFloatHeight : this.footIK.hipOffsetY;
-    this.modelHolder.position.y += (targetY - this.modelHolder.position.y) * Math.min(1, dt * 12);
+    const crouchDrop = this.dodgeTellProgress > 0 ? Math.sin(this.dodgeTellProgress * Math.PI) * 0.16 : 0;
+    const targetY = (this.ultFloatHeight > 0.01 ? this.ultFloatHeight : this.footIK.hipOffsetY) - crouchDrop;
+    this.modelHolder.position.y += (targetY - this.modelHolder.position.y) * Math.min(1, dt * 14);
+    const scaleY = 1 - crouchDrop * 0.75;
+    this.modelHolder.scale.set(1 + crouchDrop * 0.35, scaleY, 1 + crouchDrop * 0.35);
     this.footIK.solve(dt, this.root, this.root.position.y + this.modelHolder.position.y);
 
     const castInfo = this.anim?.getCastStageInfo();
+    const windupBoost = this.castWindupProgress > 0 ? 1.0 + this.castWindupProgress * 1.15 : 0;
     const glowTarget = !this.alive ? 0
       : this.ultRaising ? 2.2
+      : windupBoost > 0 ? windupBoost
       : castInfo && castInfo.stage !== 'idle' ? 0.9 + castInfo.runeLevel * 0.85 : 0.22;
     this.glowSmooth += (glowTarget - this.glowSmooth) * Math.min(1, dt * 12);
+
+    // 地面軟光環隨地面高度貼地，蓄力／閃避預告時微幅增亮
+    const ringPulse = Math.max(this.castWindupProgress, this.dodgeTellProgress);
+    this.groundRing.group.position.y = Math.max(-0.4, this.footIK.groundWorldY - this.root.position.y);
+    this.groundRing.update(dt, ringPulse);
 
     this.root.updateMatrixWorld(true);
     if (this.leftHandAnchor.parent) {
@@ -280,7 +315,9 @@ export class Opponent {
       rightHandLocal: this.tmpHandR,
       leftGlow: this.glowSmooth,
       rightGlow: this.glowSmooth,
-      runeLevel: this.alive ? Math.max(this.ultRaising ? 1 : 0, castInfo?.runeLevel ?? 0) : 0,
+      runeLevel: this.alive
+        ? Math.max(this.ultRaising ? 1 : 0, this.castWindupProgress, castInfo?.runeLevel ?? 0)
+        : 0,
       releaseBurst: castInfo?.releaseBurst ?? 0,
       hoverLevel: this.alive && (this.ultFloatHeight > 0.05 || this.mover.hovering) ? 0.85 : 0,
       hoverY: Math.max(0.05, this.modelHolder.position.y + 0.05),
@@ -305,6 +342,7 @@ export class Opponent {
     this.anim?.dispose();
     this.cloth?.dispose();
     this.castVfx.dispose();
+    this.groundRing.dispose();
     for (const m of this.accMeshes) m.geometry.dispose();
     this.accMeshes.length = 0;
     this.accMat?.dispose();

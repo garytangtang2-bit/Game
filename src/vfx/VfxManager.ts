@@ -13,13 +13,22 @@ interface QualityProfile {
   readonly capScale: number;
   /** 全域同時存活上限 */
   readonly globalCap: number;
+  /** 同時存活重型特效（area / beam / vortex / standalone burst）上限 */
+  readonly heavyCap: number;
+  /** 對手／Boss 施放時的額外密度倍率 */
+  readonly opponentScale: number;
 }
 
 const QUALITY_PROFILES: Readonly<Record<QualityLevel, QualityProfile>> = {
-  low: { densityScale: 0.5, detailScale: 0.6, capScale: 0.6, globalCap: 26 },
-  medium: { densityScale: 0.8, detailScale: 0.9, capScale: 1, globalCap: 40 },
-  high: { densityScale: 1.0, detailScale: 1.0, capScale: 1, globalCap: 56 },
+  low: { densityScale: 0.36, detailScale: 0.48, capScale: 0.45, globalCap: 14, heavyCap: 2, opponentScale: 0.55 },
+  medium: { densityScale: 0.68, detailScale: 0.80, capScale: 0.72, globalCap: 22, heavyCap: 4, opponentScale: 0.68 },
+  high: { densityScale: 1.0, detailScale: 1.0, capScale: 1.0, globalCap: 44, heavyCap: 8, opponentScale: 0.88 },
 };
+
+function isHeavyVfx(id: VfxId, meta: VfxRegistryEntry): boolean {
+  if (meta.category === 'area' || meta.category === 'beam' || meta.category === 'vortex') return true;
+  return meta.category === 'burst' && id.startsWith('standalone/');
+}
 
 const UP = new Vector3(0, 1, 0);
 const AXIS_X = new Vector3(1, 0, 0);
@@ -94,6 +103,9 @@ export class VfxManager {
   private readonly tmpA = new Vector3();
   private readonly tmpB = new Vector3();
   private readonly tmpQuat = new Quaternion();
+  /** 上一幀鏡頭世界位置（供 spawn 依距離衰減遠處特效密度，近鏡維持 100% 細節） */
+  private readonly lastCamPos = new Vector3();
+  private hasCamPos = false;
 
   constructor() {
     this.group.name = 'vfxManager';
@@ -154,6 +166,10 @@ export class VfxManager {
   update(dt: number, realDt: number, camera?: Camera): void {
     if (!Number.isFinite(dt) || dt < 0) return;
     const camPos = camera ? this.tmpA.setFromMatrixPosition(camera.matrixWorld) : null;
+    if (camPos) {
+      this.lastCamPos.copy(camPos);
+      this.hasCamPos = true;
+    }
     for (let i = this.active.length - 1; i >= 0; i--) {
       const t = this.active[i]!;
       const inner = t.inner;
@@ -240,6 +256,10 @@ export class VfxManager {
   private createFreshHandle(meta: VfxRegistryEntry): VfxHandle {
     const handle = meta.factory({ ...meta.defaultOptions });
     handle.group.visible = false;
+    // 特效絕不投射陰影，避免無意義膨脹 shadow pass
+    handle.group.traverse((o) => {
+      o.castShadow = false;
+    });
     this.group.add(handle.group);
     return handle;
   }
@@ -254,6 +274,18 @@ export class VfxManager {
     if (countForId >= perIdCap) {
       const oldest = this.active.findIndex((t) => t.id === id);
       if (oldest >= 0) this.releaseAt(oldest);
+    }
+
+    // 重型特效併發上限：避免激戰期多個大招／柱體／旋渦同時疊加壓垮 M1
+    if (isHeavyVfx(id, meta)) {
+      let heavyCount = 0;
+      for (const t of this.active) {
+        if (isHeavyVfx(t.id, VFX_LIBRARY[t.id])) heavyCount++;
+      }
+      if (heavyCount >= profile.heavyCap) {
+        const oldestHeavy = this.active.findIndex((t) => isHeavyVfx(t.id, VFX_LIBRARY[t.id]));
+        if (oldestHeavy >= 0) this.releaseAt(oldestHeavy);
+      }
     }
 
     // 全域上限：優先淘汰最舊的非預警特效（Boss 預警圈關乎玩法，不可先丟）
@@ -301,12 +333,20 @@ export class VfxManager {
     if (params.duration !== undefined) opts.duration = params.duration;
     if (params.beamDuration !== undefined) opts.beamDuration = params.beamDuration;
 
-    // 低／中畫質：按比例降低粒子數量（density）與細節（detail），不重建幾何
+    // 低／中畫質＋遠距＋對手施放：按比例降低粒子密度（density）與細節（detail），近鏡維持完整細節
     if (meta.supportsQualityScale) {
       const rawDensity = params.density ?? base.density ?? 0.5;
       const rawDetail = params.detail ?? base.detail ?? 1;
-      opts.density = MathUtils.clamp(rawDensity * profile.densityScale, 0.125, 1);
-      opts.detail = MathUtils.clamp(rawDetail * profile.detailScale, 0.25, 2);
+      let distScale = 1.0;
+      if (this.hasCamPos) {
+        const dist = params.position.distanceTo(this.lastCamPos);
+        if (dist > 15) {
+          distScale = dist >= 34 ? 0.48 : MathUtils.lerp(1.0, 0.48, (dist - 15) / 19);
+        }
+      }
+      const oppScale = params.isOpponent || meta.owner === 'boss' ? profile.opponentScale : 1.0;
+      opts.density = MathUtils.clamp(rawDensity * profile.densityScale * distScale * oppScale, 0.125, 1);
+      opts.detail = MathUtils.clamp(rawDetail * profile.detailScale * Math.max(0.65, distScale), 0.25, 2);
     } else {
       if (params.density !== undefined) opts.density = params.density;
       if (params.detail !== undefined) opts.detail = params.detail;

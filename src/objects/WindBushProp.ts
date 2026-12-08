@@ -14,7 +14,7 @@ function bushHash(n: number): number {
  * 依 00GameDevs `assembleVegetation` 技法建立風吹灌木（1 draw call）：
  * 彎曲木枝＋分層三葉缺口筆觸葉片＋少量飄落葉，全數於 vertex shader 隨風擺動。
  */
-function buildWindBushGeometry(): { geometry: BufferGeometry; triangles: number } {
+function buildWindBushGeometry(leafCount = 135, fallingCount = 10): { geometry: BufferGeometry; triangles: number } {
   const pos: number[] = [];
   const norm: number[] = [];
   const uv: number[] = [];
@@ -71,9 +71,9 @@ function buildWindBushGeometry(): { geometry: BufferGeometry; triangles: number 
     }
   }
 
-  // 2) 135 片分層手繪缺口葉片（kind = 7，低矮飽滿灌木輪廓）
+  // 2) 分層手繪缺口葉片（kind = 7，近鏡 135 片飽滿輪廓、遠距 LOD 56 片省三角形）
   const corners: readonly (readonly [number, number])[] = [[-1, -1], [1, -1], [-1, 1], [1, -1], [1, 1], [-1, 1]];
-  for (let i = 0; i < 135; i++) {
+  for (let i = 0; i < leafCount; i++) {
     const a = i * 2.39996;
     const z = bushHash(i + 301) * 1.65 - 0.55;
     const rr = Math.pow(bushHash(i + 701), 0.42);
@@ -99,8 +99,8 @@ function buildWindBushGeometry(): { geometry: BufferGeometry; triangles: number 
     }
   }
 
-  // 3) 10 片隨風飄落的細葉（kind = 9）
-  for (let i = 0; i < 10; i++) {
+  // 3) 隨風飄落的細葉（kind = 9）
+  for (let i = 0; i < fallingCount; i++) {
     const a = i * 2.39996;
     const r = 0.25 + bushHash(i + 911) * 0.45;
     const cx = Math.cos(a) * r, cy = 0.55 + bushHash(i + 971) * 0.35, cz = Math.sin(a) * r;
@@ -123,23 +123,34 @@ function buildWindBushGeometry(): { geometry: BufferGeometry; triangles: number 
   return { geometry, triangles: pos.length / 9 };
 }
 
-/** 實例化風吹灌木群（1 draw call，低畫質可縮減實例數） */
+/** 實例化風吹灌木群（近距高細節 LOD0＋遠距精簡 LOD1，依鏡頭自動視錐剔除與距離分檔） */
 export class InstancedWindBushes {
   readonly group = new Group();
   readonly trianglesPerInstance: number;
+  private readonly trianglesPerFar: number;
   private readonly material: ShaderMaterial;
   private readonly geometry: BufferGeometry;
+  private readonly geometryFar: BufferGeometry;
   private readonly matrices: Matrix4[] = [];
   private readonly colors: Color[] = [];
-  private mesh: InstancedMesh | null = null;
+  private readonly orderedMatrices: Matrix4[] = [];
+  private readonly orderedColors: Color[] = [];
+  private readonly orderedPos: Vector3[] = [];
+  private meshNear: InstancedMesh | null = null;
+  private meshFar: InstancedMesh | null = null;
   private visibleFraction = 1;
+  private nearCount = 0;
+  private farCount = 0;
   private time = 0;
 
   constructor(palette: readonly [string, string, string]) {
     this.group.name = 'windBushes';
-    const built = buildWindBushGeometry();
+    const built = buildWindBushGeometry(135, 10);
+    const builtFar = buildWindBushGeometry(56, 4);
     this.geometry = built.geometry;
+    this.geometryFar = builtFar.geometry;
     this.trianglesPerInstance = built.triangles;
+    this.trianglesPerFar = builtFar.triangles;
     this.material = createVegetationMaterial(THREE, palette);
     patchVegetationForInstancing(this.material);
   }
@@ -151,37 +162,113 @@ export class InstancedWindBushes {
 
   build(): void {
     const n = this.matrices.length;
-    const mesh = new InstancedMesh(this.geometry, this.material, Math.max(1, n));
-    mesh.name = 'windBushes-0';
-    mesh.castShadow = false;
-    mesh.receiveShadow = true;
     const order: number[] = [];
     for (let i = 0; i < n; i += 2) order.push(i);
     for (let i = 1; i < n; i += 2) order.push(i);
-    order.forEach((src, dst) => {
-      mesh.setMatrixAt(dst, this.matrices[src]!);
-      mesh.setColorAt(dst, this.colors[src]!);
-    });
-    mesh.count = n;
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-    this.mesh = mesh;
-    this.group.add(mesh);
+    this.orderedMatrices.length = 0;
+    this.orderedColors.length = 0;
+    this.orderedPos.length = 0;
+    for (const src of order) {
+      const m = this.matrices[src]!;
+      this.orderedMatrices.push(m);
+      this.orderedColors.push(this.colors[src]!);
+      this.orderedPos.push(new Vector3().setFromMatrixPosition(m));
+    }
+
+    const mkMesh = (geo: BufferGeometry, name: string): InstancedMesh => {
+      const mesh = new InstancedMesh(geo, this.material, Math.max(1, n));
+      mesh.name = name;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      for (let dst = 0; dst < n; dst++) {
+        mesh.setMatrixAt(dst, this.orderedMatrices[dst]!);
+        mesh.setColorAt(dst, this.orderedColors[dst]!);
+      }
+      mesh.computeBoundingSphere();
+      mesh.frustumCulled = true;
+      return mesh;
+    };
+
+    this.meshNear = mkMesh(this.geometry, 'windBushes-near');
+    this.meshFar = mkMesh(this.geometryFar, 'windBushes-far');
+    this.meshFar.count = 0;
+    this.meshFar.visible = false;
+    this.group.add(this.meshNear, this.meshFar);
     this.applyVisibleFraction(this.visibleFraction);
   }
 
   applyVisibleFraction(fraction: number): void {
     this.visibleFraction = Math.max(0, Math.min(1, fraction));
-    if (this.mesh) this.mesh.count = Math.ceil(this.matrices.length * this.visibleFraction);
+    const c = Math.ceil(this.orderedMatrices.length * this.visibleFraction);
+    this.nearCount = c;
+    this.farCount = 0;
+    if (this.meshNear) {
+      for (let i = 0; i < c; i++) {
+        this.meshNear.setMatrixAt(i, this.orderedMatrices[i]!);
+        this.meshNear.setColorAt(i, this.orderedColors[i]!);
+      }
+      this.meshNear.count = c;
+      this.meshNear.visible = c > 0;
+      this.meshNear.instanceMatrix.needsUpdate = true;
+      if (this.meshNear.instanceColor) this.meshNear.instanceColor.needsUpdate = true;
+    }
+    if (this.meshFar) {
+      this.meshFar.count = 0;
+      this.meshFar.visible = false;
+    }
+  }
+
+  /** 依鏡頭距離切換近景 135 葉／遠景 56 葉 LOD，並剔除鏡頭後方灌木 */
+  updateCulling(camPos: Vector3, camFwd: Vector3, nearDist: number, cullDist: number): void {
+    if (!this.meshNear || !this.meshFar) return;
+    const budget = Math.ceil(this.orderedMatrices.length * this.visibleFraction);
+    const nearSq = nearDist * nearDist;
+    const cullSq = cullDist * cullDist;
+    let nIdx = 0;
+    let fIdx = 0;
+    for (let i = 0; i < budget; i++) {
+      const p = this.orderedPos[i]!;
+      const dx = p.x - camPos.x;
+      const dy = p.y - camPos.y;
+      const dz = p.z - camPos.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > cullSq) continue;
+      if (d2 > 42.25) {
+        const invD = 1 / Math.sqrt(d2);
+        if ((dx * camFwd.x + dy * camFwd.y + dz * camFwd.z) * invD < -0.22) continue;
+      }
+      if (d2 <= nearSq) {
+        this.meshNear.setMatrixAt(nIdx, this.orderedMatrices[i]!);
+        this.meshNear.setColorAt(nIdx, this.orderedColors[i]!);
+        nIdx++;
+      } else {
+        this.meshFar.setMatrixAt(fIdx, this.orderedMatrices[i]!);
+        this.meshFar.setColorAt(fIdx, this.orderedColors[i]!);
+        fIdx++;
+      }
+    }
+    this.nearCount = nIdx;
+    this.farCount = fIdx;
+    this.meshNear.count = nIdx;
+    this.meshNear.visible = nIdx > 0;
+    if (nIdx > 0) {
+      this.meshNear.instanceMatrix.needsUpdate = true;
+      if (this.meshNear.instanceColor) this.meshNear.instanceColor.needsUpdate = true;
+    }
+    this.meshFar.count = fIdx;
+    this.meshFar.visible = fIdx > 0;
+    if (fIdx > 0) {
+      this.meshFar.instanceMatrix.needsUpdate = true;
+      if (this.meshFar.instanceColor) this.meshFar.instanceColor.needsUpdate = true;
+    }
   }
 
   get drawCalls(): number {
-    return this.mesh && this.matrices.length > 0 ? 1 : 0;
+    return (this.nearCount > 0 ? 1 : 0) + (this.farCount > 0 ? 1 : 0);
   }
 
   get visibleTriangles(): number {
-    return this.trianglesPerInstance * Math.ceil(this.matrices.length * this.visibleFraction);
+    return this.trianglesPerInstance * this.nearCount + this.trianglesPerFar * this.farCount;
   }
 
   setAtmosphere(sunDir: Vector3, fogColor: string, fogDensity: number): void {
@@ -201,9 +288,12 @@ export class InstancedWindBushes {
 
   dispose(): void {
     this.geometry.dispose();
+    this.geometryFar.dispose();
     this.material.dispose();
-    this.mesh?.dispose();
-    this.mesh = null;
+    this.meshNear?.dispose();
+    this.meshFar?.dispose();
+    this.meshNear = null;
+    this.meshFar = null;
     this.group.clear();
   }
 }

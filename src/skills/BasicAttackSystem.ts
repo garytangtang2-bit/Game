@@ -15,6 +15,10 @@ export const BASIC_ATTACK_DAMAGE = 60;
 const MAX_BASIC_BOLTS = 40;
 const BASIC_MAX_DISTANCE = 400;
 const BASIC_BUILD_RADIUS = 0.9;
+/** 普攻球體掃掠額外寬容半徑（m，完全不改彈道方向，無吸附） */
+export const BASIC_HIT_EXTRA_RADIUS = 0.55;
+/** 擦身而過火花觸發半徑（m） */
+const BASIC_NEAR_MISS_RADIUS = 1.5;
 const UP = new Vector3(0, 1, 0);
 
 interface BasicVfxSpec {
@@ -48,6 +52,7 @@ interface BoltSlot {
   pos: Vector3;
   dir: Vector3;
   traveled: number;
+  nearMissTriggered: boolean;
   vfx: VfxHandle | null;
 }
 
@@ -69,6 +74,7 @@ export class BasicAttackSystem {
   private readonly tmpHitPos = new Vector3();
   private readonly tmpHitNormal = new Vector3();
   private readonly tmpKb = new Vector3();
+  private readonly tmpNearPos = new Vector3();
 
   constructor(
     private readonly physics: PhysicsWorld,
@@ -84,6 +90,7 @@ export class BasicAttackSystem {
         pos: new Vector3(),
         dir: new Vector3(0, 0, -1),
         traveled: 0,
+        nearMissTriggered: false,
         vfx: null,
       });
     }
@@ -125,6 +132,7 @@ export class BasicAttackSystem {
     if (b.dir.lengthSq() < 0.04) b.dir.set(0, 0, -1);
     else b.dir.normalize();
     b.traveled = 0;
+    b.nearMissTriggered = false;
 
     const spec = BASIC_VFX_MAP[element];
     b.vfx = this.vfx.spawn(spec.id, {
@@ -170,15 +178,25 @@ export class BasicAttackSystem {
       const b = this.pool[i]!;
       if (!b.active) continue;
 
-      // 1) 檢查與敵方角色碰撞體之線段交點
+      // 1) 以球體掃掠（半徑 = 角色半徑 + 0.55 m）檢查敵方膠囊段命中，並同時量度擦邊火花
       let bestDist = stepDist + 0.001;
       let hitTarget: CombatTarget | null = null;
+      let nearMissDistSq = Infinity;
+      let nearMissT = 0;
       for (const t of targets) {
         if (!t.alive || t.id === b.casterId) continue;
-        const d = intersectSegmentCylinder(b.pos, b.dir, stepDist, t.position, t.radius + 0.16, t.height + 0.12);
-        if (d !== null && d < bestDist) {
-          bestDist = d;
+        const sweep = sweepSegmentCapsule(
+          b.pos, b.dir, stepDist, t.position,
+          t.radius + BASIC_HIT_EXTRA_RADIUS, t.height,
+        );
+        if (sweep.hit && sweep.along < bestDist) {
+          bestDist = sweep.along;
           hitTarget = t;
+        } else if (!b.nearMissTriggered && sweep.distSq <= BASIC_NEAR_MISS_RADIUS * BASIC_NEAR_MISS_RADIUS) {
+          if (sweep.distSq < nearMissDistSq) {
+            nearMissDistSq = sweep.distSq;
+            nearMissT = sweep.along;
+          }
         }
       }
 
@@ -229,6 +247,17 @@ export class BasicAttackSystem {
         this.tmpHitNormal.copy(b.dir).negate();
         this.resolveEnemyHit(b, hitTarget, this.tmpHitPos, this.tmpHitNormal, onDamage, onHitFeedback);
         continue;
+      }
+
+      // 擦身而過（≤ 1.5 m 未命中）時在最近點閃出小型火花提示玩家彈道接近
+      if (!b.nearMissTriggered && nearMissDistSq <= BASIC_NEAR_MISS_RADIUS * BASIC_NEAR_MISS_RADIUS) {
+        b.nearMissTriggered = true;
+        this.tmpNearPos.copy(b.pos).addScaledVector(b.dir, nearMissT);
+        this.vfx.spawn('presets/prism-parry', {
+          position: this.tmpNearPos,
+          size: 0.34,
+          color: BASIC_VFX_MAP[b.element].color ?? '#ffbe66',
+        });
       }
 
       b.pos.addScaledVector(b.dir, stepDist);
@@ -300,43 +329,49 @@ export class BasicAttackSystem {
   }
 }
 
-/** 線段與垂直角色膠囊／圓柱求最近交點距離（0..maxLen） */
-function intersectSegmentCylinder(
+interface CapsuleSweepResult {
+  readonly hit: boolean;
+  readonly along: number;
+  readonly distSq: number;
+}
+
+/**
+ * 球體掃掠對垂直角色膠囊段之最近距離計算（0..maxLen）：
+ * 彈體沿原方向直線前進，只放大受擊球體半徑以提升命中寬容度，不做任何彈道吸附。
+ */
+function sweepSegmentCapsule(
   origin: Vector3,
   dir: Vector3,
   maxLen: number,
   footPos: Vector3,
-  radius: number,
+  hitRadius: number,
   height: number,
-): number | null {
-  const ox = origin.x - footPos.x;
-  const oz = origin.z - footPos.z;
-  const a = dir.x * dir.x + dir.z * dir.z;
-  const b = 2 * (ox * dir.x + oz * dir.z);
-  const c = ox * ox + oz * oz - radius * radius;
+): CapsuleSweepResult {
+  const y0 = footPos.y + 0.25;
+  const y1 = footPos.y + Math.max(0.55, height - 0.15);
+  const segX = footPos.x - origin.x;
+  const segZ = footPos.z - origin.z;
 
-  let tMin = 0;
-  let tMax = maxLen;
-  if (a < 1e-6) {
-    if (c > 0) return null;
-  } else {
-    const disc = b * b - 4 * a * c;
-    if (disc < 0) return null;
-    const sq = Math.sqrt(disc);
-    tMin = Math.max(tMin, (-b - sq) / (2 * a));
-    tMax = Math.min(tMax, (-b + sq) / (2 * a));
-    if (tMin > tMax) return null;
-  }
+  // 先求射線水平投影到目標中軸的最近參數 t
+  const xzLenSq = dir.x * dir.x + dir.z * dir.z;
+  let t = xzLenSq > 1e-6 ? (segX * dir.x + segZ * dir.z) / xzLenSq : 0;
+  t = Math.max(0, Math.min(maxLen, t));
 
-  const y0 = footPos.y;
-  const y1 = footPos.y + height;
-  if (Math.abs(dir.y) < 1e-6) {
-    if (origin.y < y0 || origin.y > y1) return null;
-    return tMin;
-  }
-  const ty0 = (y0 - origin.y) / dir.y;
-  const ty1 = (y1 - origin.y) / dir.y;
-  const hitT = Math.max(tMin, Math.min(ty0, ty1));
-  if (hitT > Math.min(tMax, Math.max(ty0, ty1)) || hitT < 0 || hitT > maxLen) return null;
-  return hitT;
+  // 再以目標垂直膠囊段 [y0, y1] 進行一次 3D 最近點修正
+  const pyAtT = origin.y + dir.y * t;
+  const clampedY = Math.max(y0, Math.min(y1, pyAtT));
+  const dx = footPos.x - origin.x;
+  const dy = clampedY - origin.y;
+  const dz = footPos.z - origin.z;
+  t = Math.max(0, Math.min(maxLen, dx * dir.x + dy * dir.y + dz * dir.z));
+
+  const px = origin.x + dir.x * t;
+  const py = origin.y + dir.y * t;
+  const pz = origin.z + dir.z * t;
+  const cy = Math.max(y0, Math.min(y1, py));
+  const rx = px - footPos.x;
+  const ry = py - cy;
+  const rz = pz - footPos.z;
+  const distSq = rx * rx + ry * ry + rz * rz;
+  return { hit: distSq <= hitRadius * hitRadius, along: t, distSq };
 }

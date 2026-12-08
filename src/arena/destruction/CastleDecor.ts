@@ -194,13 +194,15 @@ export class CastleDecor {
 
     if (banners.length > 0) {
       this.bannerMesh = new InstancedMesh(this.bannerGeo, this.bannerMat, banners.length);
-      this.bannerMesh.frustumCulled = false;
+      this.bannerMesh.name = 'castleBanners';
+      this.bannerMesh.frustumCulled = true;
       this.group.add(this.bannerMesh);
     }
     if (waterfalls.length > 0) {
       this.wfMesh = new InstancedMesh(this.wfGeo, this.wfMat, waterfalls.length);
+      this.wfMesh.name = 'castleWaterfalls';
       this.wfMesh.renderOrder = 3;
-      this.wfMesh.frustumCulled = false;
+      this.wfMesh.frustumCulled = true;
       this.group.add(this.wfMesh);
     }
     this.applyInitialTransforms();
@@ -217,12 +219,16 @@ export class CastleDecor {
         this.bannerMesh!.setMatrixAt(i, this.tmpMat);
       });
       this.bannerMesh.instanceMatrix.needsUpdate = true;
+      this.bannerMesh.computeBoundingSphere();
+      if (this.bannerMesh.boundingSphere) this.bannerMesh.boundingSphere.radius += 12;
     }
     if (this.wfMesh) {
       this.waterfalls.forEach((w, i) => {
         this.writeWaterfallMatrix(i, w.spec, w.currTopY, w.currHeight);
       });
       this.wfMesh.instanceMatrix.needsUpdate = true;
+      this.wfMesh.computeBoundingSphere();
+      if (this.wfMesh.boundingSphere) this.wfMesh.boundingSphere.radius += 6;
     }
   }
 

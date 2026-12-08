@@ -402,10 +402,13 @@ export class ObjectAssembler {
       geo.setAttribute('color', new BufferAttribute(new Float32Array(b.col), 3));
       geo.setAttribute('aBob', new BufferAttribute(new Float32Array(b.bob), 3));
       geo.computeBoundingSphere();
+      // 補齊垂直浮沉振幅（±0.65 m）並啟用視錐剔除，自動跳過鏡頭後方遠景島
+      if (geo.boundingSphere) geo.boundingSphere.radius += 1.6;
 
       const mesh = new Mesh(geo, materials[role]);
       mesh.name = `${namePrefix}_${role}`;
-      mesh.frustumCulled = false;
+      mesh.castShadow = false;
+      mesh.frustumCulled = true;
       meshes.push(mesh);
       triangleCount += Math.floor(b.pos.length / 9);
     }

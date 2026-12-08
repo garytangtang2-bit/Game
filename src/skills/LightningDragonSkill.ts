@@ -84,6 +84,7 @@ export class LightningDragonSkill implements SkillEffect {
       travelSpeed,
       size: 1.3,
       speed: 1.4,
+      isOpponent: ctx.casterId === 'opponent',
     });
   }
 
@@ -106,8 +107,9 @@ export class LightningDragonSkill implements SkillEffect {
     if (!ctx) return;
 
     const hit = inst.impactPos;
-    this.vfx.spawn('presets/thunder-strike', { position: hit, size: 1.4 });
-    this.vfx.spawn('presets/energy-burst', { position: hit, size: 1.35 });
+    const isOpponent = ctx.casterId === 'opponent';
+    this.vfx.spawn('presets/thunder-strike', { position: hit, size: 1.4, isOpponent });
+    this.vfx.spawn('presets/energy-burst', { position: hit, size: 1.35, isOpponent });
 
     let totalBroken = ctx.destruction.explode(hit, COMBAT_CONST.lightningImpactRadius, 10.8, 0.40);
     ctx.onScreenFlash?.(0.40, 'lightning');

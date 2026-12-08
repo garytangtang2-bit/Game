@@ -1,4 +1,4 @@
-import { Group } from 'three';
+import { type Camera, Group } from 'three';
 import type { QualityLevel } from '../../render/Quality';
 import { FlagstoneFloor } from './FlagstoneFloor';
 import { PainterlyGrassField } from './PainterlyGrassField';
@@ -30,11 +30,13 @@ export class ArenaGround {
   }
 
   applyQuality(level: QualityLevel): void {
+    this.flagstones.applyQuality(level);
     this.grass.applyQuality(level);
   }
 
-  update(dt: number): void {
-    this.grass.update(dt);
+  update(dt: number, camera?: Camera): void {
+    this.flagstones.update(camera);
+    this.grass.update(dt, camera);
   }
 
   dispose(): void {

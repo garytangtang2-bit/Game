@@ -1,11 +1,12 @@
 import {
-  Color, DodecahedronGeometry, Euler, Group, InstancedMesh, Matrix4,
-  MeshStandardMaterial, Quaternion, Vector2, Vector3,
+  type BufferGeometry, type Camera, Color, Euler, Group, InstancedMesh, Matrix4,
+  MeshStandardMaterial, OctahedronGeometry, Quaternion, Vector2, Vector3,
 } from 'three';
+import type { QualityLevel } from '../../render/Quality';
 import { createSeededRng } from '../destruction/generators';
 import { applyPainterlyDetailShader, applyStandardStoneShader } from '../destruction/StoneSurfacePatch';
 import { sampleIslandHeight, stonePathFactor } from '../islandGeo';
-import { buildBeveledSlabGeo, getStoneTextures } from '../ProceduralStoneTex';
+import { buildBeveledSlabGeo, buildSimpleSlabGeo, getStoneTextures } from '../ProceduralStoneTex';
 
 /** 不規則石板尺寸型態（長方主石板、近方石板、補縫小方石） */
 const FLAGSTONE_KINDS: readonly (readonly [number, number])[] = [
@@ -42,17 +43,30 @@ const MOSS_PALETTE: readonly string[] = [
  * - 逐塊石板透過 instanceColor 賦予 0.86–1.12 tone 色差，並疊加倒角頂點色磨白邊緣
  * - 套用 applyStandardStoneShader（水彩石粒、崩角、縫隙青苔、暖夕陽輪廓光、墨暗石縫）
  */
+interface SlabQuadPatch {
+  readonly mesh: InstancedMesh;
+  readonly center: Vector3;
+}
+
 export class FlagstoneFloor {
   readonly group = new Group();
   private readonly geos: { dispose: () => void }[] = [];
   private readonly mats: MeshStandardMaterial[] = [];
+  private readonly slabGeoBeveled: BufferGeometry;
+  private readonly slabGeoSimple: BufferGeometry;
+  private readonly slabPatches: SlabQuadPatch[] = [];
+  private readonly curbMesh: InstancedMesh;
+  private readonly mossMesh: InstancedMesh;
+  private readonly maxMossCount: number;
+  private quality: QualityLevel = 'medium';
+  private readonly tmpCamPos = new Vector3();
 
   constructor(seed = 20260409) {
     this.group.name = 'standardFlagstoneFloor';
     const rand = createSeededRng(seed);
 
-    const slabMatrices: Matrix4[] = [];
-    const slabColors: Color[] = [];
+    const quadMats: Matrix4[][] = [[], [], [], []];
+    const quadCols: Color[][] = [[], [], [], []];
     const curbMatrices: Matrix4[] = [];
     const curbColors: Color[] = [];
     const mossSpots: { x: number; z: number; edge: boolean }[] = [];
@@ -118,7 +132,8 @@ export class FlagstoneFloor {
         q.setFromEuler(e);
         p.set(x, y + sy * 0.24 + (rand() - 0.5) * 0.025, z);
         sc.set(sx, sy, sz);
-        slabMatrices.push(new Matrix4().compose(p, q, sc));
+        const qi = (x >= 0 ? 1 : 0) | (z >= 0 ? 2 : 0);
+        quadMats[qi]!.push(new Matrix4().compose(p, q, sc));
 
         const base = new Color(FLAGSTONE_PALETTE[Math.floor(rand() * FLAGSTONE_PALETTE.length)] ?? '#d2cee0');
         // 00GameDevs assembleObject 逐塊 tone 差異（0.87..1.11）＋微幅冷暖偏移
@@ -126,7 +141,7 @@ export class FlagstoneFloor {
         base.multiplyScalar(tone);
         base.offsetHSL((rand() - 0.5) * 0.022, (rand() - 0.5) * 0.03, (rand() - 0.5) * 0.04);
         if (isOuter && rand() < 0.34) base.lerp(mossLerpTarget, 0.18 + rand() * 0.18);
-        slabColors.push(base);
+        quadCols[qi]!.push(base);
 
         if (rand() < (isOuter ? 0.26 : 0.055)) {
           mossSpots.push({ x: x + step * 0.44, z: z + step * 0.40, edge: isOuter });
@@ -135,10 +150,11 @@ export class FlagstoneFloor {
     }
 
     const tex = getStoneTextures();
-    const slabGeo = buildBeveledSlabGeo();
-    this.geos.push(slabGeo);
+    this.slabGeoBeveled = buildBeveledSlabGeo();
+    this.slabGeoSimple = buildSimpleSlabGeo();
+    this.geos.push(this.slabGeoBeveled);
 
-    // 1) 主倒角石板 InstancedMesh（1 Draw Call）
+    // 1) 主倒角石板：按 4 空間象限分塊，自動視錐剔除身後地磚並依距離切換倒角／精簡 LOD
     const slabMat = new MeshStandardMaterial({
       color: '#ffffff',
       vertexColors: true,
@@ -161,20 +177,29 @@ export class FlagstoneFloor {
     });
     this.mats.push(slabMat);
 
-    const slabMesh = new InstancedMesh(slabGeo, slabMat, Math.max(1, slabMatrices.length));
-    slabMesh.name = 'groundFlagstones';
-    slabMesh.receiveShadow = true;
-    for (let i = 0; i < slabMatrices.length; i++) {
-      slabMesh.setMatrixAt(i, slabMatrices[i]!);
-      slabMesh.setColorAt(i, slabColors[i]!);
+    const quadNames = ['NW', 'NE', 'SW', 'SE'];
+    for (let qi = 0; qi < 4; qi++) {
+      const mats = quadMats[qi]!;
+      const cols = quadCols[qi]!;
+      if (mats.length === 0) continue;
+      const mesh = new InstancedMesh(this.slabGeoBeveled, slabMat, mats.length);
+      mesh.name = `groundFlagstones_${quadNames[qi]}`;
+      mesh.receiveShadow = true;
+      mesh.castShadow = false;
+      for (let i = 0; i < mats.length; i++) {
+        mesh.setMatrixAt(i, mats[i]!);
+        mesh.setColorAt(i, cols[i]!);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      mesh.frustumCulled = true;
+      const center = mesh.boundingSphere ? mesh.boundingSphere.center.clone() : new Vector3();
+      this.slabPatches.push({ mesh, center });
+      this.group.add(mesh);
     }
-    slabMesh.instanceMatrix.needsUpdate = true;
-    if (slabMesh.instanceColor) slabMesh.instanceColor.needsUpdate = true;
-    this.group.add(slabMesh);
 
-    // 2) 走道邊緣磨損路緣石 InstancedMesh（1 Draw Call）
-    const curbGeo = buildBeveledSlabGeo();
-    this.geos.push(curbGeo);
+    // 2) 走道邊緣磨損路緣石 InstancedMesh（1 Draw Call，中／低畫質改用精簡石板幾何）
     const curbMat = new MeshStandardMaterial({
       color: '#ffffff',
       vertexColors: true,
@@ -197,7 +222,7 @@ export class FlagstoneFloor {
     });
     this.mats.push(curbMat);
 
-    const curbMesh = new InstancedMesh(curbGeo, curbMat, Math.max(1, curbMatrices.length));
+    const curbMesh = new InstancedMesh(this.slabGeoSimple, curbMat, Math.max(1, curbMatrices.length));
     curbMesh.name = 'groundCurbStones';
     curbMesh.receiveShadow = true;
     curbMesh.castShadow = false;
@@ -205,15 +230,19 @@ export class FlagstoneFloor {
       curbMesh.setMatrixAt(i, curbMatrices[i]!);
       curbMesh.setColorAt(i, curbColors[i]!);
     }
+    curbMesh.count = curbMatrices.length;
     curbMesh.instanceMatrix.needsUpdate = true;
     if (curbMesh.instanceColor) curbMesh.instanceColor.needsUpdate = true;
+    curbMesh.computeBoundingSphere();
+    curbMesh.frustumCulled = true;
+    this.curbMesh = curbMesh;
     this.group.add(curbMesh);
 
-    // 3) 石板縫隙與路緣青苔簇 InstancedMesh（1 Draw Call）
-    // 冇青苔點時至少放一個中心點，避免空陣列取值出錯
+    // 3) 石板縫隙與路緣青苔簇 InstancedMesh（改用 8 面八面體省 78% 三角形）
     if (mossSpots.length === 0) mossSpots.push({ x: 0, z: 0, edge: false });
     const mossCount = Math.min(420, mossSpots.length);
-    const mossGeo = new DodecahedronGeometry(0.16, 0);
+    this.maxMossCount = mossCount;
+    const mossGeo = new OctahedronGeometry(0.16, 0);
     this.geos.push(mossGeo);
     const mossMat = new MeshStandardMaterial({
       color: '#ffffff',
@@ -247,7 +276,34 @@ export class FlagstoneFloor {
     }
     mossMesh.instanceMatrix.needsUpdate = true;
     if (mossMesh.instanceColor) mossMesh.instanceColor.needsUpdate = true;
+    mossMesh.computeBoundingSphere();
+    mossMesh.frustumCulled = true;
+    mossMesh.castShadow = false;
+    this.mossMesh = mossMesh;
     this.group.add(mossMesh);
+  }
+
+  /** 依畫質調整石板倒角幾何與青苔密度 */
+  applyQuality(level: QualityLevel): void {
+    this.quality = level;
+    this.curbMesh.geometry = level === 'high' ? this.slabGeoBeveled : this.slabGeoSimple;
+    this.mossMesh.count = level === 'low' ? Math.round(this.maxMossCount * 0.45) : this.maxMossCount;
+    if (level === 'low') {
+      for (const p of this.slabPatches) p.mesh.geometry = this.slabGeoSimple;
+    } else if (level === 'high') {
+      for (const p of this.slabPatches) p.mesh.geometry = this.slabGeoBeveled;
+    }
+  }
+
+  /** 中畫質依鏡頭距離切換各象限石板 LOD：近鏡保持完整倒角、遠象限切精簡幾何 */
+  update(camera?: Camera): void {
+    if (this.quality !== 'medium' || !camera) return;
+    this.tmpCamPos.setFromMatrixPosition(camera.matrixWorld);
+    for (const p of this.slabPatches) {
+      const d = this.tmpCamPos.distanceTo(p.center);
+      const targetGeo = d < 25 ? this.slabGeoBeveled : this.slabGeoSimple;
+      if (p.mesh.geometry !== targetGeo) p.mesh.geometry = targetGeo;
+    }
   }
 
   dispose(): void {

@@ -227,7 +227,7 @@ export class Atmosphere {
     this.applyDarkenState();
   }
 
-  /** 依畫質調整陰影貼圖解析度 */
+  /** 依畫質調整陰影貼圖解析度與覆蓋範圍（中／低畫質微縮視錐，維持主角周圍陰影清晰度） */
   applyQuality(q: QualityPreset): void {
     const size = q.shadowMapSize;
     if (this.sunLight.shadow.mapSize.width !== size) {
@@ -235,7 +235,14 @@ export class Atmosphere {
       this.sunLight.shadow.map?.dispose();
       this.sunLight.shadow.map = null;
     }
-    this.sunLight.shadow.camera.updateProjectionMatrix();
+    const sc = this.sunLight.shadow.camera;
+    const halfX = q.shadowFar <= 65 ? 58 : q.shadowFar <= 90 ? 72 : 88;
+    const halfY = q.shadowFar <= 65 ? 52 : q.shadowFar <= 90 ? 64 : 76;
+    sc.left = -halfX;
+    sc.right = halfX;
+    sc.top = halfY;
+    sc.bottom = -halfY;
+    sc.updateProjectionMatrix();
   }
 
   /** 登記受光材質並串接額外 shader 修補（如風動、Fresnel 邊緣光） */

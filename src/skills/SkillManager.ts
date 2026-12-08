@@ -14,7 +14,7 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { RenderPipeline } from '../render/RenderPipeline';
 import type { UiState } from '../ui/UiState';
 import type { VfxManager } from '../vfx/VfxManager';
-import { AimRaycaster } from './AimRaycaster';
+import { AIM_MAX_DISTANCE, AimRaycaster } from './AimRaycaster';
 import { BasicAttackSystem, type BasicAttackHitInfo } from './BasicAttackSystem';
 import { CastJuice } from './CastJuice';
 import { FireTornadoSkill } from './FireTornadoSkill';
@@ -29,6 +29,19 @@ import {
 } from './types';
 
 const UP = new Vector3(0, 1, 0);
+
+/**
+ * 各玩家技能之受擊寬容半徑增量（m，無彈道吸附，依招式體積 0.8–1.5 m 補償；
+ * 範圍技則擴大目標判定半徑以確保視覺範圍內敵人必中）。
+ */
+const SKILL_HIT_EXTRA_RADIUS: Readonly<Record<CombatSkillKind, number>> = {
+  ice: 0.36,       // 冰矢原 +0.52 → 總額外寬容 0.88 m
+  fire: 0.35,      // 火龍捲原 +1.05 → 總額外寬容 1.40 m
+  wind: 0.45,      // 風刃旋風擴大以貼合視覺旋風體積
+  lightning: 0.55, // 雷龍範圍補償
+  earth: 0.60,     // 隕石爆心範圍補償
+  ultimate: 0.55,  // 天降光柱範圍補償
+};
 
 export type WorldHitCallback = (kind: 'basic' | 'skill', hitPos: Vector3, isBuilding: boolean, bricksBroken: number) => void;
 
@@ -242,7 +255,7 @@ export class SkillManager {
         physics: this.physics,
         destruction: this.destruction,
         tuning: this.tuning,
-        targets: this.targets,
+        targets: this.getForgivingTargets(element, 'player'),
         onImpact: (bricks, trauma, bloom) => this.juice.triggerImpact(bricks, trauma, bloom),
         onDamage: this.damageHandler,
         onWorldHit: (hitPos, isBuilding) => this.worldHitHandler('skill', hitPos, isBuilding, 0),
@@ -325,7 +338,7 @@ export class SkillManager {
     this.ultimate.cast({
       casterId: 'player', hand: 'right', casterPos: this.player.position,
       handPos: this.tmpHandPos.clone(), aim, physics: this.physics,
-      destruction: this.destruction, tuning: this.tuning, targets: this.targets,
+      destruction: this.destruction, tuning: this.tuning, targets: this.getForgivingTargets('ultimate', 'player'),
       onImpact: (b, t, bl) => this.juice.triggerImpact(b, t, bl),
       onDamage: this.damageHandler,
       onWorldHit: (hitPos, isBuilding) => this.worldHitHandler('skill', hitPos, isBuilding, 0),
@@ -407,7 +420,7 @@ export class SkillManager {
         effect.cast({
           casterId: 'player', hand, casterPos: this.player.position, handPos: this.tmpHandPos.clone(),
           aim, physics: this.physics, destruction: this.destruction, tuning: this.tuning,
-          targets: this.targets,
+          targets: this.getForgivingTargets(elem, 'player'),
           onImpact: (b, t, bl) => this.juice.triggerImpact(b, t, bl),
           onDamage: this.damageHandler,
           onSkyDarken: (dur) => this.juice.triggerSkyDarken(dur),
@@ -429,9 +442,26 @@ export class SkillManager {
     }
   }
 
+  /** 依技能體積為非施法者目標提供寬容受擊半徑（無吸附，僅擴大碰撞掃掠／範圍判定） */
+  private getForgivingTargets(kind: CombatSkillKind, casterId: FighterId): readonly CombatTarget[] {
+    const extra = SKILL_HIT_EXTRA_RADIUS[kind];
+    if (extra <= 0) return this.targets;
+    return this.targets.map((t) => {
+      if (t.id === casterId) return t;
+      return {
+        id: t.id,
+        get position() { return t.position; },
+        get velocity() { return t.velocity; },
+        get alive() { return t.alive; },
+        radius: t.radius + extra,
+        height: t.height + 0.25,
+      };
+    });
+  }
+
   /** 純螢幕正中 400 m 射線瞄準（已移除 T5a3 瞄準吸附） */
   samplePlayerAim(camera: PerspectiveCamera): AimResult {
-    return this.aim.sample(camera);
+    return this.aim.sample(camera, AIM_MAX_DISTANCE, this.targets);
   }
 
   /** 每幀同步技能、普攻與準星資料到 UiState（供 UI agent 直接讀取） */

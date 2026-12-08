@@ -14,6 +14,8 @@ let cachedFractureAtlas: StoneTextureSet | null = null;
 let cachedSlateRoof: StoneTextureSet | null = null;
 let cachedWoodGate: StoneTextureSet | null = null;
 let cachedBeveledBrickGeo: BufferGeometry | null = null;
+let cachedSimpleBrickGeo: BufferGeometry | null = null;
+let cachedSimpleSlabGeo: BufferGeometry | null = null;
 let cachedChippedRockGeo: BufferGeometry | null = null;
 
 function hash2(x: number, y: number): number {
@@ -181,6 +183,40 @@ export function buildBeveledSlabGeo(): BufferGeometry {
   geo.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
   geo.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
   geo.computeVertexNormals();
+  return geo;
+}
+
+/** 遠景／低畫質精簡石板幾何（10 三角形：頂面＋四側，無倒角條，保留同款頂點明暗 AO） */
+export function buildSimpleSlabGeo(): BufferGeometry {
+  if (cachedSimpleSlabGeo) return cachedSimpleSlabGeo;
+  const b = 0.5;
+  const pts: readonly [number, number, number, number, number][] = [
+    [-b, -b, -b, 0, 0], [b, -b, -b, 1, 0], [b, -b, b, 1, 1], [-b, -b, b, 0, 1],
+    [-b, b, -b, 0, 0], [b, b, -b, 1, 0], [b, b, b, 1, 1], [-b, b, b, 0, 1],
+  ];
+  const quads: readonly [number, number, number, number][] = [
+    [4, 7, 6, 5],
+    [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0],
+  ];
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const col: number[] = [];
+  for (let qi = 0; qi < quads.length; qi++) {
+    const [a, bI, c, d] = quads[qi]!;
+    for (const vi of [a, bI, c, a, c, d]) {
+      const v = pts[vi]!;
+      pos.push(v[0], v[1], v[2]);
+      uv.push(v[3], v[4]);
+      const baseTone = v[1] < 0 ? 0.78 : qi === 0 ? 1.01 : 0.96;
+      col.push(baseTone, baseTone * 0.995, baseTone * 0.985);
+    }
+  }
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  geo.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
+  geo.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
+  geo.computeVertexNormals();
+  cachedSimpleSlabGeo = geo;
   return geo;
 }
 
@@ -508,6 +544,40 @@ export function buildBeveledBrickGeo(): BufferGeometry {
   geo.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
   geo.computeVertexNormals();
   cachedBeveledBrickGeo = geo;
+  return geo;
+}
+
+/** 遠距建築／低畫質精簡石磚幾何（12 三角形，較 44 三角形倒角磚省 73%，保留同款上下明暗 AO） */
+export function buildSimpleBrickGeo(): BufferGeometry {
+  if (cachedSimpleBrickGeo) return cachedSimpleBrickGeo;
+  const b = 0.5;
+  type V3 = readonly [number, number, number];
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const col: number[] = [];
+  const pushQuad = (p0: V3, p1: V3, p2: V3, p3: V3, axis: 'x' | 'y' | 'z', tone: number): void => {
+    for (const p of [p0, p1, p2, p0, p2, p3]) {
+      pos.push(p[0], p[1], p[2]);
+      if (axis === 'x') uv.push(p[2] + 0.5, p[1] + 0.5);
+      else if (axis === 'y') uv.push(p[0] + 0.5, p[2] + 0.5);
+      else uv.push(p[0] + 0.5, p[1] + 0.5);
+      const yShade = 0.89 + (p[1] + 0.5) * 0.16;
+      const t = Math.min(1.12, tone * yShade);
+      col.push(t, t * 0.994, t * 0.985);
+    }
+  };
+  pushQuad([b, -b, b], [b, -b, -b], [b, b, -b], [b, b, b], 'x', 0.98);
+  pushQuad([-b, -b, -b], [-b, -b, b], [-b, b, b], [-b, b, -b], 'x', 0.98);
+  pushQuad([-b, b, b], [b, b, b], [b, b, -b], [-b, b, -b], 'y', 1.05);
+  pushQuad([-b, -b, -b], [b, -b, -b], [b, -b, b], [-b, -b, b], 'y', 0.84);
+  pushQuad([-b, -b, b], [b, -b, b], [b, b, b], [-b, b, b], 'z', 0.99);
+  pushQuad([b, -b, -b], [-b, -b, -b], [-b, b, -b], [b, b, -b], 'z', 0.99);
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  geo.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
+  geo.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
+  geo.computeVertexNormals();
+  cachedSimpleBrickGeo = geo;
   return geo;
 }
 

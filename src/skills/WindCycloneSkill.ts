@@ -94,15 +94,18 @@ export class WindCycloneSkill implements SkillEffect {
     inst.pos.copy(ctx.handPos).addScaledVector(inst.dir, 1.6);
     inst.pos.y = sampleIslandHeight(inst.pos.x, inst.pos.z);
 
+    const isOpponent = ctx.casterId === 'opponent';
     inst.vortexVfx = this.vfx.spawn('presets/wind-vortex', {
       position: inst.pos,
       size: 1.35,
       speed: 1.3,
+      isOpponent,
     });
     inst.dustVfx = this.vfx.spawn('presets/dust-devil', {
       position: inst.pos,
       size: 0.95,
       speed: 1.25,
+      isOpponent,
     });
   }
 

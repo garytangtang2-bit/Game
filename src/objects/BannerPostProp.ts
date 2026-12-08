@@ -123,7 +123,7 @@ export class InstancedBannerPosts {
     const n = this.matrices.length;
     const post = new InstancedMesh(this.postGeo, this.postMat, Math.max(1, n));
     const cloth = new InstancedMesh(this.clothGeo, this.clothMat, Math.max(1, n));
-    post.castShadow = true; post.receiveShadow = true;
+    post.castShadow = false; post.receiveShadow = true;
     cloth.castShadow = false; cloth.receiveShadow = true;
     for (let i = 0; i < n; i++) {
       post.setMatrixAt(i, this.matrices[i]!);

@@ -141,4 +141,6 @@ export interface VfxSpawnParams {
   groundY?: number;
   /** true＝以真實時間推進（不受慢動作影響，例如大招演出） */
   realTime?: boolean;
+  /** true＝對手／Boss 施放之特效（中／低畫質自動套用較低粒子密度以穩住激戰幀率） */
+  isOpponent?: boolean;
 }

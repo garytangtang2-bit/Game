@@ -157,7 +157,12 @@ export class InstancedLibraryProp {
   private readonly vegetation: ShaderMaterial[] = [];
   private readonly matrices: Matrix4[] = [];
   private readonly colors: Color[] = [];
+  /** 重排後的實例列表與世界位置（供視錐＋距離剔除零配置重打包） */
+  private readonly orderedMatrices: Matrix4[] = [];
+  private readonly orderedColors: Color[] = [];
+  private readonly orderedPos: Vector3[] = [];
   private visibleFraction = 1;
+  private culledVisibleCount = 0;
   private time = 0;
   private pendingParts: LibraryPart[];
 
@@ -187,21 +192,32 @@ export class InstancedLibraryProp {
     const order: number[] = [];
     for (let i = 0; i < n; i += 2) order.push(i);
     for (let i = 1; i < n; i += 2) order.push(i);
+    this.orderedMatrices.length = 0;
+    this.orderedColors.length = 0;
+    this.orderedPos.length = 0;
+    for (const src of order) {
+      const mat = this.matrices[src]!;
+      this.orderedMatrices.push(mat);
+      this.orderedColors.push(this.colors[src]!);
+      this.orderedPos.push(new Vector3().setFromMatrixPosition(mat));
+    }
     for (const part of this.pendingParts) {
       const mesh = new InstancedMesh(part.geometry, part.material, Math.max(1, n));
       mesh.name = `${this.group.name}-${this.meshes.length}`;
       const isVeg = part.material instanceof ShaderMaterial;
       mesh.castShadow = isVeg ? false : this.opts.castShadow;
       mesh.receiveShadow = this.opts.receiveShadow;
-      order.forEach((src, dst) => {
-        mesh.setMatrixAt(dst, this.matrices[src]!);
-        mesh.setColorAt(dst, this.colors[src]!);
-      });
+      for (let dst = 0; dst < n; dst++) {
+        mesh.setMatrixAt(dst, this.orderedMatrices[dst]!);
+        mesh.setColorAt(dst, this.orderedColors[dst]!);
+      }
       mesh.count = n;
+      mesh.visible = n > 0;
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
       mesh.computeBoundingBox();
+      mesh.frustumCulled = true;
       if (part.material instanceof ShaderMaterial) this.vegetation.push(part.material);
       this.meshes.push(mesh);
       this.group.add(mesh);
@@ -210,17 +226,71 @@ export class InstancedLibraryProp {
     this.applyVisibleFraction(this.visibleFraction);
   }
 
+  /** 切換陰影投射（低畫質排除次要道具陰影） */
+  setCastShadow(enabled: boolean): void {
+    for (const mesh of this.meshes) {
+      if (!(mesh.material instanceof ShaderMaterial)) mesh.castShadow = enabled;
+    }
+  }
+
   /** 低畫質減少件數（只改 count，不重建） */
   applyVisibleFraction(fraction: number): void {
     this.visibleFraction = Math.max(0, Math.min(1, fraction));
-    const n = this.matrices.length;
+    const n = this.orderedMatrices.length;
     const visible = Math.ceil(n * this.visibleFraction);
-    for (const mesh of this.meshes) mesh.count = visible;
+    this.culledVisibleCount = visible;
+    for (const mesh of this.meshes) {
+      for (let i = 0; i < visible; i++) {
+        mesh.setMatrixAt(i, this.orderedMatrices[i]!);
+        mesh.setColorAt(i, this.orderedColors[i]!);
+      }
+      mesh.count = visible;
+      mesh.visible = visible > 0;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  /**
+   * 依鏡頭位置與視向進行逐實例視錐與距離剔除：
+   * 鏡頭後方與超出 maxDist 的道具直接跳過繪製，近鏡道具 100% 保留。
+   */
+  updateCulling(camPos: Vector3, camFwd: Vector3, maxDist: number): void {
+    const budget = Math.ceil(this.orderedMatrices.length * this.visibleFraction);
+    if (budget === 0 || this.meshes.length === 0) return;
+    const maxDistSq = maxDist * maxDist;
+    let outIdx = 0;
+    for (let i = 0; i < budget; i++) {
+      const p = this.orderedPos[i]!;
+      const dx = p.x - camPos.x;
+      const dy = p.y - camPos.y;
+      const dz = p.z - camPos.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > maxDistSq) continue;
+      if (d2 > 42.25) {
+        const invD = 1 / Math.sqrt(d2);
+        if ((dx * camFwd.x + dy * camFwd.y + dz * camFwd.z) * invD < -0.22) continue;
+      }
+      for (const mesh of this.meshes) {
+        mesh.setMatrixAt(outIdx, this.orderedMatrices[i]!);
+        mesh.setColorAt(outIdx, this.orderedColors[i]!);
+      }
+      outIdx++;
+    }
+    this.culledVisibleCount = outIdx;
+    for (const mesh of this.meshes) {
+      mesh.count = outIdx;
+      mesh.visible = outIdx > 0;
+      if (outIdx > 0) {
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
+    }
   }
 
   /** 目前顯示的三角形數 */
   get visibleTriangles(): number {
-    return this.trianglesPerInstance * Math.ceil(this.matrices.length * this.visibleFraction);
+    return this.trianglesPerInstance * this.culledVisibleCount;
   }
 
   get drawCalls(): number {

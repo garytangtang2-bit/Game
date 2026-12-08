@@ -277,16 +277,20 @@ export class DebrisParticles {
     this.activeCloudLimit = maxDust;
     this.activeChipLimit = maxChips;
 
-    this.cloudGeo = createSmoothCloudGeometry(2);
+    // 細小爆煙球採用 detail=1（80 三角形）取代 detail=2（320 三角形），省 75% 煙塵三角形且視覺無損
+    this.cloudGeo = createSmoothCloudGeometry(1);
     this.cloudParamsArr = new Float32Array(maxDust * 4);
     this.cloudParamsAttr = new InstancedBufferAttribute(this.cloudParamsArr, 4);
     this.cloudParamsAttr.setUsage(DynamicDrawUsage);
     this.cloudGeo.setAttribute('aCloudParams', this.cloudParamsAttr);
     this.cloudMat = createToonSmokeMaterial();
     this.cloudMesh = new InstancedMesh(this.cloudGeo, this.cloudMat, maxDust);
+    this.cloudMesh.name = 'debrisSmokeClouds';
     this.cloudMesh.frustumCulled = false;
     this.cloudMesh.castShadow = false;
     this.cloudMesh.receiveShadow = false;
+    this.cloudMesh.count = 0;
+    this.cloudMesh.visible = false;
 
     const chipGeo = buildChippedRockChipGeo();
     const chipMat = new MeshStandardMaterial({
@@ -297,7 +301,11 @@ export class DebrisParticles {
       metalness: 0.04,
     });
     this.chipMesh = new InstancedMesh(chipGeo, chipMat, maxChips);
+    this.chipMesh.name = 'debrisRockChips';
     this.chipMesh.frustumCulled = false;
+    this.chipMesh.castShadow = false;
+    this.chipMesh.count = 0;
+    this.chipMesh.visible = false;
 
     this.cracks = new GroundCracks(24);
     this.cloudSlots = Array.from({ length: maxDust }, () => ({
@@ -337,7 +345,6 @@ export class DebrisParticles {
     }
     this.cloudMesh.instanceMatrix.needsUpdate = true;
     this.activeCloudLimit = limit;
-    this.cloudMesh.count = limit;
     this.cloudCursor %= limit;
 
     const chipLimit = level === 'low'
@@ -351,8 +358,25 @@ export class DebrisParticles {
     }
     this.chipMesh.instanceMatrix.needsUpdate = true;
     this.activeChipLimit = chipLimit;
-    this.chipMesh.count = chipLimit;
     this.chipCursor %= chipLimit;
+    this.syncActiveBounds();
+  }
+
+  /** 動態收斂實例數：僅繪製至最高活躍索引，閒置時完全關閉 draw call */
+  private syncActiveBounds(): void {
+    let hiCloud = 0;
+    for (let i = 0; i < this.activeCloudLimit; i++) {
+      if (this.cloudSlots[i]!.active) hiCloud = i + 1;
+    }
+    this.cloudMesh.count = hiCloud;
+    this.cloudMesh.visible = hiCloud > 0;
+
+    let hiChip = 0;
+    for (let i = 0; i < this.activeChipLimit; i++) {
+      if (this.chipSlots[i]!.active) hiChip = i + 1;
+    }
+    this.chipMesh.count = hiChip;
+    this.chipMesh.visible = hiChip > 0;
   }
 
   /** 於地面生成放射分岔地裂、焦黑灼痕與衝擊瞬閃 */
@@ -385,6 +409,8 @@ export class DebrisParticles {
       this.cloudMesh.setMatrixAt(idx, this.zeroMat);
       this.cloudMesh.instanceMatrix.needsUpdate = true;
     }
+    if (idx + 1 > this.cloudMesh.count) this.cloudMesh.count = idx + 1;
+    this.cloudMesh.visible = true;
   }
 
   private allocChip(
@@ -408,6 +434,8 @@ export class DebrisParticles {
       this.chipMesh.setMatrixAt(idx, this.zeroMat);
       this.chipMesh.instanceMatrix.needsUpdate = true;
     }
+    if (idx + 1 > this.chipMesh.count) this.chipMesh.count = idx + 1;
+    this.chipMesh.visible = true;
   }
 
   /**
@@ -633,6 +661,7 @@ export class DebrisParticles {
       this.chipMesh.setMatrixAt(i, this.m);
     }
     if (chipDirty) this.chipMesh.instanceMatrix.needsUpdate = true;
+    if (cloudDirty || chipDirty) this.syncActiveBounds();
   }
 
   reset(): void {
@@ -647,6 +676,7 @@ export class DebrisParticles {
       this.chipMesh.setMatrixAt(i, this.zeroMat);
     }
     this.chipMesh.instanceMatrix.needsUpdate = true;
+    this.syncActiveBounds();
   }
 
   dispose(): void {

@@ -5,14 +5,31 @@ import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 import type { CombatSkillKind, SkillHazard } from '../combat/types';
 import type { OpponentMoveCmd } from './OpponentMover';
+import type { OpponentPaceTuning } from './OpponentTuning';
 
-export type AiState = 'strafe' | 'approach' | 'retreat' | 'dodge' | 'cast';
+export type AiState = 'strafe' | 'approach' | 'retreat' | 'castWindup' | 'cast' | 'dodgeTell' | 'dodge';
 
 export interface AiDecision {
   readonly cmd: OpponentMoveCmd;
   readonly castElement: CombatSkillKind | null;
   readonly state: AiState;
+  /** 施法站定前搖進度（0..1，供對手雙手／符文明顯蓄力預告） */
+  readonly castWindupProgress: number;
+  /** 閃避前下蹲／閃光預告進度（0..1） */
+  readonly dodgeTellProgress: number;
+  /** 剛進入閃避預告瞬間（觸發一次短閃） */
+  readonly dodgeTellStarted: boolean;
 }
+
+/** 各技能估算投射物速度（m/s；範圍預警設為 0 視為可預見慢速威脅，高速冰矢 56 不閃避） */
+const SKILL_HAZARD_SPEED: Readonly<Record<CombatSkillKind, number>> = {
+  fire: 28,
+  ice: 56,
+  lightning: 0,
+  wind: 20,
+  earth: 0,
+  ultimate: 0,
+};
 
 /**
  * 對手法師狀態機 AI：
@@ -31,10 +48,16 @@ export class OpponentAI {
   earthCooldown = 0;
 
   private strafeSign = 1;
-  private strafeFlipTimer = 2.4;
+  private strafeBeatTimer = 1.5;
   private castThinkTimer = 0.9;
+  private castWindupTimer = 0;
+  private castWindupTotal = 0.52;
+  private pendingCastElement: CombatSkillKind | null = null;
   private dodgeCheckTimer = 0;
   private dodgeCooldownGuard = 0;
+  private dodgeTellTimer = 0;
+  private dodgeTellTotal = 0.22;
+  private readonly pendingDodgeDir = new Vector3();
   private readonly moveDir = new Vector3();
   private readonly dashDir = new Vector3();
   private readonly toPlayer = new Vector3();
@@ -44,6 +67,7 @@ export class OpponentAI {
     private readonly physics: PhysicsWorld,
     private readonly skillTuning: SkillTuning,
     private readonly aiTuning: AiTuning,
+    private readonly pace: OpponentPaceTuning,
   ) {
     this.energy = skillTuning.energyMax;
   }
@@ -51,16 +75,26 @@ export class OpponentAI {
   reset(): void {
     this.state = 'strafe';
     this.energy = this.skillTuning.energyMax;
-    this.fireCooldown = 0.6;
-    this.iceCooldown = 0.6;
-    this.lightningCooldown = 1.4;
-    this.windCooldown = 1.0;
-    this.earthCooldown = 2.0;
+    this.fireCooldown = 0.8;
+    this.iceCooldown = 0.8;
+    this.lightningCooldown = 1.6;
+    this.windCooldown = 1.2;
+    this.earthCooldown = 2.2;
     this.strafeSign = Math.random() < 0.5 ? 1 : -1;
-    this.strafeFlipTimer = 2.2;
-    this.castThinkTimer = 0.7;
+    this.strafeBeatTimer = this.rollStrafeDuration();
+    this.castThinkTimer = 0.9;
+    this.castWindupTimer = 0;
+    this.pendingCastElement = null;
     this.dodgeCheckTimer = 0;
     this.dodgeCooldownGuard = 0;
+    this.dodgeTellTimer = 0;
+    this.pendingDodgeDir.set(0, 0, 0);
+  }
+
+  private rollStrafeDuration(): number {
+    const lo = Math.max(0.6, this.pace.strafeDurationMin);
+    const hi = Math.max(lo, this.pace.strafeDurationMax);
+    return lo + Math.random() * (hi - lo);
   }
 
   decide(
@@ -83,11 +117,7 @@ export class OpponentAI {
     this.earthCooldown = Math.max(0, this.earthCooldown - dt);
     this.dodgeCheckTimer = Math.max(0, this.dodgeCheckTimer - dt);
     this.dodgeCooldownGuard = Math.max(0, this.dodgeCooldownGuard - dt);
-    this.strafeFlipTimer -= dt;
-    if (this.strafeFlipTimer <= 0) {
-      this.strafeSign *= -1;
-      this.strafeFlipTimer = lowHp ? 1.4 + Math.random() * 1.4 : 2.0 + Math.random() * 1.8;
-    }
+    this.strafeBeatTimer -= dt;
 
     this.toPlayer.set(playerPos.x - selfPos.x, 0, playerPos.z - selfPos.z);
     const dist = Math.max(0.01, this.toPlayer.length());
@@ -95,66 +125,110 @@ export class OpponentAI {
     this.perp.set(-this.toPlayer.z * this.strafeSign, 0, this.toPlayer.x * this.strafeSign);
     const faceYaw = Math.atan2(-this.toPlayer.x, -this.toPlayer.z);
 
-    // 1) 偵測來襲技能：依反應時間與閃避機率觸發側向衝刺
     let wantDash = false;
+    let dodgeTellStarted = false;
+    let dodgeTellProgress = 0;
+    let castWindupProgress = 0;
+    let castElement: CombatSkillKind | null = null;
     this.dashDir.set(0, 0, 0);
-    if (dashReady && this.dodgeCheckTimer <= 0 && this.dodgeCooldownGuard <= 0) {
+    this.moveDir.set(0, 0, 0);
+
+    // 1) 若正在閃避預告（下蹲／閃光 0.22 s），預告結束即觸發側向衝刺
+    if (this.dodgeTellTimer > 0) {
+      this.dodgeTellTimer = Math.max(0, this.dodgeTellTimer - dt);
+      dodgeTellProgress = 1 - this.dodgeTellTimer / Math.max(0.05, this.dodgeTellTotal);
+      this.state = 'dodgeTell';
+      if (this.dodgeTellTimer <= 0) {
+        this.dashDir.copy(this.pendingDodgeDir);
+        wantDash = true;
+        this.dodgeCooldownGuard = Math.max(3.0, this.pace.dodgeCooldownSec);
+        this.state = 'dodge';
+      }
+      return {
+        cmd: { moveDir: this.moveDir, faceYaw, wantDash, dashDir: this.dashDir, wantJump: false, holdHover: false },
+        castElement: null, state: this.state, castWindupProgress: 0, dodgeTellProgress, dodgeTellStarted: false,
+      };
+    }
+
+    // 2) 偵測慢速可見來襲技能：機率 ≤ 0.35、每 ≥ 3 s 最多一次、絕不閃避普攻
+    if (dashReady && this.dodgeCheckTimer <= 0 && this.dodgeCooldownGuard <= 0 && this.castWindupTimer <= 0) {
       const threat = this.findIncomingThreat(selfPos, hazards);
       if (threat) {
-        this.dodgeCheckTimer = Math.max(0.12, this.aiTuning.reactionTime);
-        const chance = Math.min(0.92, this.aiTuning.dodgeChance + (lowHp ? 0.1 : 0));
+        this.dodgeCheckTimer = Math.max(0.25, this.aiTuning.reactionTime);
+        const cap = Math.min(0.35, this.pace.dodgeChanceMax);
+        const chance = Math.min(cap, this.aiTuning.dodgeChance);
         if (Math.random() < chance) {
-          // 朝垂直於來襲技能方向（範圍技則朝遠離爆心方向）衝刺，同時避開懸崖並維持至少 2.5 秒閃避間隔
-          const side = this.pickSafeDodgeDir(selfPos, playerPos, threat);
-          this.dashDir.copy(side);
-          wantDash = true;
-          this.dodgeCooldownGuard = 2.5;
-          this.state = 'dodge';
+          this.pendingDodgeDir.copy(this.pickSafeDodgeDir(selfPos, playerPos, threat));
+          this.dodgeTellTotal = Math.max(0.12, this.pace.dodgeTellDuration);
+          this.dodgeTellTimer = this.dodgeTellTotal;
+          this.dodgeCooldownGuard = Math.max(3.0, this.pace.dodgeCooldownSec);
+          dodgeTellStarted = true;
+          this.state = 'dodgeTell';
+          return {
+            cmd: { moveDir: this.moveDir, faceYaw, wantDash: false, dashDir: this.dashDir, wantJump: false, holdHover: false },
+            castElement: null, state: this.state, castWindupProgress: 0, dodgeTellProgress: 0.05, dodgeTellStarted,
+          };
         }
       }
     }
 
-    // 2) 距離與繞圈走位：嚴格維持 12–20 m（殘血時 10–16 m），防止拉開超過 30 m
-    const minDist = lowHp ? 10 : 12;
-    const maxDist = lowHp ? 16 : 20;
-    this.moveDir.set(0, 0, 0);
-    if (dist > maxDist) {
-      // 超出 20 m 時以高權重直接逼近，超過 22 m 且閃避冷卻就緒才前衝縮距
-      this.moveDir.addScaledVector(this.toPlayer, 0.94).addScaledVector(this.perp, 0.28);
-      if (!wantDash && dist > 22 && dashReady && this.dodgeCooldownGuard <= 0 && !this.rayBlocked(selfPos, this.toPlayer, 3.6)) {
-        this.dashDir.copy(this.toPlayer);
-        wantDash = true;
-        this.dodgeCooldownGuard = 2.5;
-        this.state = 'approach';
-      } else if (!wantDash) {
-        this.state = 'approach';
+    // 3) 站定施法前搖（0.4–0.6 s）：停止移動、面向玩家蓄力，結束時真正出招
+    if (this.castWindupTimer > 0) {
+      this.castWindupTimer = Math.max(0, this.castWindupTimer - dt);
+      castWindupProgress = 1 - this.castWindupTimer / Math.max(0.1, this.castWindupTotal);
+      this.state = 'castWindup';
+      if (this.castWindupTimer <= 0 && this.pendingCastElement) {
+        castElement = this.pendingCastElement;
+        this.pendingCastElement = null;
+        this.state = 'cast';
+        this.strafeSign *= -1;
+        this.strafeBeatTimer = this.rollStrafeDuration();
       }
-    } else if (dist < minDist) {
-      this.moveDir.addScaledVector(this.toPlayer, -0.72).addScaledVector(this.perp, 0.68);
-      if (!wantDash) this.state = 'retreat';
-    } else {
-      // 在 12–20 m 區間內繞圈並微調拉向中位距離 16 m，避免慣性飄出界
-      const centerPull = (dist - (minDist + maxDist) * 0.5) * 0.08;
-      this.moveDir.copy(this.perp).addScaledVector(this.toPlayer, centerPull);
-      if (!wantDash) this.state = 'strafe';
+      return {
+        cmd: { moveDir: this.moveDir, faceYaw, wantDash: false, dashDir: this.dashDir, wantJump: false, holdHover: false },
+        castElement, state: this.state, castWindupProgress, dodgeTellProgress: 0, dodgeTellStarted: false,
+      };
     }
 
-    // 3) 簡單 raycast 避障與島嶼邊緣防墜（超出 maxDist 時絕不反向逃離玩家）
+    // 4) 側移與距離控制節拍：維持 11–19 m 走位 1–2 秒後停下來蓄力施法
+    const minDist = lowHp ? 10 : 12;
+    const maxDist = lowHp ? 16 : 20;
+    if (dist > maxDist) {
+      this.moveDir.addScaledVector(this.toPlayer, 0.92).addScaledVector(this.perp, 0.28);
+      this.state = 'approach';
+    } else if (dist < minDist) {
+      this.moveDir.addScaledVector(this.toPlayer, -0.72).addScaledVector(this.perp, 0.68);
+      this.state = 'retreat';
+    } else {
+      const centerPull = (dist - (minDist + maxDist) * 0.5) * 0.08;
+      this.moveDir.copy(this.perp).addScaledVector(this.toPlayer, centerPull);
+      this.state = 'strafe';
+    }
+
     const wantJump = this.applyObstacleAvoidance(selfPos, grounded, dist > maxDist);
 
-    // 4) 有視線＋冷卻／能量足夠就依距離選招施法（大招儲滿優先施放，並於中近距加入風刃旋風）
-    let castElement: CombatSkillKind | null = null;
-    this.castThinkTimer -= dt * this.aiTuning.castFrequency * (lowHp ? 1.32 : 1.0);
-    if (!wantDash && this.castThinkTimer <= 0 && dist <= st.earthRange && this.hasLineOfSight(selfPos, playerPos)) {
-      castElement = ultReady && dist <= 32 ? 'ultimate' : this.tryPickSkill(dist);
-      if (castElement) {
-        this.state = 'cast';
-        this.castThinkTimer = castElement === 'ultimate'
-          ? 2.2
-          : Math.max(0.35, this.aiTuning.reactionTime + 0.55 + Math.random() * 0.55);
+    // 5) 側移節拍結束＋施法冷卻就緒時，進入 0.4–0.6 s 站定前搖（不邊衝邊瞬發）
+    this.castThinkTimer -= dt * this.aiTuning.castFrequency * (lowHp ? 1.15 : 1.0);
+    if (this.strafeBeatTimer <= 0 && this.castThinkTimer <= 0 && dist <= st.earthRange && this.hasLineOfSight(selfPos, playerPos)) {
+      const picked = ultReady && dist <= 32 ? 'ultimate' : this.tryPickSkill(dist);
+      if (picked) {
+        this.pendingCastElement = picked;
+        this.castWindupTotal = Math.max(0.4, Math.min(0.65, this.pace.castPauseDuration));
+        this.castWindupTimer = this.castWindupTotal;
+        this.castThinkTimer = picked === 'ultimate'
+          ? 2.4
+          : Math.max(0.55, this.aiTuning.reactionTime + 0.65 + Math.random() * 0.55);
+        this.moveDir.set(0, 0, 0);
+        this.state = 'castWindup';
+        castWindupProgress = 0.05;
       } else {
-        this.castThinkTimer = 0.25;
+        this.strafeSign *= -1;
+        this.strafeBeatTimer = this.rollStrafeDuration();
+        this.castThinkTimer = 0.35;
       }
+    } else if (this.strafeBeatTimer <= 0) {
+      this.strafeSign *= -1;
+      this.strafeBeatTimer = this.rollStrafeDuration();
     }
 
     return {
@@ -166,8 +240,11 @@ export class OpponentAI {
         wantJump,
         holdHover: !grounded && selfPos.y > 2.2,
       },
-      castElement,
+      castElement: null,
       state: this.state,
+      castWindupProgress,
+      dodgeTellProgress,
+      dodgeTellStarted,
     };
   }
 
@@ -214,18 +291,21 @@ export class OpponentAI {
   }
 
   private findIncomingThreat(selfPos: Vector3, hazards: readonly SkillHazard[]): SkillHazard | null {
+    const detectRange = Math.max(6, this.pace.dodgeDetectRange);
     for (const h of hazards) {
+      // 僅閃避看得見的慢速投射物／範圍預警，高速冰矢與普攻絕不閃避
+      if (SKILL_HAZARD_SPEED[h.kind] > this.pace.dodgeMaxProjectileSpeed) continue;
       const rx = selfPos.x - h.pos.x;
       const rz = selfPos.z - h.pos.z;
-      // 雷龍、隕石與天降光柱為圓形範圍威脅，檢查自身是否處於落點半徑內
       if (h.kind === 'earth' || h.kind === 'lightning' || h.kind === 'ultimate') {
-        if (rx * rx + rz * rz <= (h.radius + 1.4) * (h.radius + 1.4)) return h;
+        if (rx * rx + rz * rz <= (h.radius + 1.2) * (h.radius + 1.2)) return h;
         continue;
       }
       const along = rx * h.dir.x + rz * h.dir.z;
-      if (along < -1.0 || along > Math.min(16, h.remainingRange + 2)) continue;
+      // 必須在可見距離內且朝自己逼近（太近來不及看清也不觸發瞬間反應）
+      if (along < 1.5 || along > Math.min(detectRange, h.remainingRange + 1.5)) continue;
       const perpDist = Math.abs(rx * -h.dir.z + rz * h.dir.x);
-      if (perpDist <= h.radius + 1.3) return h;
+      if (perpDist <= h.radius + 1.1) return h;
     }
     return null;
   }

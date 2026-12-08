@@ -9,11 +9,9 @@ import {
   CHAR_SNAP_GROUND_DIST, configureCharacterController, isInsideMainIslandSurface,
   sampleVisualGroundY,
 } from '../character/CharacterPhysics';
+import type { OpponentPaceTuning } from './OpponentTuning';
 
 const UP = new Vector3(0, 1, 0);
-/** T9a 臨時平衡：對手移動與衝刺速度降至 60%，閃避冷卻至少 2.5 秒 */
-const OPPONENT_SPEED_SCALE = 0.6;
-const MIN_DODGE_COOLDOWN_SEC = 2.5;
 
 export interface OpponentMoveCmd {
   moveDir: Vector3;
@@ -49,7 +47,12 @@ export class OpponentMover {
   private readonly target = new Vector3();
   private readonly q = new Quaternion();
 
-  constructor(private readonly physics: PhysicsWorld, start: Vector3, readonly tuning: MoveTuning) {
+  constructor(
+    private readonly physics: PhysicsWorld,
+    start: Vector3,
+    readonly tuning: MoveTuning,
+    readonly pace: OpponentPaceTuning,
+  ) {
     this.stamina = tuning.staminaMax;
     const R = physics.R;
     this.body = physics.world.createRigidBody(
@@ -74,11 +77,12 @@ export class OpponentMover {
     this.slowTimer = Math.max(0, this.slowTimer - dt);
     if (this.grounded) this.jumpsRemaining = 2;
 
+    const p = this.pace;
     const moving = cmd !== null && cmd.moveDir.lengthSq() > 1e-4;
     if (cmd?.wantDash && !this.dashing && this.dashCooldownTimer <= 0) {
       this.dashing = true;
-      this.dashTimer = m.dashDuration;
-      this.dashCooldownTimer = Math.max(m.dashCooldown, MIN_DODGE_COOLDOWN_SEC);
+      this.dashTimer = Math.min(m.dashDuration, p.dashDuration);
+      this.dashCooldownTimer = Math.max(m.dashCooldown, p.dodgeCooldownSec);
       this.dashDir.copy(cmd.dashDir.lengthSq() > 1e-4 ? cmd.dashDir : cmd.moveDir).normalize();
       this.verticalSpeed = 0;
       this.hovering = false;
@@ -91,26 +95,32 @@ export class OpponentMover {
       this.hovering = false;
     }
 
-    const speedMul = (this.slowTimer > 0 ? 0.45 : 1.0) * OPPONENT_SPEED_SCALE;
+    // 依 OpponentPaceTuning 嚴格限制對手的跑速、懸浮平速與衝刺速度（不作弊瞬移）
+    const slowMul = this.slowTimer > 0 ? 0.52 : 1.0;
+    const runCap = Math.min(m.runSpeed, p.runSpeed) * slowMul;
+    const dashCap = Math.min(m.dashSpeed, p.dashSpeed, 7.0) * slowMul;
+    const hoverCap = Math.min(runCap, p.hoverHorizontalSpeed * slowMul);
     if (this.dashing) {
       this.dashTimer -= dt;
-      this.velocity.copy(this.dashDir).multiplyScalar(m.dashSpeed * speedMul);
+      this.velocity.copy(this.dashDir).multiplyScalar(dashCap);
       this.verticalSpeed = 0;
       if (this.dashTimer <= 0) {
         this.dashing = false;
-        this.velocity.copy(this.dashDir).multiplyScalar(m.runSpeed * speedMul);
+        this.velocity.copy(this.dashDir).multiplyScalar(runCap);
       }
     } else {
-      if (moving && cmd) this.target.copy(cmd.moveDir).multiplyScalar(m.runSpeed * speedMul);
+      const canHover = !this.grounded && Boolean(cmd?.holdHover) && this.verticalSpeed <= 0.5 && this.stamina > 0;
+      this.hovering = canHover;
+      const moveCap = canHover ? hoverCap : runCap;
+      if (moving && cmd) this.target.copy(cmd.moveDir).multiplyScalar(moveCap);
       else this.target.set(0, 0, 0);
-      const rate = this.grounded ? (moving ? m.accel : m.decel) : (moving ? m.airAccel : m.airDecel);
+      const rate = this.grounded ? (moving ? m.accel * 0.55 : m.decel * 0.7) : (moving ? m.airAccel * 0.55 : m.airDecel);
       this.velocity.x = moveTowards(this.velocity.x, this.target.x, rate * dt);
       this.velocity.z = moveTowards(this.velocity.z, this.target.z, rate * dt);
 
-      const canHover = !this.grounded && Boolean(cmd?.holdHover) && this.verticalSpeed <= 0.5 && this.stamina > 0;
-      this.hovering = canHover;
       if (canHover) {
-        this.verticalSpeed = moveTowards(this.verticalSpeed, -m.hoverFallSpeed, m.gravity * 1.8 * dt);
+        const hoverFall = Math.min(m.hoverFallSpeed, p.hoverFallSpeed);
+        this.verticalSpeed = moveTowards(this.verticalSpeed, -hoverFall, m.gravity * 1.8 * dt);
         this.stamina = Math.max(0, this.stamina - m.hoverStaminaDrain * dt);
       } else {
         if (this.grounded && this.verticalSpeed < 0) this.verticalSpeed = -2;

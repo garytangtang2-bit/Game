@@ -1,4 +1,4 @@
-import { Group } from 'three';
+import { type Camera, Group, Mesh, Sphere, Vector3 } from 'three';
 import type { QualityLevel } from '../../render/Quality';
 import createPainterlyGrass, { type PainterlyGrassInstance } from '../../vfx/lib/presets/painterly-grass.js';
 import { DESTRUCTIBLE_FOOTPRINTS } from '../destruction/arenaBuildings';
@@ -22,6 +22,7 @@ interface GrassPatchRuntime {
   readonly inst: PainterlyGrassInstance;
   readonly spec: GrassPatchSpec;
   active: boolean;
+  lastDensity: number;
 }
 
 /** painterly-grass 預設草根分佈半徑（legacyRuntime：root = (seed*2-1) * 1.85） */
@@ -114,11 +115,12 @@ export function buildSeededPatchLayout(seed: number): GrassPatchSpec[] {
     return true;
   };
 
-  // 1) 建築牆腳：每座主島建築外圍取樣（衛星島／橋頭會被島緣規則自動排除）
+  // 1) 建築牆腳：僅置於面向競技場內側的牆腳（避開建築背面鏡頭不可見區域）
   const footprints = [...DESTRUCTIBLE_FOOTPRINTS];
-  for (let tries = 0; tries < 220 && byZone.buildingBase.length < ZONE_TARGETS.buildingBase; tries++) {
+  for (let tries = 0; tries < 260 && byZone.buildingBase.length < ZONE_TARGETS.buildingBase; tries++) {
     const fp = footprints[tries % footprints.length]!;
-    const a = rand() * Math.PI * 2;
+    const inward = Math.atan2(-fp.z, -fp.x);
+    const a = inward + (rand() - 0.5) * Math.PI * 1.05;
     const d = fp.radius * (0.9 + rand() * 0.25) + 0.8;
     tryPlace(fp.x + Math.cos(a) * d, fp.z + Math.sin(a) * d, 'buildingBase', 2.4);
   }
@@ -162,11 +164,17 @@ export function buildSeededPatchLayout(seed: number): GrassPatchSpec[] {
 export class PainterlyGrassField {
   readonly group = new Group();
   private readonly patches: GrassPatchRuntime[] = [];
+  private quality: QualityLevel = 'medium';
+  private readonly tmpCamPos = new Vector3();
+  private readonly tmpCamFwd = new Vector3();
+  private readonly lastCamPos = new Vector3(9999, 9999, 9999);
+  private readonly lastCamFwd = new Vector3();
 
   constructor(seed = 607319, initialQuality: QualityLevel = 'medium') {
     this.group.name = 'painterlyGrassField';
     const layout = buildSeededPatchLayout(seed);
     const rng = createSeededRng(seed ^ 0x51a9);
+    const baseDensity = DENSITY_BY_QUALITY[initialQuality];
 
     for (let i = 0; i < layout.length; i++) {
       const spec = layout[i]!;
@@ -175,16 +183,25 @@ export class PainterlyGrassField {
         size: 0.9 + rng() * 0.16,
         speed: 0.9 + rng() * 0.22,
         detail: 1.0,
-        density: DENSITY_BY_QUALITY[initialQuality],
+        density: baseDensity,
         seed: seed + i * 1973,
       });
       inst.group.position.set(spec.x, spec.y, spec.z);
       inst.group.rotation.y = rng() * Math.PI * 2;
       inst.group.scale.set(spec.scaleXZ, spec.scaleY, spec.scaleXZ);
+      // 補上正確局部包圍球並強制啟用視錐剔除，同時排除草地投射陰影
+      const patchBound = new Sphere(new Vector3(0, 0.45, 0), PRESET_ROOT_RADIUS + 1.25);
+      inst.group.traverse((o) => {
+        if (o instanceof Mesh) {
+          o.geometry.boundingSphere = patchBound.clone();
+          o.frustumCulled = true;
+          o.castShadow = false;
+        }
+      });
       // 跳過 0.6 秒萌芽過渡，開局第一幀草地同白花已完全展開
       inst.update(0.85 + rng() * 0.4);
       this.group.add(inst.group);
-      this.patches.push({ inst, spec, active: true });
+      this.patches.push({ inst, spec, active: true, lastDensity: baseDensity });
     }
     this.applyQuality(initialQuality);
   }
@@ -196,6 +213,7 @@ export class PainterlyGrassField {
 
   /** 依畫質控制啟用片數與單片密度（low 大幅減量） */
   applyQuality(level: QualityLevel): void {
+    this.quality = level;
     const maxPatches = PATCHES_BY_QUALITY[level];
     const density = DENSITY_BY_QUALITY[level];
     for (let i = 0; i < this.patches.length; i++) {
@@ -203,14 +221,49 @@ export class PainterlyGrassField {
       const show = i < maxPatches;
       p.active = show;
       p.inst.group.visible = show;
-      if (show) p.inst.setOptions({ density });
+      if (show && Math.abs(p.lastDensity - density) > 0.01) {
+        p.inst.setOptions({ density });
+        p.lastDensity = density;
+      }
     }
+    this.lastCamPos.set(9999, 9999, 9999);
   }
 
-  update(dt: number): void {
+  /** 依鏡頭視向與距離動態衰減草地密度並剔除鏡頭後方／極遠草叢（近鏡 18 m 內 100% 保留細節） */
+  update(dt: number, camera?: Camera): void {
     const safeDt = Math.min(0.05, Math.max(0, dt));
+    if (camera) {
+      this.tmpCamPos.setFromMatrixPosition(camera.matrixWorld);
+      camera.getWorldDirection(this.tmpCamFwd);
+      const moved = this.tmpCamPos.distanceToSquared(this.lastCamPos) > 0.64
+        || this.tmpCamFwd.dot(this.lastCamFwd) < 0.994;
+      if (moved) {
+        this.lastCamPos.copy(this.tmpCamPos);
+        this.lastCamFwd.copy(this.tmpCamFwd);
+        const baseD = DENSITY_BY_QUALITY[this.quality];
+        const cullDist = this.quality === 'low' ? 28 : this.quality === 'medium' ? 40 : 54;
+        for (const p of this.patches) {
+          if (!p.active) continue;
+          const dx = p.spec.x - this.tmpCamPos.x;
+          const dz = p.spec.z - this.tmpCamPos.z;
+          const dist = Math.hypot(dx, dz);
+          const behind = dist > 6.5 && (dx * this.tmpCamFwd.x + dz * this.tmpCamFwd.z) / dist < -0.28;
+          if (behind || dist > cullDist) {
+            p.inst.group.visible = false;
+            continue;
+          }
+          p.inst.group.visible = true;
+          const distMul = dist <= 18 ? 1.0 : dist <= 29 ? 0.55 : 0.28;
+          const targetD = Math.max(0.15, Math.round(baseD * distMul * 20) / 20);
+          if (Math.abs(p.lastDensity - targetD) >= 0.05) {
+            p.inst.setOptions({ density: targetD });
+            p.lastDensity = targetD;
+          }
+        }
+      }
+    }
     for (const p of this.patches) {
-      if (p.active) p.inst.update(safeDt);
+      if (p.active && p.inst.group.visible) p.inst.update(safeDt);
     }
   }
 

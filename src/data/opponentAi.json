@@ -1,0 +1,17 @@
+{
+  "runSpeed": 3.2,
+  "dashSpeed": 6.6,
+  "dashDuration": 0.24,
+  "hoverFallSpeed": 1.0,
+  "hoverHorizontalSpeed": 2.4,
+  "strafeDurationMin": 1.1,
+  "strafeDurationMax": 2.0,
+  "castPauseDuration": 0.52,
+  "dodgeChanceMax": 0.32,
+  "dodgeCooldownSec": 3.2,
+  "dodgeTellDuration": 0.22,
+  "dodgeMaxProjectileSpeed": 32,
+  "dodgeDetectRange": 15,
+  "reactionTime": 0.4,
+  "castFrequency": 0.9
+}

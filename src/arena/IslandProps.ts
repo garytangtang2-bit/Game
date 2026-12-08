@@ -1,4 +1,4 @@
-import { Group, type Vector3 } from 'three';
+import { type Camera, Group, Vector3 } from 'three';
 import { InstancedBannerPosts } from '../objects/BannerPostProp';
 import { generateIslandPropLayout, type PlacedItem } from '../objects/IslandPropLayout';
 import { InstancedLibraryProp } from '../objects/ObjectLibrary';
@@ -41,9 +41,15 @@ function fillLibraryProp(prop: InstancedLibraryProp, items: readonly PlacedItem[
 export class IslandProps {
   readonly group = new Group();
   private readonly libProps: InstancedLibraryProp[];
+  private readonly rocksProp: InstancedLibraryProp;
   private readonly bushes: InstancedWindBushes;
   private readonly lanterns: InstancedStoneLanterns;
   private readonly banners: InstancedBannerPosts;
+  private quality: QualityLevel = 'medium';
+  private readonly tmpCamPos = new Vector3();
+  private readonly tmpCamFwd = new Vector3();
+  private readonly lastCamPos = new Vector3(9999, 9999, 9999);
+  private readonly lastCamFwd = new Vector3();
 
   constructor(exclusions: readonly PropExclusion[]) {
     this.group.name = 'islandProps';
@@ -66,17 +72,18 @@ export class IslandProps {
       palette: { primary: '#f5c5a8', secondary: '#5c8e3c', accent: '#f6d86e' },
       castShadow: false, receiveShadow: true,
     });
+    // 細小道具（木箱、木桶、柵欄）排除陰影投射以省 shadow map draw calls；大塊岩石保留陰影
     const crates = new InstancedLibraryProp('wooden-crate', {
       palette: { primary: '#9e724d', secondary: '#6d4c38', accent: '#5f5a68' },
-      castShadow: true, receiveShadow: true,
+      castShadow: false, receiveShadow: true,
     });
     const barrels = new InstancedLibraryProp('wooden-barrel', {
       palette: { primary: '#966945', secondary: '#684734', accent: '#55505e' },
-      castShadow: true, receiveShadow: true,
+      castShadow: false, receiveShadow: true,
     });
     const fences = new InstancedLibraryProp('wooden-fence', {
       palette: { primary: '#a47d58', secondary: '#735540', accent: '#6c7666' },
-      castShadow: true, receiveShadow: true,
+      castShadow: false, receiveShadow: true,
     });
 
     fillLibraryProp(rocks, layout.rocks);
@@ -86,6 +93,7 @@ export class IslandProps {
     fillLibraryProp(crates, layout.crates);
     fillLibraryProp(barrels, layout.barrels);
     fillLibraryProp(fences, layout.fences);
+    this.rocksProp = rocks;
     this.libProps = [rocks, trees, grass, flowers, crates, barrels, fences];
 
     this.bushes = new InstancedWindBushes(['#5aa632', '#644838', '#c6cf48']);
@@ -109,11 +117,15 @@ export class IslandProps {
 
   /** 依畫質調整實例顯示比例（低畫質減半道具數，只改 count 不重建） */
   applyQuality(level: QualityLevel): void {
-    const frac = level === 'low' ? 0.45 : level === 'medium' ? 0.85 : 1.0;
+    this.quality = level;
+    const frac = level === 'low' ? 0.42 : level === 'medium' ? 0.85 : 1.0;
     for (const prop of this.libProps) prop.applyVisibleFraction(frac);
+    // 低畫質連大岩石亦停投陰影以節省 shadow pass
+    this.rocksProp.setCastShadow(level !== 'low');
     this.bushes.applyVisibleFraction(frac);
     this.lanterns.applyVisibleFraction(level === 'low' ? 0.5 : 1.0);
     this.banners.applyVisibleFraction(level === 'low' ? 0.5 : 1.0);
+    this.lastCamPos.set(9999, 9999, 9999);
   }
 
   setAtmosphere(sunDir: Vector3, fogColor: string, fogDensity: number): void {
@@ -122,7 +134,35 @@ export class IslandProps {
     this.banners.setAtmosphere(sunDir, fogColor, fogDensity);
   }
 
-  update(dt: number): void {
+  update(dt: number, camera?: Camera): void {
+    if (camera) {
+      this.tmpCamPos.setFromMatrixPosition(camera.matrixWorld);
+      camera.getWorldDirection(this.tmpCamFwd);
+      const moved = this.tmpCamPos.distanceToSquared(this.lastCamPos) > 0.49
+        || this.tmpCamFwd.dot(this.lastCamFwd) < 0.996;
+      if (moved) {
+        this.lastCamPos.copy(this.tmpCamPos);
+        this.lastCamFwd.copy(this.tmpCamFwd);
+        const low = this.quality === 'low';
+        const high = this.quality === 'high';
+        const smallDist = low ? 24 : high ? 62 : 38;
+        const midDist = low ? 32 : high ? 75 : 48;
+        const largeDist = low ? 48 : high ? 95 : 68;
+        for (const prop of this.libProps) {
+          const d = prop.id === 'flower-clump' || prop.id === 'grass-clump'
+            ? smallDist
+            : prop.id === 'wooden-crate' || prop.id === 'wooden-barrel' || prop.id === 'wooden-fence'
+              ? midDist
+              : largeDist;
+          prop.updateCulling(this.tmpCamPos, this.tmpCamFwd, d);
+        }
+        this.bushes.updateCulling(
+          this.tmpCamPos, this.tmpCamFwd,
+          low ? 14 : high ? 40 : 22,
+          low ? 36 : high ? 75 : 52,
+        );
+      }
+    }
     for (const prop of this.libProps) prop.update(dt);
     this.bushes.update(dt);
     this.lanterns.update(dt);

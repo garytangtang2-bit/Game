@@ -1,13 +1,13 @@
 import type { RigidBody } from '@dimforge/rapier3d-compat';
 import {
-  Color, Group, InstancedMesh, Matrix4, Quaternion, Vector3, type BufferGeometry,
+  type Camera, Color, Group, InstancedMesh, Matrix4, Quaternion, Vector3, type BufferGeometry,
 } from 'three';
 import { ObjectPool } from '../../core/ObjectPool';
 import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 import type { QualityLevel } from '../../render/Quality';
 import { sampleIslandHeight } from '../islandGeo';
-import { buildBeveledBrickGeo } from '../ProceduralStoneTex';
+import { buildBeveledBrickGeo, buildSimpleBrickGeo } from '../ProceduralStoneTex';
 import { ArchPartManager } from './ArchPartManager';
 import { buildArenaBuildings } from './arenaBuildings';
 import { CastleDecor } from './CastleDecor';
@@ -19,8 +19,19 @@ import type {
 } from './types';
 export { EXPLOSION_PRESETS, type CollapseEvent, type ExplosionPreset } from './types';
 
+type BrickZone = 'mainNorth' | 'mainSouth' | 'satellites';
+const BRICK_ZONES: readonly BrickZone[] = ['mainNorth', 'mainSouth', 'satellites'];
+
+function zoneForBuilding(buildingId: number): BrickZone {
+  if (buildingId <= 3) return 'mainNorth';
+  if (buildingId <= 5) return 'mainSouth';
+  return 'satellites';
+}
+
 interface BrickRuntime {
   spec: BrickSpec;
+  zone: BrickZone;
+  mesh: InstancedMesh;
   meshIdx: number;
   /** 0 = 靜止，1 = 獨立動態整磚，2 = 已碎裂或淡出回收，3 = 隨倒塌整段傾斜中 */
   state: 0 | 1 | 2 | 3;
@@ -92,8 +103,10 @@ export class DestructionSystem {
   private readonly buildingBricks: number[][] = [];
   private readonly buildingLayerTotals: Map<number, number>[] = [];
   private readonly staticColliders: StaticColliderRuntime[] = [];
-  private readonly meshes: Record<BrickMaterialKind, InstancedMesh>;
+  private readonly zoneMeshes: Record<BrickZone, Record<BrickMaterialKind, InstancedMesh>>;
+  private readonly allBrickMeshes: InstancedMesh[] = [];
   private readonly brickGeo: BufferGeometry;
+  private readonly simpleBrickGeo: BufferGeometry;
   private readonly matSet: DestructionMaterialSet;
   private readonly shardPool: FractureShardPool;
   private readonly archParts: ArchPartManager;
@@ -102,7 +115,7 @@ export class DestructionSystem {
   private readonly debrisPool: ObjectPool<DebrisRecord>;
   private readonly activeDebris: DebrisRecord[] = [];
   private readonly collapseChunks: CollapseChunk[] = [];
-  private readonly dirtyMeshes = new Set<BrickMaterialKind>();
+  private readonly dirtyMeshes = new Set<InstancedMesh>();
   private quality: QualityLevel = 'medium';
 
   private readonly tmpMat = new Matrix4();
@@ -121,33 +134,58 @@ export class DestructionSystem {
     this.group.name = 'destructionSystem';
     this.buildings = buildArenaBuildings();
     this.brickGeo = buildBeveledBrickGeo();
+    this.simpleBrickGeo = buildSimpleBrickGeo();
     this.matSet = createDestructionMaterials();
     this.shardPool = new FractureShardPool(this.physics, this.matSet);
     this.archParts = new ArchPartManager(this.physics, this.buildings, this.matSet, this.shardPool, this.particles);
 
-    const counts: Record<BrickMaterialKind, number> = { stone: 0, moss: 0, trim: 0 };
+    const counts: Record<BrickZone, Record<BrickMaterialKind, number>> = {
+      mainNorth: { stone: 0, moss: 0, trim: 0 },
+      mainSouth: { stone: 0, moss: 0, trim: 0 },
+      satellites: { stone: 0, moss: 0, trim: 0 },
+    };
+    const pendingBricks: { spec: BrickSpec; zone: BrickZone; meshIdx: number }[] = [];
     for (const b of this.buildings) {
       this.buildingNames.set(b.id, b.name);
       this.buildingBricks[b.id] = [];
       const layerTotals = new Map<number, number>();
       this.buildingLayerTotals[b.id] = layerTotals;
+      const zone = zoneForBuilding(b.id);
       for (const spec of b.bricks) {
-        const brickIndex = this.bricks.length;
-        this.bricks.push({ spec, meshIdx: counts[spec.material]++, state: 0 });
+        const brickIndex = pendingBricks.length;
+        pendingBricks.push({ spec, zone, meshIdx: counts[zone][spec.material]++ });
         this.buildingBricks[b.id]!.push(brickIndex);
         layerTotals.set(spec.layer, (layerTotals.get(spec.layer) ?? 0) + 1);
       }
     }
 
-    this.meshes = {
-      stone: this.createBrickMesh('stone', counts.stone),
-      moss: this.createBrickMesh('moss', counts.moss),
-      trim: this.createBrickMesh('trim', counts.trim),
+    const makeZone = (zone: BrickZone): Record<BrickMaterialKind, InstancedMesh> => ({
+      stone: this.createBrickMesh(zone, 'stone', counts[zone].stone),
+      moss: this.createBrickMesh(zone, 'moss', counts[zone].moss),
+      trim: this.createBrickMesh(zone, 'trim', counts[zone].trim),
+    });
+    this.zoneMeshes = {
+      mainNorth: makeZone('mainNorth'),
+      mainSouth: makeZone('mainSouth'),
+      satellites: makeZone('satellites'),
     };
-    this.group.add(
-      this.meshes.stone, this.meshes.moss, this.meshes.trim,
-      this.archParts.group, this.shardPool.group,
-    );
+    for (const z of BRICK_ZONES) {
+      for (const k of MAT_KINDS) {
+        const m = this.zoneMeshes[z][k];
+        this.allBrickMeshes.push(m);
+        this.group.add(m);
+      }
+    }
+    for (const pb of pendingBricks) {
+      this.bricks.push({
+        spec: pb.spec,
+        zone: pb.zone,
+        mesh: this.zoneMeshes[pb.zone][pb.spec.material],
+        meshIdx: pb.meshIdx,
+        state: 0,
+      });
+    }
+    this.group.add(this.archParts.group, this.shardPool.group);
 
     const allBanners = this.buildings.flatMap((b) => b.banners);
     const allWaterfalls = this.buildings.flatMap((b) => b.waterfalls);
@@ -170,19 +208,32 @@ export class DestructionSystem {
     this.rebuildAllStatic();
   }
 
-  /** 依畫質動態調整預切割碎片數、陰影與塵雲粒子密度（低畫質更省資源） */
+  /** 依畫質動態調整磚塊倒角 LOD、建築小裝飾、碎片陰影與塵雲粒子密度 */
   setQuality(level: QualityLevel): void {
     this.quality = level;
     this.particles.setQuality(level);
-    this.shardPool.setShadowsEnabled(level !== 'low');
+    // 僅高畫質對碎片開陰影；中／低畫質排除細碎片陰影投射
+    this.shardPool.setShadowsEnabled(level === 'high');
+    this.archParts.setQuality(level);
+    // 中畫質：主島近景建築保持完整 44 面倒角磚、遠距拱橋與衛星島改用 12 面精簡磚（省 73%）
+    const mainGeo = level === 'low' ? this.simpleBrickGeo : this.brickGeo;
+    const satGeo = level === 'high' ? this.brickGeo : this.simpleBrickGeo;
+    for (const k of MAT_KINDS) {
+      this.zoneMeshes.mainNorth[k].geometry = mainGeo;
+      this.zoneMeshes.mainSouth[k].geometry = mainGeo;
+      this.zoneMeshes.satellites[k].geometry = satGeo;
+    }
   }
 
-  private createBrickMesh(kind: BrickMaterialKind, count: number): InstancedMesh {
-    const mesh = new InstancedMesh(this.brickGeo, this.matSet.bricks[kind], Math.max(1, count));
+  private createBrickMesh(zone: BrickZone, kind: BrickMaterialKind, count: number): InstancedMesh {
+    const geo = zone === 'satellites' ? this.simpleBrickGeo : this.brickGeo;
+    const mesh = new InstancedMesh(geo, this.matSet.bricks[kind], Math.max(1, count));
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    mesh.name = `bricks_${kind}`;
+    mesh.count = count;
+    mesh.visible = count > 0;
+    mesh.frustumCulled = true;
+    mesh.name = `bricks_${zone}_${kind}`;
     return mesh;
   }
 
@@ -196,13 +247,17 @@ export class DestructionSystem {
       this.tmpQuat.setFromAxisAngle(this.upAxis, s.yaw);
       this.tmpScale.set(s.sx, s.sy, s.sz);
       this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
-      const mesh = this.meshes[s.material];
-      mesh.setMatrixAt(br.meshIdx, this.tmpMat);
-      mesh.setColorAt(br.meshIdx, col.setHex(s.color));
+      br.mesh.setMatrixAt(br.meshIdx, this.tmpMat);
+      br.mesh.setColorAt(br.meshIdx, col.setHex(s.color));
     }
-    for (const k of MAT_KINDS) {
-      this.meshes[k].instanceMatrix.needsUpdate = true;
-      if (this.meshes[k].instanceColor) this.meshes[k].instanceColor.needsUpdate = true;
+    for (const m of this.allBrickMeshes) {
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      if (m.count > 0) {
+        m.computeBoundingSphere();
+        // 外擴 14 m 以涵蓋飛散動態碎磚，同時維持空間分區視錐剔除
+        if (m.boundingSphere) m.boundingSphere.radius += 14;
+      }
     }
 
     for (const sc of this.staticColliders) {
@@ -712,8 +767,8 @@ export class DestructionSystem {
         this.clampDebrisVelocity(this.tmpVec);
         if (spawned % 2 === 0) {
           br.state = 2;
-          this.meshes[s.material].setMatrixAt(br.meshIdx, this.zeroMat);
-          this.dirtyMeshes.add(s.material);
+          br.mesh.setMatrixAt(br.meshIdx, this.zeroMat);
+          this.dirtyMeshes.add(br.mesh);
           this.shardPool.spawnStoneShatter(wx, wy, wz, s.yaw, s.sx, s.sy, s.sz, s.color, this.tmpVec, 'chunk', isLow ? 2 : 3);
         } else {
           br.state = 0;
@@ -722,8 +777,8 @@ export class DestructionSystem {
         spawned++;
       } else {
         br.state = 2;
-        this.meshes[s.material].setMatrixAt(br.meshIdx, this.zeroMat);
-        this.dirtyMeshes.add(s.material);
+        br.mesh.setMatrixAt(br.meshIdx, this.zeroMat);
+        this.dirtyMeshes.add(br.mesh);
       }
     }
 
@@ -752,8 +807,8 @@ export class DestructionSystem {
     if (br.state !== 0) return 0;
     br.state = 2;
     const s = br.spec;
-    this.meshes[s.material].setMatrixAt(br.meshIdx, this.zeroMat);
-    this.dirtyMeshes.add(s.material);
+    br.mesh.setMatrixAt(br.meshIdx, this.zeroMat);
+    this.dirtyMeshes.add(br.mesh);
     const spawned = this.shardPool.spawnStoneShatter(s.x, s.y, s.z, s.yaw, s.sx, s.sy, s.sz, s.color, velocity, pattern, maxCount);
     this.enforceDebrisLimit();
     return spawned;
@@ -900,7 +955,7 @@ export class DestructionSystem {
   }
 
   /** 每幀更新：同步傾斜倒塌整段、兩段式落地碎裂、預切割碎片、尖頂與粒子 */
-  update(dt: number): void {
+  update(dt: number, _camera?: Camera): void {
     const fadeDelay = Math.max(1.5, this.tuning.fadeDelay);
     const isLow = this.quality === 'low';
     this.matSet.update(dt);
@@ -935,8 +990,8 @@ export class DestructionSystem {
       for (const mb of ch.bricks) {
         const br = this.bricks[mb.brickIndex]!;
         this.tmpMat.multiplyMatrices(this.tmpChunkMat, mb.localMat);
-        this.meshes[br.spec.material].setMatrixAt(br.meshIdx, this.tmpMat);
-        this.dirtyMeshes.add(br.spec.material);
+        br.mesh.setMatrixAt(br.meshIdx, this.tmpMat);
+        this.dirtyMeshes.add(br.mesh);
       }
       for (const mp of ch.parts) {
         this.tmpMat.multiplyMatrices(this.tmpChunkMat, mp.localMat);
@@ -995,23 +1050,23 @@ export class DestructionSystem {
       this.tmpQuat.set(r.x, r.y, r.z, r.w);
       this.tmpScale.set(s.sx * scaleMul, s.sy * scaleMul, s.sz * scaleMul);
       this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
-      this.meshes[s.material].setMatrixAt(br.meshIdx, this.tmpMat);
-      this.dirtyMeshes.add(s.material);
+      br.mesh.setMatrixAt(br.meshIdx, this.tmpMat);
+      this.dirtyMeshes.add(br.mesh);
     }
 
     // 3) 更新預切割碎片與建築細節部件（尖頂墜地碎裂）
     this.shardPool.update(dt, fadeDelay, (x, y, z, sc) => this.particles.spawnImpactPuff(x, y, z, sc));
     this.archParts.update(dt, fadeDelay, isLow, this.onCollapse);
 
-    for (const k of this.dirtyMeshes) this.meshes[k].instanceMatrix.needsUpdate = true;
+    for (const m of this.dirtyMeshes) m.instanceMatrix.needsUpdate = true;
     this.dirtyMeshes.clear();
   }
 
   private recycleDebrisAt(activeIdx: number, br: BrickRuntime, rec: DebrisRecord): void {
     if (rec.body) { this.physics.world.removeRigidBody(rec.body); rec.body = null; }
     br.state = 2;
-    this.meshes[br.spec.material].setMatrixAt(br.meshIdx, this.zeroMat);
-    this.dirtyMeshes.add(br.spec.material);
+    br.mesh.setMatrixAt(br.meshIdx, this.zeroMat);
+    this.dirtyMeshes.add(br.mesh);
     this.activeDebris.splice(activeIdx, 1);
     this.debrisPool.release(rec);
   }

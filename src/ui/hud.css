@@ -398,3 +398,141 @@
 }
 .match-result-title.win { color: #ffe082; text-shadow: 0 0 24px rgba(255, 178, 56, 0.72); }
 .match-result-title.lose { color: #d39bff; text-shadow: 0 0 24px rgba(176, 84, 255, 0.72); }
+
+
+/* ───────── T9g 敵人頭頂標記、離屏箭頭與命中準星回饋 ───────── */
+.enemy-marker-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 12;
+  transition: opacity 0.2s var(--ease-out);
+}
+.enemy-marker-layer.hidden { opacity: 0; }
+
+.enemy-overhead {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  opacity: 0;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.9));
+}
+.enemy-overhead-name {
+  font-size: clamp(11px, 0.95vw, 14px);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #f9eaff;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.95), 0 0 8px rgba(176, 86, 255, 0.72);
+  white-space: nowrap;
+}
+.enemy-overhead-hp {
+  width: clamp(78px, 7vw, 114px);
+  height: 7px;
+  background: rgba(14, 11, 22, 0.9);
+  border: 1.5px solid #d4c096;
+  border-radius: 2px;
+  overflow: hidden;
+  box-shadow: 0 0 8px rgba(176, 86, 255, 0.45);
+}
+.enemy-overhead-hp-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #8b2ff0 0%, #c854ff 62%, #ff98f0 100%);
+  transition: transform 0.12s var(--ease-out);
+}
+.enemy-overhead-chevron {
+  width: 0;
+  height: 0;
+  margin-top: 1px;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 8px solid #f08cff;
+  filter: drop-shadow(0 0 5px rgba(212, 92, 255, 0.9));
+}
+
+.enemy-offscreen {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.enemy-offscreen-arrow {
+  width: 0;
+  height: 0;
+  border-left: 9px solid transparent;
+  border-right: 9px solid transparent;
+  border-bottom: 16px solid #e06cff;
+  filter: drop-shadow(0 0 6px rgba(190, 74, 255, 0.95)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.85));
+}
+.enemy-offscreen-dist {
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #fff3d6;
+  background: rgba(16, 12, 26, 0.86);
+  border: 1px solid #c9b99c;
+  border-radius: 4px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+}
+
+.hud-crosshair.enemy {
+  border-color: #ff3842;
+  box-shadow: 0 0 10px rgba(255, 42, 54, 0.9);
+  transform: translate(-50%, -50%) scale(1.26);
+}
+.hud-crosshair.enemy::after {
+  background: #ff424c;
+  box-shadow: 0 0 6px rgba(255, 50, 60, 0.95);
+}
+
+.hud-hitmarker {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%) scale(0.7);
+  opacity: 0;
+  pointer-events: none;
+}
+.hud-hitmarker::before,
+.hud-hitmarker::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #fff4cc 0%, #fff4cc 34%, transparent 34%, transparent 66%, #fff4cc 66%, #fff4cc 100%);
+  box-shadow: 0 0 6px rgba(255, 198, 92, 0.95);
+}
+.hud-hitmarker::before { transform: translate(-50%, -50%) rotate(45deg); }
+.hud-hitmarker::after { transform: translate(-50%, -50%) rotate(-45deg); }
+.hud-hitmarker.active {
+  animation: hudHitMarkerPop 0.2s var(--ease-out) forwards;
+}
+.hud-hitmarker.skill::before,
+.hud-hitmarker.skill::after {
+  background: linear-gradient(90deg, #ff5646 0%, #ffd26a 34%, transparent 34%, transparent 66%, #ffd26a 66%, #ff5646 100%);
+  box-shadow: 0 0 8px rgba(255, 76, 60, 0.95);
+}
+@keyframes hudHitMarkerPop {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(0.75); }
+  35% { opacity: 1; transform: translate(-50%, -50%) scale(1.18); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.0); }
+}

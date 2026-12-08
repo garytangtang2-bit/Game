@@ -2,6 +2,7 @@ import type { RigidBody } from '@dimforge/rapier3d-compat';
 import { Color, Group, InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three';
 import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
+import type { QualityLevel } from '../../render/Quality';
 import { sampleIslandHeight } from '../islandGeo';
 import { getArchPartGeometries } from './ArchGeometries';
 import type { DebrisParticles } from './DebrisParticles';
@@ -76,9 +77,12 @@ export class ArchPartManager {
 
     const makeMesh = (kind: ArchPartKind): InstancedMesh => {
       const m = new InstancedMesh(geos[kind], materials.archParts[kind], Math.max(1, counts[kind]));
-      m.castShadow = kind !== 'windowDark' && kind !== 'windowGlow' && kind !== 'ivyStrand';
+      // 僅大型結構部件（尖頂、拱框、木門）投射陰影；細小裝飾件免入陰影貼圖省效能
+      m.castShadow = kind === 'roofCone' || kind === 'roofOct' || kind === 'archFrame' || kind === 'woodGate';
       m.receiveShadow = true;
-      m.frustumCulled = false;
+      m.count = counts[kind];
+      m.visible = counts[kind] > 0;
+      m.frustumCulled = true;
       m.name = `arch_${kind}`;
       if (counts[kind] === 0) m.setMatrixAt(0, this.zeroMat);
       return m;
@@ -124,9 +128,25 @@ export class ArchPartManager {
       m.setColorAt(p.meshIdx, col.setHex(s.color));
     }
     for (const k of PART_KINDS) {
-      this.meshes[k].instanceMatrix.needsUpdate = true;
-      if (this.meshes[k].instanceColor) this.meshes[k].instanceColor.needsUpdate = true;
+      const m = this.meshes[k];
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      if (m.count > 0) {
+        m.computeBoundingSphere();
+        if (m.boundingSphere) m.boundingSphere.radius += 14;
+      }
     }
+  }
+
+  /** 依畫質控制遠距／細小建築裝飾可見性（低畫質停用細部飾件，中畫質維持主島完整細節） */
+  setQuality(level: QualityLevel): void {
+    const low = level === 'low';
+    const tinyKinds: readonly ArchPartKind[] = ['ironBracket', 'ivyStrand', 'roofFinial'];
+    for (const k of tinyKinds) {
+      const m = this.meshes[k];
+      m.visible = !low && m.count > 0;
+    }
+    this.meshes.stoneDetail.visible = !low && this.meshes.stoneDetail.count > 0;
   }
 
   /** 供倒塌整段（CollapseChunk）直接寫入部件傾斜變換 */

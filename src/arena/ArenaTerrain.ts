@@ -1,4 +1,4 @@
-import { type BufferGeometry, Group, Mesh, type Vector3 } from 'three';
+import { type BufferGeometry, type Camera, Group, Mesh, type Vector3 } from 'three';
 import { createIslandRockMaterials, type IslandRockMaterialBundle } from '../objects/IslandRockMaterial';
 import { CollisionGroups } from '../physics/Groups';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
@@ -51,11 +51,13 @@ export class ArenaTerrain {
 
     const topMesh = new Mesh(topGeometry, this.rockMaterials.topMaterial);
     topMesh.receiveShadow = true;
-    topMesh.castShadow = true;
+    // 主島頂面只接收陰影，毋須向自身投射陰影（省 16k 陰影三角形）
+    topMesh.castShadow = false;
     topMesh.name = 'islandTop';
 
     const underMesh = new Mesh(undersideGeometry, this.rockMaterials.cliffMaterial);
-    underMesh.castShadow = true;
+    // 浮空島底部懸崖位於地表之下，對競技場無可見陰影貢獻（省 ~36k 陰影三角形）
+    underMesh.castShadow = false;
     underMesh.receiveShadow = true;
     underMesh.name = 'islandUnderside';
     this.underMesh = underMesh;
@@ -121,9 +123,9 @@ export class ArenaTerrain {
     this.distant.setAtmosphere(sunDir, fogColor, fogDensity);
   }
 
-  update(dt: number, elapsed: number): void {
+  update(dt: number, elapsed: number, camera?: Camera): void {
     this.rockMaterials.update(elapsed);
-    this.props.update(dt);
+    this.props.update(dt, camera);
     this.distant.update(dt, elapsed);
   }
 

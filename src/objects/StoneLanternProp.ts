@@ -119,7 +119,7 @@ export class InstancedStoneLanterns {
     const n = this.matrices.length;
     const stone = new InstancedMesh(this.stoneGeo, this.stoneMat, Math.max(1, n));
     const flame = new InstancedMesh(this.flameGeo, this.flameMat, Math.max(1, n));
-    stone.castShadow = true; stone.receiveShadow = true;
+    stone.castShadow = false; stone.receiveShadow = true;
     flame.castShadow = false; flame.receiveShadow = false;
     for (let i = 0; i < n; i++) {
       stone.setMatrixAt(i, this.matrices[i]!);

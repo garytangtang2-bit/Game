@@ -75,6 +75,7 @@ export class FireTornadoSkill implements SkillEffect {
       color: '#ff6a1a',
       size: 1.05,
       speed: 1.35,
+      isOpponent: ctx.casterId === 'opponent',
     });
   }
 
@@ -151,15 +152,18 @@ export class FireTornadoSkill implements SkillEffect {
     inst.vfx = null;
     if (!ctx) return;
 
+    const isOpponent = ctx.casterId === 'opponent';
     this.vfx.spawn('presets/fire-explosion', {
       position: hitPos,
       color: '#ff5c26',
       size: 1.35,
+      isOpponent,
     });
     this.vfx.spawn('presets/billowing-airburst', {
       position: hitPos,
       color: '#ff7a24',
       size: 1.25,
+      isOpponent,
     });
 
     const med = EXPLOSION_PRESETS.medium;

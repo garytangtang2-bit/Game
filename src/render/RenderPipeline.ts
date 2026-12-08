@@ -140,7 +140,9 @@ export class RenderPipeline {
       c.color = new Color(0.28, 0.26, 0.56);
       c.gammaCorrection = false;
       c.halfRes = q.ssao === 'half';
-      ao.setQualityMode(q.ssao === 'half' ? 'Medium' : 'High');
+      // 顯式關閉 transparencyAware：避免 N8AO 每幀遍歷全場景並額外二次重繪所有透明特效與瀑布
+      c.transparencyAware = false;
+      ao.setQualityMode(q.ssao === 'half' ? 'Low' : 'High');
       this.composer.addPass(ao);
       this.aoPass = ao;
     }
@@ -187,6 +189,7 @@ export class RenderPipeline {
         luminanceSmoothing: 0.3,
         radius: b?.radius ?? 0.65,
         levels: q.bloomLevels,
+        resolutionScale: this.level === 'high' ? 1.0 : 0.5,
       });
       this.bloomEffect = bloom;
       grade.push(bloom);

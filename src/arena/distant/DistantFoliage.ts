@@ -163,6 +163,7 @@ function buildPineGeometry(placements: readonly DistantTreePlacement[]): {
   geometry.setAttribute('plantRoot', new BufferAttribute(new Float32Array(root), 2));
   geometry.setAttribute('aBob', new BufferAttribute(new Float32Array(bob), 2));
   geometry.computeBoundingSphere();
+  if (geometry.boundingSphere) geometry.boundingSphere.radius += 2.0;
 
   return { geometry, vertexCounts: { low: lowEnd, medium: medEnd, high: highEnd } };
 }
@@ -299,7 +300,8 @@ export function createDistantFoliage(
 
   const mesh = new Mesh(geometry, material);
   mesh.name = 'distantPainterlyPines';
-  mesh.frustumCulled = false;
+  mesh.castShadow = false;
+  mesh.frustumCulled = true;
 
   const applyQuality = (level: QualityLevel): void => {
     geometry.setDrawRange(0, vertexCounts[level]);
