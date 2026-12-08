@@ -36,6 +36,13 @@ HAIR_DARK_SRGB = np.array([0.032, 0.024, 0.020], dtype=np.float32)
 HAIR_MID_SRGB = np.array([0.068, 0.050, 0.040], dtype=np.float32)
 HAIR_HIGH_SRGB = np.array([0.115, 0.082, 0.064], dtype=np.float32)
 
+# 紅髮帶顏色：朱紅 sRGB (196, 58, 42) → 線性 RGB（預覽與遊戲材質共用，避免偏粉紅）
+RIBBON_SRGB: tuple[int, int, int] = (196, 58, 42)
+RIBBON_LINEAR: tuple[float, float, float] = tuple(
+    round((c / 255.0) / 12.92 if (c / 255.0) <= 0.04045 else (((c / 255.0) + 0.055) / 1.055) ** 2.4, 4)
+    for c in RIBBON_SRGB
+)  # (0.552, 0.0423, 0.0232)
+
 
 def _smoothstep(a: float, b: float, x: np.ndarray | float) -> np.ndarray | float:
     t = np.clip((x - a) / (b - a + 1e-12), 0.0, 1.0)
@@ -268,6 +275,10 @@ class HeadMetrics:
     shoulder_half_x: float     # 肩半寬
     chest_y: float             # 鎖骨／上胸前表面 y
     back_y: float              # 上背後表面 y
+    pelvis_z: float            # 臀部骨盆高度（供後髮尾相對定位）
+    waist_z: float             # 腰部高度（spine_01）
+    underbust_z: float         # 胸下高度（供鬢髮尾相對定位）
+    scapula_z: float           # 肩胛高度（供紅髮帶尾相對定位）
     bun_base: np.ndarray       # 高髻底部貼頭位置
     bun_center: np.ndarray     # 高髻幾何中心
     bun_top_z: float           # 高髻目標頂端高度（高過頭頂 6–10 cm）
@@ -408,6 +419,22 @@ def measure_head(body: bpy.types.Object, arm: bpy.types.Object, info: dict) -> H
     chest_y = float(torso_band[:, 1].min()) if len(torso_band) else cranium_front_y - 0.02
     back_y = float(torso_band[:, 1].max()) if len(torso_band) else cranium_back_y + 0.02
 
+    # 軀幹關鍵高度（全部取自骨架與身體網格，確保身高改變時髮尾與髮帶不錯位）
+    pelvis_z = float(bones['pelvis'].head_local[2])
+    waist_z = float(bones['spine_01'].head_local[2]) if 'spine_01' in bones else (pelvis_z + 0.12)
+    sp2_z = float(bones['spine_02'].head_local[2]) if 'spine_02' in bones else (waist_z + 0.12)
+    sp3_z = float(bones['spine_03'].head_local[2]) if 'spine_03' in bones else (shoulder_z - 0.13)
+    # 胸下高度：由實際前胸最前點（胸尖）往下推 3.2 cm；若無命中則以 spine_02/spine_03 內插
+    bust_band = V[(V[:, 2] > waist_z + 0.04) & (V[:, 2] < shoulder_z - 0.04)
+                  & (np.abs(V[:, 0]) > 0.03) & (np.abs(V[:, 0]) < 0.13)]
+    if len(bust_band):
+        bust_apex_z = float(bust_band[int(np.argmin(bust_band[:, 1])), 2])
+        underbust_z = bust_apex_z - 0.032 * max((shoulder_z - pelvis_z) / 0.48, 0.5)
+    else:
+        underbust_z = sp2_z + 0.55 * (sp3_z - sp2_z)
+    # 肩胛高度：取 spine_03 與肩頂的中點（對應真實肩胛骨位置）
+    scapula_z = 0.5 * (sp3_z + shoulder_z)
+
     # 高髻定位：頭頂略偏後，頂端高過頭頂約 8.2 cm（目標 6–10 cm）
     bun_top_z = head_top_z + 0.082
     bun_y = cranium_cy + 0.026
@@ -436,6 +463,10 @@ def measure_head(body: bpy.types.Object, arm: bpy.types.Object, info: dict) -> H
         shoulder_half_x=shoulder_half_x,
         chest_y=chest_y,
         back_y=back_y,
+        pelvis_z=pelvis_z,
+        waist_z=waist_z,
+        underbust_z=underbust_z,
+        scapula_z=scapula_z,
         bun_base=bun_base,
         bun_center=bun_center,
         bun_top_z=bun_top_z,
@@ -720,16 +751,20 @@ def _add_updo_and_bun(builder: CardMeshBuilder, m: HeadMetrics, rng: np.random.G
             n_sw = 11
             for j in range(n_sw):
                 u_j = j / max(n_sw - 1, 1)  # 0 = 最前額頂中分處 → 1 = 頭頂偏後靠髻前
-                # 根部沿頭頂正中分線排開（從前額頂向高髻前緣延伸），微埋入頂髮不見硬起邊
-                # 靠前段（u_j 小）向左右低弧包過額角與耳上；靠後段（u_j 大）較直接斜梳過頭側進高髻
-                y_part = (m.cranium_front_y + 0.014) * (1.0 - u_j) + (m.bun_base[1] - 0.018) * u_j
-                hit_top, _, _, _ = m.bvh.ray_cast(Vector((sign * 0.004, y_part, m.head_top_z + 0.25)), Vector((0.0, 0.0, -1.0)), 0.40)
+                # 根部沿頭頂正中分線排開：內層微跨中線交疊封實底部、外層貼中線留 1–2 mm 細分界線，
+                # 並隨 u_j 向高髻方向順勢抬起，避免中分處下陷成深色三角缺口
+                y_part = (m.cranium_front_y + 0.014) * (1.0 - u_j) + (m.bun_base[1] - 0.014) * u_j
+                hit_top, _, _, _ = m.bvh.ray_cast(Vector((sign * 0.002, y_part, m.head_top_z + 0.25)), Vector((0.0, 0.0, -1.0)), 0.40)
                 z_part = float(hit_top.z) if hit_top is not None else (part_front_z + 0.025 * u_j)
-                # 最前 2 片根部略向前落於額頂正中（柔和自然髮旋起點），避免額正中禿空
-                if u_j < 0.22:
-                    p0, _ = m.surface_at_angle_z(sign * (0.04 + 0.06 * u_j), part_front_z - 0.002 + 0.018 * u_j, offset=-0.001 + 0.002 * l_idx)
+                # 根部高度由前額頂的 4–6 mm 平滑銜接至靠髻處的 11–15 mm，與兩側蓬鬆頭頂齊平不凹陷
+                root_off = 0.004 + 0.008 * u_j + 0.003 * l_idx
+                if u_j < 0.20:
+                    x_th = sign * (0.015 + 0.035 * u_j) if l_idx == 1 else -sign * 0.012
+                    p0, _ = m.surface_at_angle_z(x_th, part_front_z - 0.001 + 0.018 * u_j, offset=root_off)
                 else:
-                    p0 = np.array([sign * (0.003 + 0.004 * l_idx), y_part, z_part - 0.001 + 0.002 * l_idx], dtype=np.float64)
+                    # 內層微越過中線 2 mm 封底，外層貼於 ±1.5 mm 形成自然幼細中分線
+                    x_root = (-sign * 0.0020) if l_idx == 0 else (sign * 0.0015)
+                    p0 = np.array([x_root, y_part, z_part + root_off], dtype=np.float64)
 
                 # 中繼導引點 1（額角／太陽穴蓬鬆外弧）：u_j=0 最貼額角外彎，u_j 漸大依次往上移過太陽穴
                 th_m1 = sign * (0.78 + 0.42 * u_j)
@@ -766,8 +801,8 @@ def _add_updo_and_bun(builder: CardMeshBuilder, m: HeadMetrics, rng: np.random.G
                     omt = 1.0 - t
                     raw = (omt ** 3) * p0 + 3.0 * (omt ** 2) * t * p1 + 3.0 * omt * (t ** 2) * p2 + (t ** 3) * p3
                     d_vec = raw - m.cranium_center
-                    # 順頭顱弧度平滑外撐，根部與收髻處柔順貼近、中段太陽穴與耳上飽滿蓬起
-                    arch_off = 0.002 + (side_puff + 0.004) * math.sin(math.pi * (t ** 0.78))
+                    # 順頭顱弧度平滑外撐，根部與中分線齊平、無下陷槽，中段太陽穴與耳上飽滿蓬起
+                    arch_off = root_off + max(0.0, side_puff + 0.003 - root_off) * math.sin(math.pi * (t ** 0.72))
                     ps, ns = m.surface_from_center(d_vec, offset=arch_off)
                     # 在中段保留外包耳朵的 X 寬度，尾段平滑收進 p3
                     blend_raw = 0.45 * math.sin(math.pi * t)
@@ -780,7 +815,7 @@ def _add_updo_and_bun(builder: CardMeshBuilder, m: HeadMetrics, rng: np.random.G
                     nrms[k] = ns
 
                 w_base = (0.038 + 0.006 * (1.0 - u_j)) * w_mul * rng.uniform(0.94, 1.06)
-                widths = w_base * (0.65 + 0.38 * np.sin(math.pi * (ts ** 0.75)) - 0.36 * (ts ** 1.7))
+                widths = w_base * (0.72 + 0.34 * np.sin(math.pi * (ts ** 0.75)) - 0.36 * (ts ** 1.7))
                 builder.add_card(
                     pts, widths, nrms,
                     u_range=u_strip,
@@ -790,29 +825,28 @@ def _add_updo_and_bun(builder: CardMeshBuilder, m: HeadMetrics, rng: np.random.G
                     flip_u=(sign < 0.0) ^ bool(j % 2),
                 )
 
-    # (b) 頭頂中分底襯覆蓋層（8 片由中分額頂起點順梳至高髻前，徹底封住中分三角點，同時不造額頭橫邊）
-    z_part_apex = m.hairline_z(0.0) - 0.002
-    for idx, x_off in enumerate((-0.018, -0.011, -0.005, -0.001, +0.001, +0.005, +0.011, +0.018)):
+    # (b) 頭頂中分密實底襯（8 片緊貼中線左右並與頭頂齊高，徹底封住中分幼線底層，不形成凹陷暗三角）
+    z_part_apex = m.hairline_z(0.0) - 0.001
+    for idx, x_off in enumerate((-0.011, -0.007, -0.0035, -0.001, +0.001, +0.0035, +0.007, +0.011)):
         n_seg = 12
         ts = np.linspace(0.0, 1.0, n_seg)
         pts = np.zeros((n_seg, 3), dtype=np.float64)
         nrms = np.zeros((n_seg, 3), dtype=np.float64)
-        # 起點精準落在額頂中分頂點（往兩側微上移呈柔和弧形，絕不排成水平橫線）
         th0 = x_off / max(m.cranium_rx, 0.06)
-        p_start, _ = m.surface_at_angle_z(th0, z_part_apex + abs(x_off) * 0.35, offset=0.0025)
-        p_end = np.array([x_off * 0.65, m.bun_base[1] - 0.004, m.bun_base[2] + 0.006], dtype=np.float64)
+        p_start, _ = m.surface_at_angle_z(th0, z_part_apex + abs(x_off) * 0.30, offset=0.0045)
+        p_end = np.array([x_off * 1.15, m.bun_base[1] - 0.002, m.bun_base[2] + 0.010], dtype=np.float64)
         for k, t in enumerate(ts):
             raw = p_start * (1.0 - t) + p_end * t
             d_vec = raw - m.cranium_center
-            off = 0.003 + 0.006 * math.sin(math.pi * t)
+            # 高度與 (a) 層頭頂中線對齊（前端 5 mm → 後端靠髻處 12 mm），絕不低陷造成陰影三角
+            off = 0.005 + 0.0075 * t + 0.0035 * math.sin(math.pi * t)
             ps, ns = m.surface_from_center(d_vec, offset=off)
             b_end = float(_smoothstep(0.75, 1.0, t))
             p_pt = ps * (1.0 - b_end) + p_end * b_end
-            pts[k] = m.push_outside_body(p_pt, clearance=0.0025)
+            pts[k] = m.push_outside_body(p_pt, clearance=0.0035)
             nrms[k] = ns
-        # 前尖微收窄避免方頭、中後段飽滿封實頭頂
-        widths = np.full(n_seg, 0.026) * (0.48 + 0.56 * np.sin(math.pi * (ts ** 0.72)))
-        builder.add_card(pts, widths, nrms, u_range=STRIP_DENSE, v_range=(0.94, 0.18), arch=0.14, cols=3, flip_u=bool(idx % 2))
+        widths = np.full(n_seg, 0.022) * (0.58 + 0.48 * np.sin(math.pi * (ts ** 0.72)))
+        builder.add_card(pts, widths, nrms, u_range=STRIP_DENSE, v_range=(0.94, 0.18), arch=0.12, cols=3, flip_u=bool(idx % 2))
 
     # (b2) 太陽穴至耳上蓬鬆覆耳髮流（左右各 5 片）：從太陽穴向外膨出柔弧蓋住上半耳（耳垂可微露），再向後收攏
     for sign in (1.0, -1.0):
@@ -983,12 +1017,17 @@ def _add_back_hair(builder: CardMeshBuilder, m: HeadMetrics, rng: np.random.Gene
     """
     builder.begin_part('back')
 
+    # 動態基準高度：以臀部（pelvis_z）與軀幹長度（shoulder_z - pelvis_z）換算後髮尾高度，身高變動仍不錯位
+    torso_scale = max((m.shoulder_z - m.pelvis_z) / 0.48, 0.5)
+    back_tip_ref = m.pelvis_z + 0.020 * torso_scale  # 1.63m 時約 0.885 m（臀上／腰下）
+    back_tip_floor = back_tip_ref - 0.017
+
     # 先沿背面中軸採樣身體背面輪廓，求重力垂墜包絡（經過肩胛後順勢垂落，不內陷貼腰）
-    z_samples = np.linspace(1.54, 0.84, 24)
+    z_samples = np.linspace(m.eye_z + 0.015, back_tip_ref - 0.045, 24)
     body_back_center = np.array([m.back_surface_y(0.0, float(z)) for z in z_samples], dtype=np.float64)
     # 重力垂墜包絡：由上往下取「累積最大 y」（略帶極輕微向下回縮讓髮尾自然順直），確保不凹進腰窩
     drape_base = np.maximum.accumulate(body_back_center)
-    # 肩部（z≈1.32）以下微調：若臀部較突，仍順勢清開身體
+    # 肩部以下微調：若臀部較突，仍順勢清開身體
     drape_base = np.maximum(drape_base, body_back_center)
 
     def back_envelope_y(x: float, z: float, layer_off: float) -> float:
@@ -999,23 +1038,24 @@ def _add_back_hair(builder: CardMeshBuilder, m: HeadMetrics, rng: np.random.Gene
         y_local = m.back_surface_y(x, z)
         return max(y_grav + x_curve, y_local) + layer_off
 
-    # 四層深度參數：(層名稱, 條數, u_strip, 深度偏移 y_off, 起始 z, 寬度範圍, 欄位數, 最低 z 基準, 外緣抬升)
-    # 中心最長束精準落在 z ≈ 0.878–0.890（驗收目標 0.85–0.92），往兩側羽毛狀階梯上收
+    # 四層深度參數：(層名稱, 條數, u_strip, 深度偏移 y_off, 起始 z, 寬度範圍, 欄位數, 相對臀部基準偏移, 外緣抬升)
+    # 中心最長束隨臀部動態計算（1.63m 時約 0.878–0.890 m），往兩側羽毛狀階梯上收
     layer_specs = [
         # Layer 0：內層致密基底（貼近頸背，填實剪影與厚實感）
-        ('inner', 16, STRIP_DENSE, 0.011, m.eye_z - 0.025, (0.044, 0.024), 3, 0.885, 0.085),
+        ('inner', 16, STRIP_DENSE, 0.011, m.eye_z - 0.025, (0.044, 0.024), 3, 0.000, 0.085),
         # Layer 1：中層飽滿厚度（建立側面厚度，略寬於肩背）
-        ('mid', 20, STRIP_MEDIUM, 0.024, m.eye_z + 0.008, (0.040, 0.020), 3, 0.878, 0.115),
+        ('mid', 20, STRIP_MEDIUM, 0.024, m.eye_z + 0.008, (0.040, 0.020), 3, -0.007, 0.115),
         # Layer 2：外層流動主束（豐富層次與光澤，側緣自然包角）
-        ('outer', 22, STRIP_MEDIUM, 0.037, m.eye_z + 0.026, (0.036, 0.016), 3, 0.882, 0.155),
+        ('outer', 22, STRIP_MEDIUM, 0.037, m.eye_z + 0.026, (0.036, 0.016), 3, -0.003, 0.155),
         # Layer 3：表層與髮尾飄逸細束（打破齊邊、做出柔和散開的羽毛尾端）
-        ('wisp', 16, STRIP_FINE, 0.048, m.eye_z + 0.032, (0.024, 0.011), 2, 0.886, 0.210),
+        ('wisp', 16, STRIP_FINE, 0.048, m.eye_z + 0.032, (0.024, 0.011), 2, +0.001, 0.210),
     ]
 
-    for lname, n_cards, u_strip, y_off, z_root_base, (w0, w1), cols, z_tip_center, edge_raise in layer_specs:
+    for lname, n_cards, u_strip, y_off, z_root_base, (w0, w1), cols, dz_tip_rel, edge_raise in layer_specs:
         # 水平參數 s ∈ [-1, 1]（0 = 後背正中、±1 = 耳後兩側外緣）
         ss = np.linspace(-1.0, 1.0, n_cards) + rng.uniform(-0.025, 0.025, n_cards)
         ss = np.clip(ss, -1.0, 1.0)
+        z_tip_center = back_tip_ref + dz_tip_rel * torso_scale
         for idx, s in enumerate(ss):
             s = float(s)
             as_ = abs(s)
@@ -1028,10 +1068,9 @@ def _add_back_hair(builder: CardMeshBuilder, m: HeadMetrics, rng: np.random.Gene
             z_root = z_root_base + 0.016 * (1.0 - as_) + rng.uniform(-0.008, 0.008)
             p_root, n_root = m.surface_at_angle_z(th, z_root, offset=0.004 + y_off * 0.22)
 
-            # 尾端高度：中央最長（~0.88 m），往兩側平滑漸短形成自然 V/U 層次＋隨機參差
-            z_tip = z_tip_center + edge_raise * (as_ ** 1.65) + rng.uniform(-0.006, 0.028)
-            # 確保沒有單根意外過低超過 0.865（安全留在 0.85–0.92 驗收區內）
-            z_tip = max(0.868, z_tip)
+            # 尾端高度：中央最長（相對臀部基準），往兩側平滑漸短形成自然 V/U 層次＋隨機參差
+            z_tip = z_tip_center + edge_raise * torso_scale * (as_ ** 1.65) + rng.uniform(-0.006, 0.028)
+            z_tip = max(back_tip_floor, z_tip)
 
             # 肩部與尾端水平展開寬度：過肩略寬、到下段略收攏並於髮尾自然微散
             x_root = float(p_root[0])
@@ -1107,7 +1146,7 @@ def _add_back_hair(builder: CardMeshBuilder, m: HeadMetrics, rng: np.random.Gene
             th = sign * (1.68 + 0.14 * j)
             z_root = m.eye_z - 0.005 + 0.008 * j
             p_root, _ = m.surface_at_angle_z(th, z_root, offset=0.005 + 0.003 * j)
-            z_tip = 1.06 + 0.06 * j + rng.uniform(-0.015, 0.015)
+            z_tip = m.waist_z + (0.060 + 0.060 * j) * torso_scale + rng.uniform(-0.015, 0.015)
             n_seg = 11
             ts = np.linspace(0.0, 1.0, n_seg)
             pts = np.zeros((n_seg, 3), dtype=np.float64)
@@ -1170,24 +1209,32 @@ def _add_air_bangs(builder: CardMeshBuilder, m: HeadMetrics, rng: np.random.Gene
     hit_c, _, _, _ = m.bvh.ray_cast(Vector((0.0, crown_y, m.head_top_z + 0.20)), Vector((0.0, 0.0, -1.0)), 0.35)
     crown_z = float(hit_c.z) if hit_c is not None else (m.head_top_z - 0.012)
 
-    # (a) 中央薄透空氣碎瀏海（6 縷：微中分、每縷弧度與長度參差錯落，最長輕拂眉線而不擋眼）
+    # (a) 中央薄透空氣碎瀏海（12 縷：覆蓋大半額頭、微中分、長短參差垂至眉線，保持透見皮膚絕非實心齊陰）
+    # (根x, 額中角, 尾角, 相對眉峰dz, 根寬, 尾寬, 前拱離隙, UV區)
     center_wisps = [
-        (-0.008, -0.28, -0.38, -0.020, 0.013, 0.007, 0.0080, STRIP_WISPY),
-        (-0.005, -0.15, -0.22, -0.014, 0.012, 0.006, 0.0085, STRIP_FINE),
-        (-0.002, -0.06, -0.10, -0.006, 0.011, 0.006, 0.0080, STRIP_WISPY),
-        (+0.002, +0.05, +0.09, -0.009, 0.011, 0.006, 0.0080, STRIP_WISPY),
-        (+0.005, +0.16, +0.23, -0.016, 0.012, 0.006, 0.0085, STRIP_FINE),
-        (+0.009, +0.29, +0.40, -0.021, 0.013, 0.007, 0.0080, STRIP_WISPY),
+        (-0.011, -0.34, -0.45, -0.025, 0.015, 0.008, 0.0082, STRIP_WISPY),
+        (-0.009, -0.28, -0.37, -0.022, 0.014, 0.008, 0.0086, STRIP_FINE),
+        (-0.007, -0.22, -0.29, -0.020, 0.015, 0.009, 0.0082, STRIP_WISPY),
+        (-0.005, -0.15, -0.21, -0.019, 0.014, 0.008, 0.0088, STRIP_FINE),
+        (-0.003, -0.09, -0.13, -0.017, 0.014, 0.008, 0.0084, STRIP_WISPY),
+        (-0.001, -0.04, -0.06, -0.014, 0.012, 0.007, 0.0080, STRIP_WISPY),
+        (+0.001, +0.03, +0.05, -0.015, 0.012, 0.007, 0.0080, STRIP_WISPY),
+        (+0.003, +0.09, +0.13, -0.018, 0.014, 0.008, 0.0084, STRIP_WISPY),
+        (+0.005, +0.16, +0.22, -0.020, 0.014, 0.008, 0.0088, STRIP_FINE),
+        (+0.007, +0.22, +0.30, -0.021, 0.015, 0.009, 0.0082, STRIP_WISPY),
+        (+0.009, +0.29, +0.38, -0.023, 0.014, 0.008, 0.0086, STRIP_FINE),
+        (+0.011, +0.35, +0.46, -0.025, 0.015, 0.008, 0.0082, STRIP_WISPY),
     ]
     for idx, (rx, th_m, th_t, dz_b, w0, w1, bow, u_strip) in enumerate(center_wisps):
         # 根部藏於頭頂前中分髮流內
-        p0 = np.array([rx, crown_y + rng.uniform(-0.003, 0.004), crown_z + 0.001], dtype=np.float64)
+        p0 = np.array([rx, crown_y + rng.uniform(-0.003, 0.004), crown_z + 0.002], dtype=np.float64)
         # 過渡控制點 1：額頂轉折（自然順滑向前彎落額頭，無折角橫線）
         p1, _ = m.surface_at_angle_z(th_m * 0.55, m.hairline_z(th_m) + 0.002, offset=bow + 0.002)
         # 控制點 2：額頭中段輕盈前拱
         p2, _ = m.surface_at_angle_z(th_m, 0.5 * (m.hairline_z(th_m) + m.brow_z), offset=bow)
-        # 尾端：長短參差，最長輕輕垂近眉線（幾何略延以抵銷貼圖尾端羽毛漸淡）
-        p3, _ = m.surface_at_angle_z(th_t, m.brow_z + dz_b, offset=0.0045)
+        # 尾端：長短參差，計及貼圖尾端羽毛漸淡後可見髮絲輕拂眉線而不擋眼
+        z_tip_b = max(m.eye_z + 0.004, m.brow_z + dz_b)
+        p3, _ = m.surface_at_angle_z(th_t, z_tip_b, offset=0.0048)
 
         n_seg = 12
         ts = np.linspace(0.0, 1.0, n_seg)
@@ -1273,28 +1320,31 @@ def _add_side_locks(builder: CardMeshBuilder, m: HeadMetrics, rng: np.random.Gen
             return float(hit_f.y) if hit_f is not None else None
 
         # 每側 7 片構成寬 ~3.0–3.4 cm、具前後厚度與自然羽毛尖尾的飽滿肩前長髮束：
-        # (根角, 根z偏移, 尾端z, 胸前x偏, 根寬, 尾寬, 前清隙, UV區, 欄數, 微翻角)
+        # 尾端高度改以胸下高度（m.underbust_z）為基準按軀幹比例換算（1.63m 時與原 1.148–1.375 一致 ±1 cm）
+        torso_scale = max((m.shoulder_z - m.pelvis_z) / 0.48, 0.5)
+        # (根角, 根z偏移, 相對胸下dz, 胸前x偏, 根寬, 尾寬, 前清隙, UV區, 欄數, 微翻角)
         lock_specs = [
-            # 1-2：內層厚實核心束（建構正面 3 cm+ 飽滿剪影，垂至胸下 z ≈ 1.155 / 1.170）
-            (1.18, +0.022, 1.155, -0.007, 0.034, 0.022, 0.011, STRIP_DENSE, 3, +4.0),
-            (1.26, +0.018, 1.170, +0.008, 0.033, 0.020, 0.012, STRIP_DENSE, 3, +10.0),
-            # 3-4：中層立體厚度束（略靠前 4–6 mm，呈現飽滿厚度與層次，z ≈ 1.148 / 1.195）
-            (1.14, +0.024, 1.148, +0.001, 0.032, 0.018, 0.016, STRIP_MEDIUM, 3, -3.0),
-            (1.24, +0.020, 1.195, +0.012, 0.030, 0.017, 0.017, STRIP_MEDIUM, 3, +14.0),
-            # 5-6：表層長短錯落細束（鎖骨至胸中層次過渡，z ≈ 1.240 / 1.295）
-            (1.10, +0.024, 1.240, -0.009, 0.022, 0.011, 0.019, STRIP_FINE, 3, -6.0),
-            (1.22, +0.016, 1.295, +0.009, 0.020, 0.010, 0.020, STRIP_FINE, 2, +8.0),
-            # 7：內側貼臉輕盈細絲（沿臉頰下顎至鎖骨 z ≈ 1.375）
-            (1.04, +0.020, 1.375, -0.012, 0.015, 0.007, 0.014, STRIP_WISPY, 2, -5.0),
+            # 1-2：內層厚實核心束（建構正面 3 cm+ 飽滿剪影，垂至胸下）
+            (1.18, +0.022, +0.000, -0.007, 0.034, 0.022, 0.011, STRIP_DENSE, 3, +4.0),
+            (1.26, +0.018, +0.015, +0.008, 0.033, 0.020, 0.012, STRIP_DENSE, 3, +10.0),
+            # 3-4：中層立體厚度束（略靠前 4–6 mm，呈現飽滿厚度與層次）
+            (1.14, +0.024, -0.007, +0.001, 0.032, 0.018, 0.016, STRIP_MEDIUM, 3, -3.0),
+            (1.24, +0.020, +0.040, +0.012, 0.030, 0.017, 0.017, STRIP_MEDIUM, 3, +14.0),
+            # 5-6：表層長短錯落細束（鎖骨至胸中層次過渡）
+            (1.10, +0.024, +0.085, -0.009, 0.022, 0.011, 0.019, STRIP_FINE, 3, -6.0),
+            (1.22, +0.016, +0.140, +0.009, 0.020, 0.010, 0.020, STRIP_FINE, 2, +8.0),
+            # 7：內側貼臉輕盈細絲（沿臉頰下顎至鎖骨）
+            (1.04, +0.020, +0.220, -0.012, 0.015, 0.007, 0.014, STRIP_WISPY, 2, -5.0),
         ]
 
         jaw_z = m.chin_z + 0.018
         cheek_p, _ = m.surface_at_angle_z(sign * 1.20, m.eye_z - 0.030, offset=0.007)
         jaw_p, _ = m.surface_at_angle_z(sign * 1.16, jaw_z, offset=0.008)
 
-        for j, (th_a, dz_r, z_tip, dx_b, w0, w1, f_clear, u_strip, cols, r_deg) in enumerate(lock_specs):
+        for j, (th_a, dz_r, dz_tip_rel, dx_b, w0, w1, f_clear, u_strip, cols, r_deg) in enumerate(lock_specs):
             th0 = sign * th_a
             z_root = m.eye_z + dz_r
+            z_tip = m.underbust_z + dz_tip_rel * torso_scale
             p_root, _ = m.surface_at_angle_z(th0, z_root, offset=0.006)
 
             n_seg = 20
@@ -1583,62 +1633,116 @@ def build_ribbon(m: HeadMetrics, back_profile: dict[str, np.ndarray],
             knot_y = max(knot_y, float(np.percentile(near[:, 1], 97)) + 0.005)
     knot_c = np.array([0.0, knot_y, knot_z], dtype=np.float64)
 
-    # 1) 中央蝴蝶結結心（扁平緊緻小絲結）
+    # 1) 中央蝴蝶結結心（扁薄緊緻絲帶箍，前後厚度 ≤ 4.5 mm）
     n_k = 10
     ts_k = np.linspace(0.0, 1.0, n_k)
     pts_k = np.zeros((n_k, 3), dtype=np.float64)
     nrms_k = np.zeros((n_k, 3), dtype=np.float64)
     for k, t in enumerate(ts_k):
-        ang = (t - 0.5) * math.pi * 1.10
-        pts_k[k] = knot_c + np.array([0.0, 0.0045 * math.cos(ang), 0.009 * math.sin(ang)], dtype=np.float64)
+        ang = (t - 0.5) * math.pi * 1.05
+        pts_k[k] = knot_c + np.array([0.0, 0.0020 + 0.0022 * math.cos(ang), 0.0075 * math.sin(ang)], dtype=np.float64)
         nrms_k[k] = np.array([0.0, math.cos(ang), math.sin(ang)], dtype=np.float64)
-    _add_ribbon_strip(verts, faces, uvs, pts_k, np.full(n_k, 0.015), nrms_k, arch=0.14)
+    _add_ribbon_strip(verts, faces, uvs, pts_k, np.full(n_k, 0.011), nrms_k, arch=0.06)
 
-    # 2) 左右扁平貼頭蝴蝶結環（單側展開 ~5.8 cm，總寬 ~11.6 cm ≈ 頭連髮寬 61%，
-    #    沿實際後腦髮表逐點外貼 +5 mm 確保完整呈現清晰蝴蝶結耳不被黑髮穿遮，且扁平貼頭絕不凸球）
+    # 2) 左右扁薄絲帶摺環（單側展開 ~5.6 cm，由扁平絲帶前後對摺成耳，總厚度 ~4.8 mm ≤ 6 mm，
+    #    帶結心收捏摺痕與自然絲綢微皺；先沿耳軸量取後腦髮表，再疊加薄摺層確保不被壓扁或膨脹成骨頭形）
     for sign in (1.0, -1.0):
-        n_l = 18
+        n_l = 24
         ts_l = np.linspace(0.0, 1.0, n_l)
-        pts_l = np.zeros((n_l, 3), dtype=np.float64)
-        nrms_l = np.zeros((n_l, 3), dtype=np.float64)
-        widths_l = np.zeros(n_l, dtype=np.float64)
-        span_x = 0.058
-        for k, t in enumerate(ts_l):
-            a = t * math.tau
-            u_out = (0.5 - 0.5 * math.cos(a)) ** 0.72
-            sx = sign * span_x * u_out
-            # 順後腦微向前彎包並留 6 mm 扁平絲帶弧度
-            sy = 0.006 * math.sin(math.pi * t) - 0.016 * (u_out ** 1.55)
-            # 斜向下垂 ~26°，結耳上下張口清晰柔美（呼應設定圖背面）
-            sz = 0.013 * math.sin(a) - 0.024 * u_out
-            pt = knot_c + np.array([sx, sy, sz], dtype=np.float64)
-            # 逐點查詢鄰近實際頭髮外表面 y，確保整對蝴蝶結耳清晰貼於頭髮外側、零黑髮穿出
+        span = 0.056
+        droop = math.radians(24.0)
+        cd, sd = math.cos(droop), math.sin(droop)
+        half_thick = 0.0022  # 摺環前後總厚度 4.4 mm（加摺痕 ≤ 5.2 mm，嚴格 ≤ 6 mm）
+
+        # 預先量取耳軸沿線的後腦髮表基準 y(u)，平滑後再套用前後薄摺層
+        u_grid = np.linspace(0.0, 1.0, 12)
+        y_surf_grid = np.zeros_like(u_grid)
+        for gi, u in enumerate(u_grid):
+            px = knot_c[0] + sign * span * cd * u
+            pz = knot_c[2] - span * sd * u
+            py = knot_c[1] - 0.014 * (u ** 1.45)
             if hair_verts is not None and len(hair_verts):
                 near = hair_verts[
-                    (np.abs(hair_verts[:, 0] - pt[0]) < 0.016)
-                    & (np.abs(hair_verts[:, 2] - pt[2]) < 0.016)
+                    (np.abs(hair_verts[:, 0] - px) < 0.015)
+                    & (np.abs(hair_verts[:, 2] - pz) < 0.015)
                 ]
                 if len(near):
-                    pt[1] = max(pt[1], float(np.percentile(near[:, 1], 96)) + 0.005)
-            pt = m.push_outside_body(pt, clearance=0.016)
-            pts_l[k] = pt
-            nm = np.array([sign * 0.32 * u_out, 0.93, 0.18 * math.sin(a)], dtype=np.float64)
-            nrms_l[k] = nm / np.linalg.norm(nm)
-            widths_l[k] = 0.010 + 0.016 * (math.sin(math.pi * t) ** 0.65)
-        # 微平滑結環線條，保持絲綢飽滿光潔
+                    py = max(py, float(np.percentile(near[:, 1], 96)) + 0.0035)
+            p_chk = m.push_outside_body(np.array([px, py, pz], dtype=np.float64), clearance=0.014)
+            y_surf_grid[gi] = p_chk[1]
         for _ in range(2):
-            pts_l[1:-1] = 0.25 * pts_l[:-2] + 0.50 * pts_l[1:-1] + 0.25 * pts_l[2:]
-        _add_ribbon_strip(verts, faces, uvs, pts_l, widths_l, nrms_l, arch=0.07)
+            y_surf_grid[1:-1] = 0.25 * y_surf_grid[:-2] + 0.50 * y_surf_grid[1:-1] + 0.25 * y_surf_grid[2:]
 
-    # 3) 兩條清楚分開的紅髮帶長尾（寬 2.9 cm、V 形燕尾切口、長度錯開 3.8 cm、垂至肩胛骨下 z ≈ 1.158 / 1.196）
-    #    左右中心線間距 ~4.4 cm（半寬各 1.45 cm → 中間留 ~1.5 cm 清楚黑髮縫隙，絕不黐成一條闊帶）
-    # (名稱鍵, 側號, 尾端 z, 水平偏移基準, 波浪相位, 後方清隙, V形斜切深度)
+        # 沿閉合絲帶路徑建立 5 欄截面（寬度方向沿耳高，中央帶結心捏摺凹痕與絲綢柔褶）
+        cols_c = np.array([-1.0, -0.5, 0.0, +0.5, +1.0], dtype=np.float64)
+        n_cols = len(cols_c)
+        # 耳高方向（與耳軸垂直且朝上）
+        up_axis = np.array([sign * sd, 0.0, cd], dtype=np.float64)
+        ear_axis = np.array([sign * cd, 0.0, -sd], dtype=np.float64)
+
+        pts_c = np.zeros((n_l, 3), dtype=np.float64)
+        out_n = np.zeros((n_l, 3), dtype=np.float64)
+        widths_l = np.zeros(n_l, dtype=np.float64)
+        u_vals = np.zeros(n_l, dtype=np.float64)
+        for k, t in enumerate(ts_l):
+            # t: 0（結心後層）→ 0.5（外側摺角）→ 1.0（結心前層）
+            u = float(math.sin(math.pi * t) ** 0.85)
+            u_vals[k] = u
+            y_base = float(np.interp(u, u_grid, y_surf_grid))
+            # 後層貼髮表（-half_thick）、前層向外（+half_thick），外側 t=0.5 呈俐落絲帶彎摺
+            d_fold = -half_thick * math.cos(math.pi * t)
+            # 前層微加一絲柔和波浪摺勢，模擬絲帶自然垂墜
+            ripple = 0.0005 * math.sin(2.0 * math.pi * u) if t > 0.5 else 0.0
+            pts_c[k] = np.array([
+                knot_c[0] + sign * span * cd * u,
+                y_base + half_thick + d_fold + ripple,
+                knot_c[2] - span * sd * u,
+            ], dtype=np.float64)
+            # 外法線在 (ear_axis, +Y) 平面平順由 -Y（後層）經 ear_axis（外側摺彎）轉至 +Y（前層）
+            n_dir = (-math.cos(math.pi * t)) * np.array([0.0, 1.0, 0.0]) + (math.sin(math.pi * t) ** 3) * ear_axis
+            out_n[k] = n_dir / (np.linalg.norm(n_dir) + 1e-9)
+            # 絲帶寬度（垂直耳高）：結心收捏至 7 mm，外半舒展至 21 mm，絕不臃腫
+            widths_l[k] = 0.007 + 0.014 * (math.sin(math.pi * t) ** 0.72)
+
+        off = len(verts)
+        for k in range(n_l):
+            hw = 0.5 * widths_l[k]
+            p = pts_c[k]
+            nm = out_n[k]
+            u = u_vals[k]
+            # 結心附近中央捏摺凹痕（向內收 0.8 mm）＋前層微弧，表現真實絲帶摺痕
+            pinch = 1.0 - 0.58 * u
+            for c_u in cols_c:
+                crease = -0.0008 * pinch * math.cos(0.5 * math.pi * c_u) + 0.0004 * (1.0 - c_u * c_u) * u
+                v_pt = p + up_axis * (c_u * hw) + nm * crease
+                verts.append(tuple(v_pt))
+
+        for k in range(n_l - 1):
+            va, vb = float(ts_l[k]), float(ts_l[k + 1])
+            for c in range(n_cols - 1):
+                ua, ub = c / (n_cols - 1), (c + 1) / (n_cols - 1)
+                i00 = off + k * n_cols + c
+                i01 = i00 + 1
+                i11 = off + (k + 1) * n_cols + c + 1
+                i10 = i11 - 1
+                # 確保正面（前層 t>0.5）法線朝向 +Y（外側）
+                if sign > 0.0:
+                    faces.append((i00, i10, i11, i01))
+                    uvs.extend([(ua, va), (ua, vb), (ub, vb), (ub, va)])
+                else:
+                    faces.append((i00, i01, i11, i10))
+                    uvs.extend([(ua, va), (ub, va), (ub, vb), (ua, vb)])
+
+    # 3) 兩條清楚分開的紅髮帶長尾（尾端高度改相對肩胛高度 m.scapula_z 計算，1.63m 時約 1.158 / 1.196 m）
+    torso_scale = max((m.shoulder_z - m.pelvis_z) / 0.48, 0.5)
+    # (名稱鍵, 側號, 相對肩胛dz, 水平偏移基準, 波浪相位, 後方清隙, V形斜切深度)
     tail_specs = [
-        ('tail_l', +1.0, 1.158, +0.023, 0.4, 0.005, 0.020),  # 左長尾：z_min ≈ 1.158 m
-        ('tail_r', -1.0, 1.196, -0.022, 2.5, 0.008, 0.018),  # 右長尾：z_min ≈ 1.196 m（錯開 3.8 cm）
+        ('tail_l', +1.0, -0.042, +0.023, 0.4, 0.005, 0.020),  # 左長尾：垂至肩胛下（1.63m 時約 1.158 m）
+        ('tail_r', -1.0, -0.004, -0.022, 2.5, 0.008, 0.018),  # 右長尾：錯開約 3.8 cm（1.63m 時約 1.196 m）
     ]
     tail_ranges: dict[str, tuple[int, int]] = {}
-    for tname, sign, z_tip, x_target, phase, y_clear, notch in tail_specs:
+    for tname, sign, dz_tip_rel, x_target, phase, y_clear, notch in tail_specs:
+        z_tip = m.scapula_z + dz_tip_rel * torso_scale
         v_start = len(verts)
         n_t = 20
         ts_t = np.linspace(0.0, 1.0, n_t)

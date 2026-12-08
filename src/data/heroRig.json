@@ -259,6 +259,182 @@
     "pelvis",
     "thigh_r"
    ]
+  },
+  {
+   "bones": [
+    "hair_back_0_01",
+    "hair_back_0_02",
+    "hair_back_0_03",
+    "hair_back_0_04"
+   ],
+   "stiffness": 0.28,
+   "drag": 0.38,
+   "gravity": 0.7,
+   "radius": 0.02,
+   "colliders": [
+    "head",
+    "neck",
+    "upper_back",
+    "lower_back",
+    "shoulder_l",
+    "shoulder_r"
+   ]
+  },
+  {
+   "bones": [
+    "hair_back_1_01",
+    "hair_back_1_02",
+    "hair_back_1_03",
+    "hair_back_1_04"
+   ],
+   "stiffness": 0.28,
+   "drag": 0.38,
+   "gravity": 0.7,
+   "radius": 0.02,
+   "colliders": [
+    "head",
+    "neck",
+    "upper_back",
+    "lower_back",
+    "shoulder_l",
+    "shoulder_r"
+   ]
+  },
+  {
+   "bones": [
+    "hair_back_2_01",
+    "hair_back_2_02",
+    "hair_back_2_03",
+    "hair_back_2_04"
+   ],
+   "stiffness": 0.28,
+   "drag": 0.38,
+   "gravity": 0.7,
+   "radius": 0.02,
+   "colliders": [
+    "head",
+    "neck",
+    "upper_back",
+    "lower_back",
+    "shoulder_l",
+    "shoulder_r"
+   ]
+  },
+  {
+   "bones": [
+    "hair_back_3_01",
+    "hair_back_3_02",
+    "hair_back_3_03",
+    "hair_back_3_04"
+   ],
+   "stiffness": 0.28,
+   "drag": 0.38,
+   "gravity": 0.7,
+   "radius": 0.02,
+   "colliders": [
+    "head",
+    "neck",
+    "upper_back",
+    "lower_back",
+    "shoulder_l",
+    "shoulder_r"
+   ]
+  },
+  {
+   "bones": [
+    "hair_back_4_01",
+    "hair_back_4_02",
+    "hair_back_4_03",
+    "hair_back_4_04"
+   ],
+   "stiffness": 0.28,
+   "drag": 0.38,
+   "gravity": 0.7,
+   "radius": 0.02,
+   "colliders": [
+    "head",
+    "neck",
+    "upper_back",
+    "lower_back",
+    "shoulder_l",
+    "shoulder_r"
+   ]
+  },
+  {
+   "bones": [
+    "hair_side_l_01",
+    "hair_side_l_02",
+    "hair_side_l_03"
+   ],
+   "stiffness": 0.36,
+   "drag": 0.42,
+   "gravity": 0.65,
+   "radius": 0.016,
+   "colliders": [
+    "head",
+    "neck",
+    "upper_back",
+    "lower_back",
+    "shoulder_l"
+   ]
+  },
+  {
+   "bones": [
+    "hair_side_r_01",
+    "hair_side_r_02",
+    "hair_side_r_03"
+   ],
+   "stiffness": 0.36,
+   "drag": 0.42,
+   "gravity": 0.65,
+   "radius": 0.016,
+   "colliders": [
+    "head",
+    "neck",
+    "upper_back",
+    "lower_back",
+    "shoulder_r"
+   ]
+  },
+  {
+   "bones": [
+    "hair_ribbon_l_01",
+    "hair_ribbon_l_02",
+    "hair_ribbon_l_03",
+    "hair_ribbon_l_04"
+   ],
+   "stiffness": 0.25,
+   "drag": 0.32,
+   "gravity": 0.55,
+   "radius": 0.018,
+   "colliders": [
+    "head",
+    "neck",
+    "upper_back",
+    "lower_back",
+    "shoulder_l",
+    "shoulder_r"
+   ]
+  },
+  {
+   "bones": [
+    "hair_ribbon_r_01",
+    "hair_ribbon_r_02",
+    "hair_ribbon_r_03",
+    "hair_ribbon_r_04"
+   ],
+   "stiffness": 0.25,
+   "drag": 0.32,
+   "gravity": 0.55,
+   "radius": 0.018,
+   "colliders": [
+    "head",
+    "neck",
+    "upper_back",
+    "lower_back",
+    "shoulder_l",
+    "shoulder_r"
+   ]
   }
  ],
  "colliders": {
@@ -291,6 +467,66 @@
    "from": "calf_r",
    "to": "foot_r",
    "radius": 0.0481
+  },
+  "head": {
+   "from": "Head",
+   "to": "Head",
+   "fromOffset": [
+    0.0,
+    0.02,
+    0.0
+   ],
+   "toOffset": [
+    0.0,
+    0.1381,
+    0.0
+   ],
+   "radius": 0.0947
+  },
+  "neck": {
+   "from": "neck_01",
+   "to": "Head",
+   "radius": 0.0565
+  },
+  "upper_back": {
+   "from": "spine_03",
+   "to": "neck_01",
+   "fromOffset": [
+    0.0,
+    0.0008,
+    0.03
+   ],
+   "toOffset": [
+    -0.0,
+    0.0053,
+    0.014
+   ],
+   "radius": 0.0647
+  },
+  "lower_back": {
+   "from": "spine_01",
+   "to": "spine_03",
+   "fromOffset": [
+    0.0,
+    0.0095,
+    0.0285
+   ],
+   "toOffset": [
+    0.0,
+    0.0008,
+    0.03
+   ],
+   "radius": 0.0789
+  },
+  "shoulder_l": {
+   "from": "clavicle_l",
+   "to": "upperarm_l",
+   "radius": 0.0746
+  },
+  "shoulder_r": {
+   "from": "clavicle_r",
+   "to": "upperarm_r",
+   "radius": 0.0735
   }
  },
  "locomotion": {

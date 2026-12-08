@@ -6,6 +6,8 @@
     跑動時開衩才會自然張開
   - 袖鏈：每邊 1 條 × 3 節，由肘下沿袖袋垂到袖袋最低點，掛在 lowerarm 下；
     袖子貼手臂的部分跟手臂骨，離手臂越遠越跟袖鏈
+  - 頭髮鏈：後髮 5 條 × 4 節、左右鬢髮各 1 條 × 3 節、左右紅髮帶尾各 1 條 × 4 節，一律以 hair_ 開頭並掛在 Head 下；
+    關節位置由實際髮片／髮帶網格中線量度，根部平滑漸變回 Head
   - 權重每頂點最多 4 個、正規化
 """
 from __future__ import annotations
@@ -178,6 +180,194 @@ def add_chains(arm: bpy.types.Object, robe: bpy.types.Object, pattern: np.ndarra
     return chains
 
 
+def _sample_centerline(verts: np.ndarray, z_levels: np.ndarray, half_win: float = 0.045) -> np.ndarray:
+    """在指定高度陣列 z_levels 上，從實際網格頂點中位數求各節關節的 (x, y, z) 中心點"""
+    joints = np.zeros((len(z_levels), 3), dtype=np.float64)
+    for i, z in enumerate(z_levels):
+        win = half_win
+        sub = verts[np.abs(verts[:, 2] - z) <= win]
+        while len(sub) < 3 and win < 0.25:
+            win *= 1.6
+            sub = verts[np.abs(verts[:, 2] - z) <= win]
+        if len(sub):
+            joints[i] = [float(np.median(sub[:, 0])), float(np.median(sub[:, 1])), float(z)]
+        else:
+            nearest = verts[int(np.argmin(np.abs(verts[:, 2] - z)))]
+            joints[i] = [float(nearest[0]), float(nearest[1]), float(z)]
+    # 輕微三點平滑一次，避免個別層次起伏令相鄰骨節折角過大
+    if len(joints) >= 3:
+        joints[1:-1, :2] = 0.2 * joints[:-2, :2] + 0.6 * joints[1:-1, :2] + 0.2 * joints[2:, :2]
+    return joints
+
+
+def _part_range(obj: bpy.types.Object, key: str) -> tuple[int, int]:
+    rng = obj.get(key)
+    if rng is None or len(rng) < 2:
+        return (0, 0)
+    return int(rng[0]), int(rng[1])
+
+
+def add_hair_chains(arm: bpy.types.Object, hair_objs: dict[str, bpy.types.Object]) -> dict[str, dict]:
+    """
+    建立主角頭髮與紅髮帶的彈簧鏈骨（骨名一律以 hair_ 開頭，parent 為 Head）：
+      - 後髮 5 條 × 4 節（hair_back_0..4），由後腦下緣垂到髮尾
+      - 鬢髮左右各 1 條 × 3 節（hair_side_l / hair_side_r）
+      - 紅髮帶尾左右各 1 條 × 4 節（hair_ribbon_l / hair_ribbon_r）
+    所有關節座標完全由實際網格量度，不寫死世界座標。
+    """
+    hair_obj = hair_objs['hair']
+    ribbon_obj = hair_objs['ribbon']
+    P_hair = np.array([v.co for v in hair_obj.data.vertices], dtype=np.float64)
+    P_rib = np.array([v.co for v in ribbon_obj.data.vertices], dtype=np.float64)
+    head_bone = arm.data.bones['Head']
+    head_pivot_z = float(head_bone.head_local[2])
+
+    chains: dict[str, dict] = {}
+
+    # 1) 後髮 5 條 × 4 節（依實際 part_back 水平跨度均分 5 個縱帶，量各縱帶中心線）
+    sb, eb_i = _part_range(hair_obj, 'part_back')
+    V_back = P_hair[sb:eb_i]
+    if len(V_back):
+        x_lo, x_hi = float(np.percentile(V_back[:, 0], 4)), float(np.percentile(V_back[:, 0], 96))
+        edges = np.linspace(x_lo, x_hi, 6)
+        for k in range(5):
+            xc = 0.5 * (edges[k] + edges[k + 1])
+            hw = 0.65 * (edges[k + 1] - edges[k])
+            band = V_back[np.abs(V_back[:, 0] - xc) <= hw]
+            if len(band) < 6:
+                band = V_back[np.argsort(np.abs(V_back[:, 0] - xc))[:max(12, len(V_back) // 5)]]
+            # 根部取後頸／後腦下緣（保留頭後上方緊貼 Head），尾端取該縱帶實際髮尾（自然貼合 V 形層次）
+            z_top = min(float(np.percentile(band[:, 2], 92)), head_pivot_z - 0.005)
+            z_bot = float(np.percentile(band[:, 2], 1.5))
+            z_levels = np.linspace(z_top, z_bot, 5)
+            J = _sample_centerline(band, z_levels)
+            chains[f'hair_back_{k}'] = {'joints': J, 'parent': 'Head', 'kind': 'back', 'x_center': float(xc)}
+
+    # 2) 鬢髮左右各 1 條 × 3 節（依實際 part_sidelocks 左右半側中線量度）
+    ss, es = _part_range(hair_obj, 'part_sidelocks')
+    V_sl = P_hair[ss:es]
+    if len(V_sl):
+        for side, cond in (('l', V_sl[:, 0] >= 0.0), ('r', V_sl[:, 0] < 0.0)):
+            sub = V_sl[cond]
+            if len(sub) < 6:
+                continue
+            z_max = float(sub[:, 2].max())
+            z_bot = float(np.percentile(sub[:, 2], 2.0))
+            # 根部取下顎／耳下附近（耳上與太陽穴維持 100% 綁 Head，過頸與鎖骨段才擺動）
+            z_top = min(z_max - 0.16 * (z_max - z_bot), head_pivot_z + 0.015)
+            z_levels = np.linspace(z_top, z_bot, 4)
+            J = _sample_centerline(sub, z_levels, half_win=0.035)
+            chains[f'hair_side_{side}'] = {'joints': J, 'parent': 'Head', 'kind': 'side', 'side': side}
+
+    # 3) 紅髮帶長尾左右各 1 條 × 4 節（依 part_tail_l / part_tail_r 實際中線量度）
+    for side, pkey in (('l', 'part_tail_l'), ('r', 'part_tail_r')):
+        st, et = _part_range(ribbon_obj, pkey)
+        V_tail = P_rib[st:et]
+        if len(V_tail) < 6:
+            continue
+        # 根部緊貼蝴蝶結下方 1.5 cm（結心與結耳維持 100% 綁 Head），尾端至燕尾底
+        z_top = float(V_tail[:, 2].max()) - 0.015
+        z_bot = float(V_tail[:, 2].min())
+        z_levels = np.linspace(z_top, z_bot, 5)
+        J = _sample_centerline(V_tail, z_levels, half_win=0.030)
+        chains[f'hair_ribbon_{side}'] = {'joints': J, 'parent': 'Head', 'kind': 'ribbon', 'side': side}
+
+    # 寫入骨架編輯骨（每條鏈內第 1 節掛在 Head 下，其餘首尾相連）
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode='EDIT')
+    eb = arm.data.edit_bones
+    for name, c in chains.items():
+        J = c['joints']
+        names = []
+        parent = eb[c['parent']]
+        for i in range(len(J) - 1):
+            b = eb.new(f'{name}_{i + 1:02d}')
+            b.head = Vector(J[i])
+            b.tail = Vector(J[i + 1])
+            b.roll = 0.0
+            b.parent = parent
+            b.use_connect = i > 0
+            parent = b
+            names.append(b.name)
+        c['bones'] = names
+    bpy.ops.object.mode_set(mode='OBJECT')
+    return chains
+
+
+def apply_hair_weights(hair_objs: dict[str, bpy.types.Object], hair_chains: dict[str, dict]) -> None:
+    """
+    為頭髮與髮帶寫入骨骼權重：
+      - part_back、part_sidelocks、part_tail_l/r：依彈簧鏈分配，根部平滑漸變返 Head
+      - part_updo、part_bun、part_bangs、scalp、hairpin、蝴蝶結：100% 綁 Head
+    """
+    hair_obj = hair_objs['hair']
+    ribbon_obj = hair_objs['ribbon']
+    P_hair = np.array([v.co for v in hair_obj.data.vertices], dtype=np.float64)
+    W_hair: Weights = [{'Head': 1.0} for _ in range(len(P_hair))]
+
+    # ── 後髮：5 條鏈橫向按相鄰鏈中心 x(z) 線性混合，根部漸變返 Head ──
+    back_chains = [hair_chains[f'hair_back_{k}'] for k in range(5) if f'hair_back_{k}' in hair_chains]
+    sb, eb_i = _part_range(hair_obj, 'part_back')
+    if back_chains and eb_i > sb:
+        # 依中心 x 由小到大排序，方便找夾住頂點的相鄰兩條鏈
+        back_chains.sort(key=lambda c: float(c['joints'][:, 0].mean()))
+        for i in range(sb, eb_i):
+            p = P_hair[i]
+            x, z = float(p[0]), float(p[2])
+            xs = [float(np.interp(-z, -c['joints'][:, 2], c['joints'][:, 0])) for c in back_chains]
+            if x <= xs[0]:
+                pairs = [(back_chains[0], 1.0)]
+            elif x >= xs[-1]:
+                pairs = [(back_chains[-1], 1.0)]
+            else:
+                pairs = [(back_chains[-1], 1.0)]
+                for k in range(len(back_chains) - 1):
+                    if xs[k] <= x <= xs[k + 1]:
+                        span = max(xs[k + 1] - xs[k], 1e-6)
+                        a2 = (x - xs[k]) / span
+                        pairs = [(back_chains[k], 1.0 - a2), (back_chains[k + 1], a2)]
+                        break
+            cw: dict[str, float] = {}
+            z0_ref = 0.0
+            for c, a in pairs:
+                z0_ref += a * float(c['joints'][0, 2])
+                w_c = chain_weights(p, c['joints'], c['bones'])
+                for bn, val in w_c.items():
+                    cw[bn] = cw.get(bn, 0.0) + a * val
+            # 根部漸變：高於 z0_ref + 3.5 cm 全歸 Head，低於 z0_ref - 5.5 cm 全歸彈簧鏈
+            t_hang = float(kit.smoothstep(z0_ref + 0.035, z0_ref - 0.055, z))
+            W_hair[i] = mix({'Head': 1.0}, cw, t_hang)
+
+    # ── 兩側鬢髮：各自綁左右鬢髮鏈，耳前根部漸變返 Head ──
+    ss, es = _part_range(hair_obj, 'part_sidelocks')
+    for i in range(ss, es):
+        p = P_hair[i]
+        key = 'hair_side_l' if p[0] >= 0.0 else 'hair_side_r'
+        c = hair_chains.get(key)
+        if c is None:
+            continue
+        z0 = float(c['joints'][0, 2])
+        t_hang = float(kit.smoothstep(z0 + 0.030, z0 - 0.055, float(p[2])))
+        W_hair[i] = mix({'Head': 1.0}, chain_weights(p, c['joints'], c['bones']), t_hang)
+
+    apply(hair_obj, W_hair, max_inf=4)
+
+    # ── 紅髮帶：蝴蝶結維持 100% Head，左右兩條長尾各自綁對應髮帶鏈，結下根部漸變返 Head ──
+    P_rib = np.array([v.co for v in ribbon_obj.data.vertices], dtype=np.float64)
+    W_rib: Weights = [{'Head': 1.0} for _ in range(len(P_rib))]
+    for side, pkey in (('l', 'part_tail_l'), ('r', 'part_tail_r')):
+        c = hair_chains.get(f'hair_ribbon_{side}')
+        st, et = _part_range(ribbon_obj, pkey)
+        if c is None or et <= st:
+            continue
+        z0 = float(c['joints'][0, 2])
+        for i in range(st, et):
+            p = P_rib[i]
+            t_hang = float(kit.smoothstep(z0 + 0.015, z0 - 0.045, float(p[2])))
+            W_rib[i] = mix({'Head': 1.0}, chain_weights(p, c['joints'], c['bones']), t_hang)
+    apply(ribbon_obj, W_rib, max_inf=4)
+
+
 # ───────────────────────── 外袍權重 ─────────────────────────
 
 def robe_weights(robe: bpy.types.Object, pattern: np.ndarray, panel: np.ndarray, body: bpy.types.Object, bw: Weights,
@@ -251,6 +441,14 @@ def nearest_weights(src_P: np.ndarray, src_W: Weights, dst_P: np.ndarray) -> Wei
 
 # ───────────────────────── 彈簧骨設定（給遊戲） ─────────────────────────
 
+def _collider_point(bones: dict[str, bpy.types.Bone], name: str, offset: list[float] | None) -> np.ndarray:
+    """求膠囊端點在骨架靜止姿勢的世界座標（支援骨局部偏移，如 Head→頭頂）"""
+    b = bones[name]
+    if not offset:
+        return np.asarray(b.head_local, dtype=np.float64)
+    return np.asarray(b.matrix_local @ Vector(offset), dtype=np.float64)
+
+
 def spring_config(chains: dict[str, dict], arm: bpy.types.Object) -> dict:
     """
     彈簧骨參數與碰撞體（骨名、局部偏移、半徑），遊戲內 SpringBones 讀這份設定。
@@ -261,13 +459,41 @@ def spring_config(chains: dict[str, dict], arm: bpy.types.Object) -> dict:
         if name.startswith('skirt'):
             out_chains.append({'bones': c['bones'], 'stiffness': 0.75, 'drag': 0.45, 'gravity': 0.3, 'radius': 0.02,
                                'colliders': ['pelvis', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r']})
-        else:
+        elif name.startswith('sleeve'):
             side = name[-1]
             out_chains.append({'bones': c['bones'], 'stiffness': 0.35, 'drag': 0.35, 'gravity': 0.6, 'radius': 0.04,
                                'colliders': ['spine', 'pelvis', f'thigh_{side}']})
-    # 碰撞膠囊：兩個骨頭原點之間的線段 + 半徑（不依賴骨頭局部軸向）。
-    # 半徑上限約為肢體 + 褲的粗細；再按綁定姿勢自動收窄，保證靜止時沒有任何鏈節落在膠囊裡
-    # （袍側本來就貼著大腿，若膠囊比布面還粗，一開始就會把側片整片推開、露出內裏）。
+        elif name.startswith('hair_back'):
+            # 後髮：比袖更柔順流暢，重力與阻尼適中，跑步／翻滾時自然飄動且不穿背與肩
+            # 使用獨立的 upper_back / lower_back 碰撞體，不與裙／袖共用 pelvis/spine，避免把裙用碰撞體收窄
+            out_chains.append({'bones': c['bones'], 'stiffness': 0.28, 'drag': 0.38, 'gravity': 0.70, 'radius': 0.020,
+                               'colliders': ['head', 'neck', 'upper_back', 'lower_back', 'shoulder_l', 'shoulder_r']})
+        elif name.startswith('hair_side'):
+            # 兩側鬢髮：略硬於後髮以柔順垂於胸前，避開頭、頸、胸背與同側肩
+            side = name[-1]
+            out_chains.append({'bones': c['bones'], 'stiffness': 0.36, 'drag': 0.42, 'gravity': 0.65, 'radius': 0.016,
+                               'colliders': ['head', 'neck', 'upper_back', 'lower_back', f'shoulder_{side}']})
+        elif name.startswith('hair_ribbon'):
+            # 紅髮帶長尾：絲綢輕盈，比後髮略輕飄但由碰撞體擋住不穿背與肩
+            out_chains.append({'bones': c['bones'], 'stiffness': 0.25, 'drag': 0.32, 'gravity': 0.55, 'radius': 0.018,
+                               'colliders': ['head', 'neck', 'upper_back', 'lower_back', 'shoulder_l', 'shoulder_r']})
+        else:
+            raise ValueError(f'未知彈簧鏈類型：{name}')
+
+    assert len(out_chains) == len(chains), 'out_chains 必須與 chains 一一對應'
+
+    bones = {b.name: b for b in arm.data.bones}
+    head_len = float(bones['Head'].length)
+
+    def _fwd_offset(bone_name: str, dy_forward: float) -> list[float]:
+        """將世界前方（−Y）偏移換算至骨頭局部空間，讓脊柱碰撞膠囊居中於胸背幾何中心"""
+        bn = bones[bone_name]
+        p_world = bn.head_local + Vector((0.0, -dy_forward, 0.0))
+        loc = bn.matrix_local.inverted() @ p_world
+        return [round(float(loc.x), 4), round(float(loc.y), 4), round(float(loc.z), 4)]
+
+    # 碰撞膠囊：兩個骨頭端點（可選局部偏移）之間的線段 + 半徑（不依賴骨頭局部軸向）。
+    # 半徑上限約為肢體粗細；再按綁定姿勢自動收窄，保證靜止時沒有任何鏈節落在膠囊裡。
     colliders = {
         'pelvis': {'from': 'pelvis', 'to': 'spine_01', 'radius': 0.16},
         'spine': {'from': 'spine_02', 'to': 'spine_03', 'radius': 0.13},
@@ -275,20 +501,43 @@ def spring_config(chains: dict[str, dict], arm: bpy.types.Object) -> dict:
         'thigh_r': {'from': 'thigh_r', 'to': 'calf_r', 'radius': 0.10},
         'calf_l': {'from': 'calf_l', 'to': 'foot_l', 'radius': 0.075},
         'calf_r': {'from': 'calf_r', 'to': 'foot_r', 'radius': 0.075},
+        # 頭髮用上半身與頭頸碰撞體：頭（Head→頭頂）、頸、上背／胸（spine_03→neck_01）、下背／腰、左右肩（clavicle→upperarm）
+        'head': {
+            'from': 'Head', 'to': 'Head',
+            'fromOffset': [0.0, 0.02, 0.0],
+            'toOffset': [0.0, round(max(head_len, 0.12), 4), 0.0],
+            'radius': 0.095,
+        },
+        'neck': {'from': 'neck_01', 'to': 'Head', 'radius': 0.065},
+        'upper_back': {
+            'from': 'spine_03', 'to': 'neck_01',
+            'fromOffset': _fwd_offset('spine_03', 0.030),
+            'toOffset': _fwd_offset('neck_01', 0.015),
+            'radius': 0.125,
+        },
+        'lower_back': {
+            'from': 'spine_01', 'to': 'spine_03',
+            'fromOffset': _fwd_offset('spine_01', 0.030),
+            'toOffset': _fwd_offset('spine_03', 0.030),
+            'radius': 0.120,
+        },
+        'shoulder_l': {'from': 'clavicle_l', 'to': 'upperarm_l', 'radius': 0.085},
+        'shoulder_r': {'from': 'clavicle_r', 'to': 'upperarm_r', 'radius': 0.085},
     }
-    bones = {b.name: b for b in arm.data.bones}
+    min_radii = {'neck': 0.032, 'shoulder_l': 0.036, 'shoulder_r': 0.036}
     for key, col in colliders.items():
-        a = np.asarray(bones[col['from']].head_local)
-        b = np.asarray(bones[col['to']].head_local)
+        a = _collider_point(bones, col['from'], col.get('fromOffset'))
+        b = _collider_point(bones, col['to'], col.get('toOffset'))
         ab = b - a
+        ab_len2 = float(ab @ ab)
         gap = col['radius']
-        for cfg, (name, c) in zip(out_chains, chains.items()):
+        for cfg, (_name, c) in zip(out_chains, chains.items()):
             if key not in cfg['colliders']:
                 continue
             for j in c['joints'][1:]:
-                t = np.clip((j - a) @ ab / (ab @ ab), 0, 1)
+                t = float(np.clip((j - a) @ ab / ab_len2, 0.0, 1.0)) if ab_len2 > 1e-12 else 0.0
                 d = float(np.linalg.norm(j - (a + t * ab)))
                 gap = min(gap, d - cfg['radius'] - 0.004)
-        col['radius'] = round(max(0.045, gap), 4)
+        col['radius'] = round(max(min_radii.get(key, 0.045), gap), 4)
     print('  碰撞膠囊半徑：' + '、'.join(f"{k} {v['radius'] * 100:.1f}cm" for k, v in colliders.items()))
     return {'chains': out_chains, 'colliders': colliders}

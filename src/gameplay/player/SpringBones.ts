@@ -13,11 +13,15 @@ export interface SpringChainConfig {
   colliders: string[];
 }
 
-/** 膠囊碰撞體：兩根骨頭原點之間的線段加半徑 */
+/** 膠囊碰撞體：兩根骨頭端點（可選局部偏移，如 Head→頭頂）之間的線段加半徑 */
 export interface CapsuleConfig {
   from: string;
   to: string;
   radius: number;
+  /** 起點在 from 骨局部空間的偏移（省略時取骨頭原點） */
+  fromOffset?: readonly number[];
+  /** 終點在 to 骨局部空間的偏移（省略時取骨頭原點） */
+  toOffset?: readonly number[];
 }
 
 export interface SpringRigConfig {
@@ -46,6 +50,8 @@ interface Chain {
 interface Capsule {
   from: Object3D;
   to: Object3D;
+  fromOffset: Vector3 | null;
+  toOffset: Vector3 | null;
   radius: number;
   a: Vector3;
   b: Vector3;
@@ -112,7 +118,16 @@ export class SpringBones {
     };
     const capsules = new Map<string, Capsule>();
     for (const [key, c] of Object.entries(cfg.colliders)) {
-      capsules.set(key, { from: get(c.from), to: get(c.to), radius: c.radius, a: new Vector3(), b: new Vector3() });
+      const toVec = (arr?: readonly number[]): Vector3 | null => (arr ? new Vector3(arr[0] ?? 0, arr[1] ?? 0, arr[2] ?? 0) : null);
+      capsules.set(key, {
+        from: get(c.from),
+        to: get(c.to),
+        fromOffset: toVec(c.fromOffset),
+        toOffset: toVec(c.toOffset),
+        radius: c.radius,
+        a: new Vector3(),
+        b: new Vector3(),
+      });
     }
     for (const c of cfg.chains) {
       const joints: Joint[] = c.bones.map((name, i) => {
@@ -181,8 +196,10 @@ export class SpringBones {
     for (const chain of this.chains) {
       const { cfg } = chain;
       for (const cap of chain.capsules) {
-        cap.a.setFromMatrixPosition(cap.from.matrixWorld);
-        cap.b.setFromMatrixPosition(cap.to.matrixWorld);
+        if (cap.fromOffset) cap.a.copy(cap.fromOffset).applyMatrix4(cap.from.matrixWorld);
+        else cap.a.setFromMatrixPosition(cap.from.matrixWorld);
+        if (cap.toOffset) cap.b.copy(cap.toOffset).applyMatrix4(cap.to.matrixWorld);
+        else cap.b.setFromMatrixPosition(cap.to.matrixWorld);
       }
       const keep = Math.pow(1 - cfg.drag, k) * inertia;
       for (const j of chain.joints) {

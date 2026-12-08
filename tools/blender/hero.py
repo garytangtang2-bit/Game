@@ -31,6 +31,7 @@ import attire  # noqa: E402
 import eyes as eyemod  # noqa: E402
 import fabric  # noqa: E402
 import garment  # noqa: E402
+import hair  # noqa: E402
 import kit  # noqa: E402
 import mhdata  # noqa: E402
 import rigging  # noqa: E402
@@ -549,23 +550,48 @@ def render_poses(arm: bpy.types.Object, meshes: list[bpy.types.Object], shots: l
 COLORS = {
     'Skin': (0.80, 0.60, 0.50), 'Eye': (0.9, 0.9, 0.9), 'Robe': (0.78, 0.80, 0.82), 'Collar': (0.05, 0.09, 0.2),
     'Sash': (0.42, 0.05, 0.04), 'Trousers': (0.55, 0.56, 0.55), 'Boots': (0.04, 0.035, 0.03),
+    'Hairpin': (0.84, 0.88, 0.83), 'HairRibbon': hair.RIBBON_LINEAR,
 }
 
 
-def material(obj: bpy.types.Object, name: str) -> None:
+def material(obj: bpy.types.Object, name: str, rough: float = 0.7, sheen: float = 0.0,
+             double_sided: bool | None = None, sheen_tint: tuple[float, float, float, float] | None = None) -> None:
     m = bpy.data.materials.get(name)
     if m is None:
         m = bpy.data.materials.new(name)
         m.use_nodes = True
         bsdf = m.node_tree.nodes['Principled BSDF']
         bsdf.inputs['Base Color'].default_value = (*COLORS[name], 1)
-        bsdf.inputs['Roughness'].default_value = 0.7
-        # 封閉的網格單面即可（背面永遠被正面擋住，雙面只是白畫）；布片類維持雙面
-        m.use_backface_culling = name in ('Skin', 'Eye', 'Boots')
+        bsdf.inputs['Roughness'].default_value = rough
+        if sheen > 0:
+            bsdf.inputs['Sheen Weight'].default_value = sheen
+            bsdf.inputs['Sheen Roughness'].default_value = 0.42
+            if sheen_tint is not None and 'Sheen Tint' in bsdf.inputs:
+                bsdf.inputs['Sheen Tint'].default_value = sheen_tint
+        # 封閉的網格單面即可（背面永遠被正面擋住，雙面只是白畫）；布片與髮帶維持雙面
+        if double_sided is None:
+            m.use_backface_culling = name in ('Skin', 'Eye', 'Boots', 'Hairpin')
+        else:
+            m.use_backface_culling = not double_sided
     obj.data.materials.clear()
     obj.data.materials.append(m)
     for p in obj.data.polygons:
         p.use_smooth = True
+
+
+def hair_textures() -> dict[str, Path]:
+    """頭髮程序化髮絲圖集；快取鍵 = hair.py 原始碼雜湊"""
+    key = hashlib.sha1(inspect.getsource(hair).encode()).hexdigest()[:12]
+    d = OUT / 'tex' / f'hair_{key}'
+    paths = {k: d / f'hair_{k}.png' for k in ('albedo', 'normal', 'flow', 'arm')}
+    if all(p.exists() for p in paths.values()):
+        print(f'  頭髮貼圖：讀快取 {key}')
+        return paths
+    t0 = time.time()
+    print('  頭髮貼圖：程序化繪製髮絲圖集')
+    out = hair.hair_textures(d)
+    print(f'  頭髮貼圖完成 {time.time() - t0:.1f}s')
+    return out
 
 
 def robe_textures(rb: bpy.types.Object, occluders: list[bpy.types.Object]) -> dict[str, Path]:
@@ -630,7 +656,7 @@ def textured_material(obj: bpy.types.Object | list[bpy.types.Object], name: str,
 
     def img(key: str, color: bool) -> bpy.types.Node:
         n = nt.nodes.new('ShaderNodeTexImage')
-        n.image = bpy.data.images.load(str(tex[key]))
+        n.image = bpy.data.images.load(str(tex[key]), check_existing=True)
         n.image.colorspace_settings.name = 'sRGB' if color else 'Non-Color'
         return n
     alb = img('albedo', True)
@@ -721,6 +747,18 @@ def cull_body(body: bpy.types.Object, covers: list[bpy.types.Object]) -> int:
 
 def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
     body, arm, info = build_body()
+    hair_objs = hair.build_hair(body, arm, info)
+    hair_list = [hair_objs['scalp'], hair_objs['hair'], hair_objs['hairpin'], hair_objs['ribbon']]
+    hair_tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in hair_list)
+    Vh = np.array([v.co for v in hair_objs['hair'].data.vertices])
+    Vr = np.array([v.co for v in hair_objs['ribbon'].data.vertices])
+    sb, eb_i = hair_objs['hair']['part_back']
+    ss, es = hair_objs['hair']['part_sidelocks']
+    stl, etl = hair_objs['ribbon']['part_tail_l']
+    str_, etr = hair_objs['ribbon']['part_tail_r']
+    print(f'  頭髮：頭皮、髮片、玉簪、紅髮帶（{hair_tris} tris；'
+          f'後髮底 {Vh[sb:eb_i, 2].min():.3f}m、鬢髮底 {Vh[ss:es, 2].min():.3f}m、'
+          f'髮帶尾 {Vr[stl:etl, 2].min():.3f}/{Vr[str_:etr, 2].min():.3f}m）')
     eyes = build_eyes(arm, info)
     lashes = eyemod.lash_cards(arm, info['base'], info['verts'], body)
     res = robe(body, arm)
@@ -748,8 +786,12 @@ def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
     garments = [rb, collar, sash, trousers, boots]
     for o in garments:
         rigging.bind(o, arm)
+    # 頭髮彈簧鏈與權重（不納入 cull_body，不干擾臉部貼圖快取）
+    hair_chains = rigging.add_hair_chains(arm, hair_objs)
+    rigging.apply_hair_weights(hair_objs, hair_chains)
+    all_chains = {**chains, **hair_chains}
     n = cull_body(body, garments)
-    print(f'  權重完成；鏈骨 {sum(len(c["bones"]) for c in chains.values())} 根；刪去被遮住的身體面 {n} 個')
+    print(f'  權重完成；鏈骨 {sum(len(c["bones"]) for c in all_chains.values())} 根（含頭髮 {sum(len(c["bones"]) for c in hair_chains.values())} 根）；刪去被遮住的身體面 {n} 個')
     for o, m in ((body, 'Skin'), (rb, 'Robe'), (collar, 'Collar'), (sash, 'Sash'), (trousers, 'Trousers'), (boots, 'Boots'),
                  *((e, 'Eye') for e in eyes)):
         o.name = m if m != 'Eye' else o.name
@@ -761,7 +803,16 @@ def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
     textured_material(body, 'Skin', sk, double_sided=False)
     textured_material(eyes, 'Eye', ey, double_sided=False)
     textured_material(lashes, 'Lash', {'albedo': lash}, alpha=True)
-    return arm, [body, *eyes, lashes, *garments], rigging.spring_config(chains, arm)
+    # 頭髮材質：髮片（albedo 連 alpha、normal、arm，雙面）、頭皮（深棕黑不透明）、白玉簪、朱紅絲綢髮帶
+    htex = hair_textures()
+    textured_material(hair_objs['hair'], 'Hair', {'albedo': htex['albedo'], 'normal': htex['normal'], 'arm': htex['arm']},
+                      double_sided=True, alpha=True)
+    textured_material(hair_objs['scalp'], 'HairScalp', {'albedo': htex['albedo']}, double_sided=True, alpha=False)
+    bpy.data.materials['HairScalp'].node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = 0.72
+    material(hair_objs['hairpin'], 'Hairpin', rough=0.20, double_sided=False)
+    material(hair_objs['ribbon'], 'HairRibbon', rough=0.42, sheen=0.25, double_sided=True,
+             sheen_tint=(0.85, 0.24, 0.16, 1.0))
+    return arm, [body, *eyes, lashes, *garments, *hair_list], rigging.spring_config(all_chains, arm)
 
 
 def main() -> None:

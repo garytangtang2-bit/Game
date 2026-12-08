@@ -48,15 +48,16 @@ SKIN = lin((224, 186, 166))          # 白皙偏暖的膚底
 HEMO = np.array([0.04, 0.95, 0.78])  # 血色吸收（吃掉綠、藍 → 偏紅）
 MELA = np.array([0.55, 0.80, 1.15])  # 黑色素吸收（整體變暗、偏黃）
 HAIR = lin((24, 18, 16))             # 髮色（頭皮、髮際）
-BROW = lin((12, 9, 9))               # 眉毛：深墨黑（偏黑不灰棕）
-BROW_POWDER = lin((28, 22, 20))      # 眉粉：深炭黑棕
+BROW = lin((34, 22, 16))             # 眉毛：暖深棕黑
+BROW_POWDER = lin((70, 48, 36))      # 眉粉：柔暖深棕
 LINER = lin((18, 12, 12))            # 眼線：細緻深墨棕
 SHADOW_TINT = np.array([0.97, 0.70, 0.68])   # 桃花眼影（乘色）
-BLUSH_TINT = np.array([1.0, 0.56, 0.60])     # 腮紅（淡粉柔乘色，移至顴骨蘋果肌中心）
-LIP_IN = lin((128, 18, 28))          # 咬唇：深珊瑚緋紅（內深暈染）
-LIP_MID = lin((188, 52, 52))         # 中段：溫潤偏紅珊瑚色
-LIP_OUT = lin((214, 118, 112))       # 唇緣：淺柔珊瑚粉（形成清晰內深外淺漸變）
+BLUSH_TINT = np.array([1.0, 0.56, 0.58])     # 腮紅：玫瑰粉柔乘色（細節清單第 019 項約 #E49A93，唔係杏色）
+LIP_IN = lin((136, 18, 26))          # 咬唇：深珊瑚緋紅（內深暈染）
+LIP_MID = lin((196, 58, 56))         # 中段：明潤珊瑚紅
+LIP_OUT = lin((216, 108, 104))       # 唇緣：淺柔珊瑚粉（形成清晰內深外淺漸變）
 HUADIAN = lin((176, 26, 30))         # 花鈿：朱紅
+HUADIAN_ON = False                   # 設定圖細節清單第 021 項：額頭冇花鈿，所以唔畫（保留函數方便日後其他角色用）
 GOLD = lin((214, 160, 70))
 NAIL = lin((236, 186, 178))
 MOUTH_IN = lin((96, 20, 26))
@@ -283,19 +284,19 @@ class Canvas:
 
 
 def brow_curve(e: EyeMarks) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """平直微揚眉中線：貼近眼眶、平直柔順、眉尾延長至外眼角對上再出約 4–5 mm"""
+    """平直柳葉眉中線：貼近眼眶、眉頭柔和、外 1/3 輕微弓起，眉尾細尖自然斜向下收（細節清單第 010、012 項）"""
     s_in, s_out = e.inner[0], e.outer[0]
     head = (s_in - 0.0008, e.top + 0.0068)
-    peak = (s_in + 0.72 * (s_out - s_in) + 0.0022, e.top + 0.0096)
-    tail = (s_out + 0.0115, e.top + 0.0084)
+    peak = (s_in + 0.68 * (s_out - s_in) + 0.0020, e.top + 0.0092)
+    tail = (s_out + 0.0115, e.top + 0.0078)   # 低過眉峰約 1.4 mm：眉尾向下收，唔上揚
     t = np.linspace(0, 1, 200)
-    # 過三點的二次 Bézier（以 peak 為 t=0.68 的通過點反求控制點）
-    tp = 0.68
+    # 過三點的二次 Bézier（以 peak 為 t=0.66 的通過點反求控制點）
+    tp = 0.66
     P0, P2, Pp = np.array(head), np.array(tail), np.array(peak)
     P1 = (Pp - (1 - tp) ** 2 * P0 - tp ** 2 * P2) / (2 * tp * (1 - tp))
     C = (1 - t)[:, None] ** 2 * P0 + 2 * ((1 - t) * t)[:, None] * P1 + (t ** 2)[:, None] * P2
-    # 半寬：眉頭柔收避免方塊感，中後段飽滿、眉尾延長並俐落收尖
-    half = 0.00042 + 0.00222 * (1 - t ** 1.65) ** 0.78 * smoothstep(-0.08, 0.22, t)
+    # 半寬：眉頭漸進柔收避免硬塊感，中段自然飽滿、眉尾收細成尖
+    half = 0.00028 + 0.00224 * (1 - t ** 1.55) ** 0.85 * smoothstep(-0.04, 0.26, t)
     return t, C, half
 
 
@@ -330,7 +331,7 @@ def paint_brows(cv_hair: Canvas, cv_powder: Canvas, marks: dict[str, EyeMarks], 
             for k in range(1, 5):
                 a = ang + bend * k / 4 * 0.5
                 pts.append(pts[-1] + length / 4 * np.array([math.cos(a), math.sin(a)]))
-            val = int(rng.uniform(140, 200) if ti < 0.14 else rng.uniform(205, 255))
+            val = int(rng.uniform(100, 165) if ti < 0.18 else rng.uniform(195, 245))
             for k in range(4):
                 w = max(1, int(round(3.0 - 0.5 * k)))
                 p0, p1 = pts[k], pts[k + 1]
@@ -434,7 +435,7 @@ def paint(tx: Texels, base: mhdata.BaseMesh, verts: np.ndarray, body: bpy.types.
         return np.exp(-(((ax - cs) / rs) ** 2 + ((zz - cz) / rz) ** 2)) * face_front
 
     ez = float(eL.inner[1] + eL.outer[1]) / 2
-    hemo += 0.20 * blob(0.034, ez - 0.026, 0.020, 0.016)             # 兩頰
+    hemo += 0.18 * blob(0.031, ez - 0.023, 0.023, 0.016)             # 兩頰（與蘋果肌腮紅自然呼應）
     nose_tip = P[np.argmin(np.where(head, y, 9))]
     dn = np.linalg.norm(P - nose_tip, axis=1)
     hemo += 0.14 * np.exp(-(dn / 0.010) ** 2)                        # 鼻頭
@@ -516,8 +517,10 @@ def paint(tx: Texels, base: mhdata.BaseMesh, verts: np.ndarray, body: bpy.types.
         col = col * (1 - a_wet[:, None]) + WET * a_wet[:, None]
         rough = rough * (1 - a_wet) + 0.15 * a_wet
 
-    # ── 腮紅：移低至顴骨與蘋果肌中心（眼下留白約 1.3–1.5 cm，唔貼下眼瞼），範圍略收、保持淡粉強度 ──
-    a_bl = 0.72 * blob(0.036, ez - 0.028, 0.019, 0.010) + 0.10 * np.exp(-(dn / 0.009) ** 2)
+    # ── 腮紅：內上移約 3.5 mm 至蘋果肌中心，暖調且大範圍柔焦與面中自然融合（避免孤立冷粉霧斑） ──
+    a_bl = (0.58 * blob(0.0325, ez - 0.0245, 0.023, 0.014)
+            + 0.14 * blob(0.018, ez - 0.024, 0.022, 0.014)
+            + 0.09 * np.exp(-(dn / 0.009) ** 2))
     col *= (1 - a_bl[:, None]) + BLUSH_TINT * a_bl[:, None]
 
     # ── 唇：MakeHuman 唇遮罩銳化定形；咬唇漸層由 UV 中縫（上下唇相接處）往外淡出 ──
@@ -585,7 +588,7 @@ def paint(tx: Texels, base: mhdata.BaseMesh, verts: np.ndarray, body: bpy.types.
     cv_hair, cv_powder, cv_liner, cv_low, cv_hd, cv_gold = (Canvas() for _ in range(6))
     paint_brows(cv_hair, cv_powder, marks, rng)
     paint_liner(cv_liner, cv_low, marks)
-    _, hd_z = paint_huadian(cv_hd, cv_gold, marks)
+    hd_z = paint_huadian(cv_hd, cv_gold, marks)[1] if HUADIAN_ON else float('nan')
     blur = 0.00008 / CRES                     # 約為超取樣後貼圖像素的一半大小
     m_face = face_front & (zz > CZ0) & (zz < CZ1) & (np.abs(s) < CS1)
     f_idx = np.nonzero(m_face)[0]
@@ -595,13 +598,13 @@ def paint(tx: Texels, base: mhdata.BaseMesh, verts: np.ndarray, body: bpy.types.
         out = np.zeros(n)
         out[f_idx] = cv.sample(fs, fz, b)
         return out
-    hair_a = put(cv_hair)
-    powder_a = put(cv_powder, blur + 6)       # 眉粉邊緣暈開
+    hair_a = put(cv_hair, blur + 1.2)
+    powder_a = put(cv_powder, blur + 12)      # 眉粉邊緣更柔和暈開，去除生硬邊界
     head_fade = np.ones(n)
     for e in marks.values():
         tb = (ax - e.inner[0]) / (e.outer[0] - e.inner[0])
-        head_fade = np.minimum(head_fade, 0.28 + 0.72 * smoothstep(-0.15, 0.24, tb))
-    a_brow = 1 - (1 - 0.84 * powder_a * head_fade) * (1 - 0.99 * hair_a * (0.62 + 0.38 * head_fade))
+        head_fade = np.minimum(head_fade, 0.10 + 0.90 * smoothstep(-0.08, 0.32, tb))
+    a_brow = 1 - (1 - 0.72 * powder_a * head_fade) * (1 - 0.90 * hair_a * (0.35 + 0.65 * head_fade))
     col = col * (1 - a_brow[:, None]) + (BROW * hair_a[:, None] + BROW_POWDER * (1 - hair_a[:, None])) * a_brow[:, None]
     rough = rough * (1 - hair_a) + 0.72 * hair_a
     height += 0.00004 * hair_a

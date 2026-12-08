@@ -30,10 +30,13 @@ async function mtime(p) {
   }
 }
 
-const imageDecoder = async (b) => {
-  const { data, info } = await sharp(Buffer.from(b)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+const makeImageDecoder = (maxSize = 0) => async (b) => {
+  let img = sharp(Buffer.from(b));
+  if (maxSize > 0) img = img.resize(maxSize, maxSize, { fit: 'inside', withoutEnlargement: true });
+  const { data, info } = await img.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   return { width: info.width, height: info.height, data: new Uint8Array(data.buffer, data.byteOffset, data.length) };
 };
+const imageDecoder = makeImageDecoder(0);
 
 const PROFILES = {
   albedo: { isUASTC: false, isPerceptual: true, isSetKTX2SRGBTransferFunc: true, qualityLevel: 200, compressionLevel: 2 },
@@ -54,14 +57,18 @@ function countTriangles(doc) {
   return n;
 }
 
-const HQ_MATERIALS = new Set(['Skin', 'Eye']);
+// 臉、眼與頭髮是視線焦點：Hair 的細絲 alpha 邊緣在 ETC1S 下會出現 4×4 區塊鋸齒與黑框，改用 UASTC，並將圖集縮至 1024² 以兼顧 M1 8GB 記憶體
+const HQ_MATERIALS = new Set(['Skin', 'Eye', 'Hair']);
+/** 需縮放至指定最大邊長的材質貼圖（省 M1 統一記憶體與 GLB 體積，同時 2048→1024 兼作 2× 超取樣抗鋸齒） */
+const MAX_TEX_SIZE = new Map([['Hair', 1024], ['HairScalp', 1024]]);
 
-/** 依材質插槽判斷每張貼圖的用途（同一張圖可能同時是粗糙度與 AO：都屬 arm） */
+/** 依材質插槽判斷每張貼圖的用途（共用貼圖時 albedoHQ 優先於 albedo） */
 function textureRoles(doc) {
   const roles = new Map();
   for (const m of doc.getRoot().listMaterials()) {
     const set = (tex, role) => {
-      if (tex && !roles.has(tex)) roles.set(tex, role);
+      if (!tex) return;
+      if (!roles.has(tex) || (role === 'albedoHQ' && roles.get(tex) === 'albedo')) roles.set(tex, role);
     };
     set(m.getBaseColorTexture(), HQ_MATERIALS.has(m.getName()) ? 'albedoHQ' : 'albedo');
     set(m.getNormalTexture(), 'normal');
@@ -70,6 +77,21 @@ function textureRoles(doc) {
     set(m.getEmissiveTexture(), 'albedo');
   }
   return roles;
+}
+
+/** 計算每張貼圖的最大邊長上限（0 = 維持原解析度） */
+function textureMaxSizes(doc) {
+  const sizes = new Map();
+  for (const m of doc.getRoot().listMaterials()) {
+    const cap = MAX_TEX_SIZE.get(m.getName()) ?? 0;
+    if (!cap) continue;
+    for (const tex of [m.getBaseColorTexture(), m.getNormalTexture(), m.getMetallicRoughnessTexture(), m.getOcclusionTexture()]) {
+      if (!tex) continue;
+      const cur = sizes.get(tex) ?? 0;
+      sizes.set(tex, cur ? Math.min(cur, cap) : cap);
+    }
+  }
+  return sizes;
 }
 
 async function buildModel(mdl, io) {
@@ -162,7 +184,7 @@ async function buildBlenderModel(mdl, io) {
  * （gltf-transform 對蒙皮網格會把量化縮放寫進反綁定矩陣，蒙皮結果不變）。
  */
 /** 由執行期彈簧骨驅動的骨頭名稱 */
-const SPRING_BONE = /^(skirt|sleeve)_/;
+const SPRING_BONE = /^(skirt|sleeve|hair)_/;
 
 async function buildCharacter(name, io) {
   const dir = join(BLENDER, name);
@@ -172,9 +194,12 @@ async function buildCharacter(name, io) {
   const t0 = Date.now();
   const doc = await io.read(src);
   const roles = textureRoles(doc);
+  const maxSizes = textureMaxSizes(doc);
   if (roles.size) doc.createExtension(KHRTextureBasisu).setRequired(true);
   for (const [tex, role] of roles) {
-    const ktx = await encodeToKTX2(tex.getImage(), { imageDecoder, generateMipmap: true, ...PROFILES[role] });
+    const cap = maxSizes.get(tex) ?? 0;
+    const decoder = cap > 0 ? makeImageDecoder(cap) : imageDecoder;
+    const ktx = await encodeToKTX2(tex.getImage(), { imageDecoder: decoder, generateMipmap: true, ...PROFILES[role] });
     tex.setImage(ktx).setMimeType('image/ktx2').setURI(`${tex.getName() || role}.ktx2`);
   }
   const tris = countTriangles(doc);

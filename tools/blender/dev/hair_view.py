@@ -304,7 +304,13 @@ def main() -> None:
     scalp_mat = _make_simple_mat('HairScalpMat', (0.018, 0.013, 0.011, 1.0), rough=0.52, double_sided=True)
     hair_mat = _make_hair_mat('HairCardsMat', tex, use_alpha=True)
     jade_mat = _make_simple_mat('JadeHairpinMat', (0.86, 0.90, 0.85, 1.0), rough=0.18, subsurface=0.35, double_sided=False)
-    ribbon_mat = _make_simple_mat('RedRibbonMat', (0.28, 0.014, 0.011, 1.0), rough=0.40, sheen=0.18, double_sided=True)
+    ribbon_mat = _make_simple_mat('RedRibbonMat', (*hair.RIBBON_LINEAR, 1.0), rough=0.42, sheen=0.25, double_sided=True)
+    # 絲綢光澤設成暖朱紅而非純白，避免強光下泛粉紅
+    _rb_bsdf = ribbon_mat.node_tree.nodes['Principled BSDF']
+    if 'Sheen Tint' in _rb_bsdf.inputs:
+        _rb_bsdf.inputs['Sheen Tint'].default_value = (0.85, 0.24, 0.16, 1.0)
+    if 'Specular IOR Level' in _rb_bsdf.inputs:
+        _rb_bsdf.inputs['Specular IOR Level'].default_value = 0.28
 
     _assign_mat(objs['scalp'], scalp_mat)
     _assign_mat(objs['hair'], hair_mat)

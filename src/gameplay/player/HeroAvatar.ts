@@ -1,4 +1,4 @@
-import { AnimationAction, AnimationClip, AnimationMixer, Bone, Color, DoubleSide, Group, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, ShaderChunk, SkinnedMesh, Vector3 } from 'three';
+import { AnimationAction, AnimationClip, AnimationMixer, Bone, Color, DoubleSide, Group, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, ShaderChunk, SkinnedMesh, SRGBColorSpace, Vector3 } from 'three';
 import type { WebGLRenderer } from 'three';
 import { damp } from '../../core/MathUtil';
 import rig from '../../data/heroRig.json';
@@ -58,18 +58,21 @@ export class HeroAvatar {
   async load(renderer: WebGLRenderer): Promise<void> {
     const gltf = await getGltfLoader(renderer).loadAsync('./assets/models/hero.glb');
     const scene = gltf.scene;
-    // 眼球共用的材質升級表（避免左右眼重複建立或提早釋放原材質）
-    const eyeUpgraded = new Map<MeshStandardMaterial, MeshPhysicalMaterial>();
+    // 共用材質升級表（眼球、白玉簪、朱紅絲綢髮帶等升級為 MeshPhysicalMaterial，避免重複建立或提早釋放）
+    const upgradedMats = new Map<MeshStandardMaterial, MeshPhysicalMaterial>();
+    // 頭髮柔邊第二 pass（延後掛入場景，避免於 traverse 期間修改子節點陣列）
+    const softEdgePasses: Array<{ parent: Object3D; mesh: SkinnedMesh }> = [];
     scene.traverse((o) => {
       if (o instanceof Mesh) {
         o.castShadow = true;
         o.receiveShadow = true;
         // 蒙皮網格的包圍球取自綁定姿勢，翻滾、出招時會被誤裁：角色永遠在畫面中，直接關閉裁切
         if (o instanceof SkinnedMesh) o.frustumCulled = false;
-        if (o.material instanceof MeshStandardMaterial) tuneMaterial(o, o.material, eyeUpgraded);
+        if (o.material instanceof MeshStandardMaterial) tuneMaterial(o, o.material, upgradedMats, softEdgePasses);
       }
     });
-    for (const oldMat of eyeUpgraded.keys()) oldMat.dispose();
+    for (const { parent, mesh } of softEdgePasses) parent.add(mesh);
+    for (const oldMat of upgradedMats.keys()) oldMat.dispose();
     this.model.add(scene);
     const mixer = new AnimationMixer(scene);
     const clip = (name: string): AnimationClip => {
@@ -201,15 +204,102 @@ export class HeroAvatar {
   }
 }
 
+/** 紅髮帶朱紅色（sRGB 196, 58, 42），與設定圖及預覽一致 */
+const HAIR_RIBBON_COLOR = new Color().setRGB(196 / 255, 58 / 255, 42 / 255, SRGBColorSpace);
+/** 紅髮帶暖朱紅絲綢光澤（非純白，避免強光與斜角下泛粉紅） */
+const HAIR_RIBBON_SHEEN = new Color(0.88, 0.28, 0.20);
+/** 白玉簪羊脂米白微青色 */
+const HAIRPIN_JADE_COLOR = new Color(0.84, 0.88, 0.83);
+
 /** 依材質名稱做遊戲端的修補（glTF 表達不了的部分） */
 function tuneMaterial(
   mesh: Mesh,
   m: MeshStandardMaterial,
-  eyeUpgraded: Map<MeshStandardMaterial, MeshPhysicalMaterial>,
+  upgradedMats: Map<MeshStandardMaterial, MeshPhysicalMaterial>,
+  softEdgePasses: Array<{ parent: Object3D; mesh: SkinnedMesh }>,
 ): void {
   if (m.name.startsWith('Robe')) liningPatch(m);
   else if (m.name === 'Skin') skinPatch(m);
-  else if (m.name === 'Lash') {
+  else if (m.name === 'Hair') {
+    // 髮片主 pass：以 alphaTest + depthWrite 繪製核心不透明區域，徹底杜絕多層髮片排序閃爍
+    m.transparent = false;
+    m.alphaTest = 0.45;
+    m.depthWrite = true;
+    m.side = DoubleSide;
+    m.roughness = 1.0;
+    m.envMapIntensity = 0.28;
+    // 柔邊第二 pass（僅 +1 draw call）：在對主材質登記 shader 修補前先 clone，共用同一 geometry 與 skeleton，
+    // 只繪製 0.04 ≤ α < 0.45 的碎髮與髮尾柔邊
+    if (mesh instanceof SkinnedMesh && mesh.parent) {
+      const softMat = m.clone();
+      softMat.name = 'Hair_SoftEdge';
+      softMat.transparent = true;
+      softMat.depthWrite = false;
+      softMat.alphaTest = 0.04;
+      softMat.side = DoubleSide;
+      softMat.roughness = 1.0;
+      softMat.envMapIntensity = 0.28;
+      hairPatch(softMat, true);
+
+      const softMesh = new SkinnedMesh(mesh.geometry, softMat);
+      softMesh.name = `${mesh.name}_SoftEdge`;
+      softMesh.bind(mesh.skeleton, mesh.bindMatrix);
+      softMesh.position.copy(mesh.position);
+      softMesh.quaternion.copy(mesh.quaternion);
+      softMesh.scale.copy(mesh.scale);
+      softMesh.castShadow = false;
+      softMesh.receiveShadow = true;
+      softMesh.frustumCulled = false;
+      softMesh.renderOrder = 1;
+      softEdgePasses.push({ parent: mesh.parent, mesh: softMesh });
+    }
+    hairPatch(m, false);
+  } else if (m.name === 'HairScalp') {
+    // 頭皮底層：不透明深棕黑，壓低環境貼圖與掠射菲涅爾，確保髮縫下不泛灰白
+    m.transparent = false;
+    m.alphaTest = 0;
+    m.depthWrite = true;
+    m.side = DoubleSide;
+    m.roughness = 0.78;
+    m.envMapIntensity = 0.22;
+    hairScalpPatch(m);
+  } else if (m.name === 'Hairpin') {
+    // 白玉簪：升級為 MeshPhysicalMaterial，營造羊脂白玉的溫潤拋光光澤
+    let phys = upgradedMats.get(m);
+    if (!phys) {
+      phys = new MeshPhysicalMaterial({
+        name: m.name,
+        color: HAIRPIN_JADE_COLOR.clone(),
+        side: m.side,
+        metalness: 0.0,
+        roughness: 0.20,
+        clearcoat: 0.45,
+        clearcoatRoughness: 0.16,
+        ior: 1.56,
+        envMapIntensity: 1.05,
+      });
+      upgradedMats.set(m, phys);
+    }
+    mesh.material = phys;
+  } else if (m.name === 'HairRibbon') {
+    // 朱紅絲綢髮帶：雙面渲染＋暖朱紅絲綢 sheen，避免強光或環境光下泛粉紅
+    let phys = upgradedMats.get(m);
+    if (!phys) {
+      phys = new MeshPhysicalMaterial({
+        name: m.name,
+        color: HAIR_RIBBON_COLOR.clone(),
+        side: DoubleSide,
+        metalness: 0.0,
+        roughness: 0.44,
+        sheen: 0.26,
+        sheenRoughness: 0.42,
+        sheenColor: HAIR_RIBBON_SHEEN.clone(),
+        envMapIntensity: 0.55,
+      });
+      upgradedMats.set(m, phys);
+    }
+    mesh.material = phys;
+  } else if (m.name === 'Lash') {
     // 睫毛髮片：半透明混合、不寫深度（細毛邊緣才不會出現方塊）；不投影（整片卡會投成實心影子）
     m.transparent = true;
     m.depthWrite = false;
@@ -219,7 +309,7 @@ function tuneMaterial(
     mesh.renderOrder = 2;
   } else if (m.name === 'Eye') {
     // 眼球角膜高光（眼神光）：升級為 MeshPhysicalMaterial，加清漆層模擬淚膜與角膜折射高光
-    let phys = eyeUpgraded.get(m);
+    let phys = upgradedMats.get(m);
     if (!phys) {
       phys = new MeshPhysicalMaterial({
         name: m.name,
@@ -241,10 +331,98 @@ function tuneMaterial(
         specularIntensity: 1.0,
         envMapIntensity: 2.2,
       });
-      eyeUpgraded.set(m, phys);
+      upgradedMats.set(m, phys);
     }
     mesh.material = phys;
   }
+}
+
+const SPECULAR_LINE = 'reflectedLight.directSpecular += irradiance * specularBRDF * material.multiScatteringCompensation;';
+
+/**
+ * 頭髮各向異性著色器修補（簡化 Kajiya-Kay 雙瓣高光＋掠射菲涅爾壓抑，經 addShaderPatch 完整保留 CSM 陰影）：
+ *  - 切線直接取自 Three.js 法線貼圖建立的 UV V 方向（tbn[1]，沿每條髮片從根到尾），免額外 flow 貼圖取樣。
+ *  - 主高光帶偏細暖白、副高光帶偏深栗暖棕，呈現自然絲滑天使光圈。
+ *  - 壓低 material.specularF90 與環境高光，防止黑髮在黃昏側光／逆光下泛灰白。
+ *  - softEdge=true 時略過 α ≥ 0.45 的像素（已由主 pass 寫入深度），僅柔化半透明碎髮邊緣。
+ */
+function hairPatch(m: MeshStandardMaterial, softEdge: boolean): void {
+  const chunk = ShaderChunk.lights_physical_pars_fragment;
+  if (!chunk.includes(SPECULAR_LINE) || !chunk.includes(DIFFUSE_LINE)) {
+    console.warn('three.js 光照區塊已變動，略過頭髮各向異性修補');
+    return;
+  }
+  const patched = chunk
+    .replace(
+      SPECULAR_LINE,
+      `vec3 kkH = normalize( directLight.direction + geometryViewDir );
+      vec3 kkT1 = normalize( gHairT + geometryNormal * ( -0.07 + gHairShift ) );
+      vec3 kkT2 = normalize( gHairT + geometryNormal * ( 0.14 + gHairShift * 1.35 ) );
+      float kkDot1 = dot( kkT1, kkH );
+      float kkDot2 = dot( kkT2, kkH );
+      float kkSin1 = sqrt( max( 0.0, 1.0 - kkDot1 * kkDot1 ) );
+      float kkSin2 = sqrt( max( 0.0, 1.0 - kkDot2 * kkDot2 ) );
+      float kkSpec1 = pow( kkSin1, 220.0 );
+      float kkSpec2 = pow( kkSin2, 64.0 );
+      float kkMask = smoothstep( -0.15, 0.25, dot( geometryNormal, directLight.direction ) );
+      float kkGrazing = 1.0 - 0.55 * pow( 1.0 - saturate( dot( geometryNormal, geometryViewDir ) ), 3.0 );
+      // 設定圖：烏黑髮，只有一圈淡冷灰絲光（約 #4A4347）；KK 的 sin^p 在髮絲垂直半向量處大面積接近 1，
+      // 所以強度要細、指數要高，否則成頭會被次高光染成啡金色
+      vec3 kkSpec = ( vec3( 0.30, 0.28, 0.28 ) * 0.09 * kkSpec1 + vec3( 0.30, 0.22, 0.17 ) * 0.035 * kkSpec2 );
+      reflectedLight.directSpecular += directLight.color * kkSpec * kkMask * kkGrazing * ( 1.0 - 0.35 * material.roughness );`,
+    )
+    .replace(
+      DIFFUSE_LINE,
+      `float hairWrapNL = saturate( ( dot( geometryNormal, directLight.direction ) + 0.16 ) / 1.16 );
+      reflectedLight.directDiffuse += hairWrapNL * directLight.color * diffuseBRDF * ( 1.0 - F * 0.35 );`,
+    );
+
+  addShaderPatch(m, (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <lights_physical_pars_fragment>',
+        `vec3 gHairT = vec3( 0.0, 1.0, 0.0 );\nfloat gHairShift = 0.0;\n${patched}`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        #ifdef USE_NORMALMAP_TANGENTSPACE
+          vec3 _hairB = tbn[ 1 ];
+          gHairT = ( dot( _hairB, _hairB ) > 1e-6 ) ? normalize( _hairB ) : vec3( 0.0, 1.0, 0.0 );
+          gHairShift = mapN.x * 0.14 + sin( vNormalMapUv.x * 220.0 ) * 0.04;
+        #else
+          gHairT = normalize( cross( normal, vec3( 1.0, 0.0, 0.0 ) ) );
+          gHairShift = 0.0;
+        #endif`,
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+        material.specularColor = vec3( 0.018, 0.014, 0.011 );
+        material.specularColorBlended = material.specularColor;
+        material.specularF90 = 0.22;`,
+      );
+    if (softEdge) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <alphatest_fragment>',
+        `#include <alphatest_fragment>
+        if ( diffuseColor.a >= 0.45 ) discard;`,
+      );
+    }
+  }, softEdge ? 'hero-hair-soft' : 'hero-hair');
+}
+
+/** 頭皮底層壓低掠射菲涅爾，確保與主髮片深棕黑無縫融合 */
+function hairScalpPatch(m: MeshStandardMaterial): void {
+  addShaderPatch(m, (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_physical_fragment>',
+      `#include <lights_physical_fragment>
+      material.specularColor = vec3( 0.015, 0.012, 0.010 );
+      material.specularColorBlended = material.specularColor;
+      material.specularF90 = 0.18;`,
+    );
+  }, 'hero-hair-scalp');
 }
 
 /**
