@@ -3,7 +3,7 @@
 ## New quality standard (read before anything else)
 The owner chose the 00GameDevs library as THE visual standard ("it matches exactly the result I want").
 - Read docs/standards/VISUAL_STANDARD.md in full and assets-src/vfx-ref/INDEX.md; before writing any visual part, open the closest reference file there and follow how it is written (lifecycle, shader-driven motion, layered composition, cel bands, opaque discard smoke, assembleObject parts + onBeforeCompile detail material).
-- All magic/impact visuals come from src/vfx (VfxManager and the BossVfx facade from task T9d); do not hand-write new spell effects. Player and Boss share the same effect set.
+- All magic/impact visuals come from src/vfx (VfxManager and the BossVfx facade from task T9d); do not hand-write new spell effects. The player and the Boss must NOT use the same effects: same library and style, but no effect id is used by both sides.
 - Name in the report which reference files and techniques you followed.
 
 開工前請先讀：

@@ -3,7 +3,17 @@
 ## New quality standard (read before anything else)
 The owner chose the 00GameDevs library as THE visual standard ("it matches exactly the result I want").
 - Read docs/standards/VISUAL_STANDARD.md in full and assets-src/vfx-ref/INDEX.md; before writing any visual part, open the closest reference file there and follow how it is written (lifecycle, shader-driven motion, layered composition, cel bands, opaque discard smoke, assembleObject parts + onBeforeCompile detail material).
-- All magic/impact visuals come from src/vfx (VfxManager and the BossVfx facade from task T9d); do not hand-write new spell effects. Player and Boss share the same effect set.
+- All magic/impact visuals come from src/vfx (VfxManager and the BossVfx facade from task T9d); do not hand-write new spell effects. The player and the Boss must NOT use the same effects: same library and style, but no effect id is used by both sides.
+- Boss effect set (player never uses these). Update src/vfx/BossVfx.ts from task T9d to exactly this mapping:
+  - telegraphs: standalone/spell-indicator-circle / -sector / -rectangle (`progressMode:'manual'`);
+  - ground smash: presets/magma-fissure + standalone/hellfire-pillar (small);
+  - arm sweep: standalone/thousand-slashes along the arc;
+  - rock throw: standalone/dark-gravity-sphere (purple-black orb slam) — NOT meteor-strike (that is the player's earth skill);
+  - core beam: standalone/dark-annihilation-beam — NOT charged-beam;
+  - enrage: standalone/dark-lightning;
+  - rise from the ground: standalone/dark-pillar-burst;
+  - death: standalone/colorful-big-explosion.
+
 - Name in the report which reference files and techniques you followed.
 
 開工前請先讀：
