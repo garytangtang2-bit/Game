@@ -1,0 +1,25 @@
+# 全遊戲物件重做清單
+
+Gary 2026-12-08：「遊戲裏面每一個物件全部都要重新整過，要整得非常有細節。」
+每一件都要跟 `docs/standards/VISUAL_STANDARD.md` 做，完成後由 Claude 截圖驗收先剔。
+
+| 物件 | 檔案 | 負責任務 | 狀態 |
+|---|---|---|---|
+| 天空、夕陽、光暈、高空卷雲 | `src/arena/SunsetSky.ts`、`src/render/SkyDome.ts` | T9b1r | 修 shader 錯誤中 |
+| 積雲、雲海 | `src/arena/CloudSea.ts`、`src/arena/sky/**` | T9b1r | 修 shader 錯誤中 |
+| 遠景浮島、古堡、遠景樹 | `src/arena/DistantIslands.ts`、`src/arena/distant/**` | T9b1r | 待驗收 |
+| 競技場建築（牆、塔、鐘樓、拱窗、門、屋頂、旗） | `src/arena/destruction/**` | T9b2r | 進行中 |
+| 破壞碎片、塵煙、地裂 | `src/arena/destruction/**` | T9b2r | 進行中 |
+| 廣場地磚 | `src/arena/ground/**`（取代 `PlazaSlabs.ts`） | T9b2r | 進行中 |
+| 草地（painterly-grass） | `src/arena/ground/**`（取代 `GrassField.ts`） | T9b2r | 進行中 |
+| 主浮島本體（岩壁、懸崖、底部垂岩、島邊） | `src/arena/ArenaTerrain.ts`、`src/arena/islandGeo.ts` | T9f | 新任務 |
+| 島上道具（石、樹叢、花、樹、木箱、桶、圍欄、燈、旗） | `src/arena/IslandProps.ts` | T9f | 新任務 |
+| 主角 | `src/gameplay/player/**`、`src/gameplay/character/**` | T9e | 進行中 |
+| 對手 | `src/gameplay/opponent/Opponent.ts` | T9e | 進行中 |
+| 法杖、手光、施法符文 | `src/gameplay/character/**` | T9e | 進行中 |
+| 全部魔法特效（普攻、5 招、大招） | `src/skills/**`、`src/vfx/**` | T9d | 進行中 |
+| Boss（古岩守衛）同 Boss 招式 | `src/gameplay/boss/**`（新） | T9c | 等 T9d |
+| 敵人標記、頭頂血條、畫面外箭頭、準星變色 | `src/ui/**` | T9g | 等 T9d、T9e |
+| HUD、技能欄、準星、命中標記、傷害數字、選單、標題 | `src/ui/**` | T9a2 | 等 T9e |
+| 飛行、披風、衣擺、施法動作細節 | 角色動畫 | T9a2 | 等 T9e |
+| Boss 動作、Boss UI | Boss 動畫、UI | T9c2 | 等 T9c |
