@@ -78,6 +78,8 @@ export interface SkillCastContext {
   readonly onSkyDarken?: (durationSec: number) => void;
   readonly onScreenFlash?: (intensity: number, kind: 'lightning' | 'earth' | 'ultimate') => void;
   readonly onSlowMo?: (durationSec: number, scale?: number) => void;
+  /** 觸發 00GameDevs 全畫面衝擊幀（大招終結命中瞬間） */
+  readonly onImpactFrame?: (hitPos: Vector3) => void;
 }
 
 /** 單一技能實作介面 */

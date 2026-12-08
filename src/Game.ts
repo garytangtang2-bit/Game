@@ -1,5 +1,6 @@
 import { Scene, Vector3 } from 'three';
 import { ArenaLevel } from './arena/ArenaLevel';
+import { sampleIslandHeight } from './arena/islandGeo';
 import { setupArenaDebugGui, type DebugGuiHandle } from './arena/debugGui';
 import { createTuning, type ArenaTuning } from './arena/tuning';
 import type { GameBus } from './core/Events';
@@ -8,8 +9,10 @@ import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
 import { IntroSequence } from './gameplay/camera/IntroCamera';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
+import { resolveCharacterPairSeparation } from './gameplay/character/CharacterPhysics';
 import { COMBAT_CONST, type CombatSkillKind, type CombatTarget, type DamageEvent } from './gameplay/combat/types';
 import { Opponent } from './gameplay/opponent/Opponent';
+import { runDebugClipTest, type ClipTestReport } from './gameplay/player/ClipTestRunner';
 import { MageAvatar } from './gameplay/player/MageAvatar';
 import { PlayerController } from './gameplay/player/PlayerController';
 import type { PhysicsWorld } from './physics/PhysicsWorld';
@@ -27,6 +30,10 @@ import { MatchOverlay } from './ui/MatchOverlay';
 import { PauseMenu } from './ui/PauseMenu';
 import { TitleScreen } from './ui/TitleScreen';
 import { UiState, type AimTargetKind, type ScreenPoint } from './ui/UiState';
+import { BossVfx } from './vfx/BossVfx';
+import type { VfxHandle } from './vfx/types';
+import { resolveVfxId, VFX_IDS, VFX_LIBRARY } from './vfx/VfxLibrary';
+import { VfxManager } from './vfx/VfxManager';
 
 export type GameState = 'loading' | 'title' | 'intro' | 'playing' | 'paused' | 'ended' | 'bench';
 export type FrameHook = (realDt: number) => void;
@@ -108,6 +115,8 @@ export class Game {
   readonly player: PlayerController;
   readonly avatar: MageAvatar;
   readonly opponent: Opponent;
+  readonly vfx: VfxManager;
+  readonly bossVfx: BossVfx;
   readonly skills: SkillManager;
   readonly hud: Hud;
   /** 唯讀 UI 狀態與命中事件匯流排（供 UI agent 直接讀取與訂閱 onHit） */
@@ -145,6 +154,7 @@ export class Game {
   private frameMsAvg = 16.7;
   private frameMsPeak = 16.7;
   private frameWindow = 0;
+  private wasPlayerDashing = false;
   private skillDemoWatch: SkillDemoWatch | null = null;
 
   constructor(
@@ -171,7 +181,7 @@ export class Game {
 
     // 關卡雲海、草地透光與遠景剪影維持對準天空太陽 sunDiscDirection，與主光分離
     this.level = new ArenaLevel(this.scene, physics, this.tuning, this.atmosphere.sunDiscDirection);
-    this.avatar = new MageAvatar();
+    this.avatar = new MageAvatar(physics);
     this.scene.add(this.avatar.root);
     this.opponent = new Opponent(
       physics, this.level.opponentStart, this.level.playerStart,
@@ -180,11 +190,15 @@ export class Game {
     this.scene.add(this.opponent.root);
     this.player = new PlayerController(physics, this.level.playerStart, this.level.playerStartYaw, this.tuning.move);
     physics.bind(this.player.body, this.avatar.root);
+    this.vfx = new VfxManager();
+    this.bossVfx = new BossVfx(this.vfx);
+    this.scene.add(this.vfx.group);
     this.skills = new SkillManager(
       physics, this.time, this.camera, this.pipeline, this.player,
-      this.avatar, this.level.destruction, this.tuning.skills,
+      this.avatar, this.level.destruction, this.tuning.skills, this.vfx,
     );
     this.scene.add(this.skills.group);
+    this.wireWorldVfxHooks();
 
     this.hud = new Hud(ui);
     this.damageNumbers = new DamageNumbers(ui);
@@ -244,11 +258,15 @@ export class Game {
       hovering: false,
     });
     this.skills.prepareWarmup(this.camera.camera);
+    this.pipeline.setImpactFrameSubjects([this.avatar.root, this.opponent.root]);
+    await this.vfx.prewarm(this.pipeline.renderer, this.camera.camera, this.scene);
+    this.pipeline.prewarmImpactFrame();
 
     const r = this.pipeline.renderer;
     r.compile(this.scene, this.camera.camera);
     // 實際跑過一次完整後處理與陰影管線，強制驅動完成 PSO 連結與 InstancedMesh/Points 緩衝上傳，消除首次施法卡頓
     this.pipeline.render(0);
+    this.vfx.reset();
     this.skills.reset();
     this.avatar.reset();
     this.camera.reset(this.level.playerStartYaw);
@@ -294,6 +312,7 @@ export class Game {
   /** 重置雙方狀態並進入開局掃鏡與倒數階段 */
   private startMatchIntro(): void {
     this.level.reset();
+    this.vfx.reset();
     this.skills.reset();
     this.damageNumbers.clear();
     this.matchOverlay.hideAll();
@@ -551,6 +570,7 @@ export class Game {
     this.pipeline.setSunDirection(this.atmosphere.sunDiscDirection);
     this.level.applyQuality(this.settings.quality);
     this.level.applyTuning(this.tuning, this.atmosphere.sunDiscDirection);
+    this.vfx.applyQuality(this.settings.quality);
     this.bus.emit('quality:applied', { level: this.settings.quality });
   }
 
@@ -606,6 +626,9 @@ export class Game {
       grounded: this.player.grounded,
       dashing: this.player.dashing,
       hovering: this.player.hovering,
+      isFlying: this.player.isFlying,
+      isBoosting: this.player.isBoosting,
+      localAcceleration: this.player.localAcceleration,
     });
     this.opponent.update(simulating ? gameDt : realDt);
 
@@ -648,6 +671,10 @@ export class Game {
         this.skills.castPlayerUltimate();
       }
       this.skills.update(gameDt, realDt, this.time.elapsed, this.input, this.endDelayTimer < 0);
+      if (this.player.dashing && !this.wasPlayerDashing) {
+        this.vfx.spawn('presets/smoke-puff', { position: this.player.position, size: 0.48, color: '#cfc7be' });
+      }
+      this.wasPlayerDashing = this.player.dashing;
       this.updateSkillDemoWatch(realDt);
       this.damageNumbers.update(realDt, this.camera.camera);
       this.syncHud();
@@ -655,6 +682,7 @@ export class Game {
       this.updateTitleCamera(realDt);
     }
 
+    this.vfx.update(simulating ? gameDt : realDt, realDt, this.camera.camera);
     this.level.update(simulating ? gameDt : realDt, this.time.elapsed);
     this.atmosphere.update();
     this.updateScreenFlash(realDt);
@@ -778,23 +806,32 @@ export class Game {
     if (!enabled) this.pipeline.dynamicRes.reset();
   }
 
-  /** 防止主角與對手在同一物理步長內相向移動造成膠囊重疊穿模 */
+  /** 防止主角與對手在同一物理步長內相向移動造成膠囊重疊穿模（經 Rapier 牆體檢查絕不推入牆內） */
   private resolveFighterSeparation(): void {
-    if (!this.opponent.alive) return;
-    const pt = this.player.body.translation();
-    const ot = this.opponent.mover.body.translation();
-    if (Math.abs(pt.y - ot.y) > 1.2) return;
-    const dx = pt.x - ot.x;
-    const dz = pt.z - ot.z;
-    const minDist = 0.72;
-    const d2 = dx * dx + dz * dz;
-    if (d2 >= minDist * minDist || d2 < 1e-6) return;
-    const dist = Math.sqrt(d2);
-    const push = (minDist - dist) * 0.52;
-    const nx = dx / dist;
-    const nz = dz / dist;
-    this.player.body.setTranslation({ x: pt.x + nx * push, y: pt.y, z: pt.z + nz * push }, true);
-    this.opponent.mover.body.setTranslation({ x: ot.x - nx * push, y: ot.y, z: ot.z - nz * push }, true);
+    resolveCharacterPairSeparation(
+      this.physics,
+      {
+        body: this.player.body, collider: this.player.collider,
+        controller: this.player.controller, alive: this.playerHp > 0, velocity: this.player.velocity,
+      },
+      {
+        body: this.opponent.mover.body, collider: this.opponent.mover.collider,
+        controller: this.opponent.mover.controller, alive: this.opponent.alive, velocity: this.opponent.mover.velocity,
+      },
+    );
+  }
+
+  /** 除錯防穿模測試（window.__game.debugClipTest）：將主角推向各主島建築面與對手，回報最大穿透深度（須 < 0.03 m） */
+  debugClipTest(stepsPerCase = 120): ClipTestReport {
+    this.ensureDebugPlaying(true);
+    return runDebugClipTest({
+      physics: this.physics,
+      input: this.input,
+      player: this.player,
+      avatar: this.avatar,
+      opponent: this.opponent,
+      playerAlive: this.playerHp > 0,
+    }, stepsPerCase);
   }
 
   /** 確保除錯指令呼叫時處於可模擬狀態，且在無 Pointer Lock 時自動切入 debug-fallback */
@@ -1073,6 +1110,62 @@ export class Game {
       preserveDrawingBuffer: this.pipeline.preserveDrawingBuffer,
       dataUrl: canvas.toDataURL('image/png'),
     };
+  }
+
+  /** 綁定建築倒塌／大碎片落地、主角飛行降落之共用 00GameDevs 特效 */
+  private wireWorldVfxHooks(): void {
+    this.level.destruction.onCollapse = (ev) => {
+      if (ev.phase === 'impact') {
+        this.vfx.spawn('presets/smoke-puff', { position: ev.position, size: 0.7 + ev.intensity * 0.65, color: '#c8bfb2' });
+        this.vfx.spawn('presets/shockwave', { position: ev.position, size: 0.52 + ev.intensity * 0.42, color: '#e6c9a2' });
+      } else {
+        this.vfx.spawn('presets/smoke-puff', { position: ev.position, size: 0.58, color: '#c8bfb2' });
+      }
+    };
+    this.player.onFlightExit(() => {
+      this.vfx.spawn('presets/smoke-puff', { position: this.player.position, size: 0.52, color: '#cfc7be' });
+    });
+  }
+
+  /**
+   * 除錯特效預覽（?debug 下透過 window.__game.debugVfx(id, x?, z?) 於鏡頭前方生成任意 00GameDevs 特效）。
+   * 支援完整 ID（如 presets/shockwave）、短名稱（如 shockwave）與 impact-frame。
+   */
+  debugVfx(id: string, x?: number, z?: number): VfxHandle | 'impact-frame' | null {
+    if (!this.debugMode) {
+      console.warn('[debugVfx] 請在網址加上 ?debug 後再使用 debugVfx');
+      return null;
+    }
+    this.ensureDebugPlaying(true);
+    if (id === 'impact-frame' || id === 'standalone/impact-frame') {
+      this.pipeline.triggerImpactFrame();
+      return 'impact-frame';
+    }
+    const resolved = resolveVfxId(id);
+    if (!resolved) {
+      console.warn(`[debugVfx] 未知特效 ID: "${id}"，可用清單:`, [...VFX_IDS, 'standalone/impact-frame']);
+      return null;
+    }
+    const cam = this.camera.camera;
+    const fwd = new Vector3();
+    cam.getWorldDirection(fwd);
+    const meta = VFX_LIBRARY[resolved];
+    const hasCoords = typeof x === 'number' && Number.isFinite(x) && typeof z === 'number' && Number.isFinite(z);
+    const px = hasCoords ? x : cam.position.x + fwd.x * 10;
+    const pz = hasCoords ? z : cam.position.z + fwd.z * 10;
+    const groundY = sampleIslandHeight(px, pz);
+    const isAirborne = meta.category === 'projectile' || meta.category === 'beam' || meta.category === 'shield';
+    const pos = new Vector3(px, isAirborne ? Math.max(groundY + 1.4, cam.position.y - 0.2) : groundY + 0.05, pz);
+
+    const endPos = pos.clone().addScaledVector(fwd, 12);
+    return this.vfx.spawn(resolved, {
+      position: pos,
+      direction: fwd,
+      travelSpeed: meta.category === 'projectile' ? 14 : undefined,
+      endpoints: meta.category === 'beam' ? [pos, endPos] : undefined,
+      progressMode: meta.category === 'indicator' ? 'auto' : undefined,
+      groundY,
+    });
   }
 
   get uiRoot(): HTMLElement {

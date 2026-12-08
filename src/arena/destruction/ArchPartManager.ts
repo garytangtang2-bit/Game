@@ -24,6 +24,7 @@ export interface ArchPartRuntime {
 
 const PART_KINDS: readonly ArchPartKind[] = [
   'roofCone', 'roofOct', 'roofFinial', 'archFrame', 'windowDark', 'windowGlow', 'woodGate',
+  'stoneDetail', 'ironBracket', 'ivyStrand',
 ];
 const FALL_KILL_Y = -26;
 
@@ -58,6 +59,7 @@ export class ArchPartManager {
     const geos = getArchPartGeometries();
     const counts: Record<ArchPartKind, number> = {
       roofCone: 0, roofOct: 0, roofFinial: 0, archFrame: 0, windowDark: 0, windowGlow: 0, woodGate: 0,
+      stoneDetail: 0, ironBracket: 0, ivyStrand: 0,
     };
 
     for (const b of buildings) {
@@ -74,7 +76,7 @@ export class ArchPartManager {
 
     const makeMesh = (kind: ArchPartKind): InstancedMesh => {
       const m = new InstancedMesh(geos[kind], materials.archParts[kind], Math.max(1, counts[kind]));
-      m.castShadow = kind !== 'windowDark' && kind !== 'windowGlow';
+      m.castShadow = kind !== 'windowDark' && kind !== 'windowGlow' && kind !== 'ivyStrand';
       m.receiveShadow = true;
       m.frustumCulled = false;
       m.name = `arch_${kind}`;
@@ -90,6 +92,9 @@ export class ArchPartManager {
       windowDark: makeMesh('windowDark'),
       windowGlow: makeMesh('windowGlow'),
       woodGate: makeMesh('woodGate'),
+      stoneDetail: makeMesh('stoneDetail'),
+      ironBracket: makeMesh('ironBracket'),
+      ivyStrand: makeMesh('ivyStrand'),
     };
     for (const k of PART_KINDS) this.group.add(this.meshes[k]);
     this.rebuildStatic();
@@ -151,13 +156,15 @@ export class ArchPartManager {
     } else if (s.kind === 'roofCone' || s.kind === 'roofOct') {
       this.shards.spawnRoofShatter(wx, wy, wz, s.sx, vel, lowQuality ? 4 : 7);
       this.particles.spawnCollapseDust(wx, wy, wz, Math.max(2.6, s.sx * 0.48));
-    } else if (s.kind === 'archFrame') {
-      this.shards.spawnStoneShatter(wx, wy, wz, s.yaw, Math.min(1.1, s.sx), Math.min(1.1, s.sy * 0.55), s.sz, s.color, vel, 'chunk', lowQuality ? 2 : 3);
-      this.particles.spawnImpactPuff(wx, wy, wz, 0.75, s.color);
+    } else if (s.kind === 'archFrame' || s.kind === 'stoneDetail') {
+      this.shards.spawnStoneShatter(wx, wy, wz, s.yaw, Math.min(1.0, s.sx), Math.min(1.0, s.sy * 0.55), s.sz, s.color, vel, 'chunk', lowQuality ? 2 : 3);
+      this.particles.spawnImpactPuff(wx, wy, wz, 0.72, s.color);
     } else if (s.kind === 'windowGlow' || s.kind === 'windowDark') {
       this.particles.spawnBurst(wx, wy, wz, 2, s.kind === 'windowGlow' ? 0xffb858 : 0x3b405a);
-    } else if (s.kind === 'roofFinial') {
+    } else if (s.kind === 'roofFinial' || s.kind === 'ironBracket') {
       this.particles.spawnImpactPuff(wx, wy, wz, 0.5, 0x3e4656);
+    } else if (s.kind === 'ivyStrand') {
+      this.particles.spawnBurst(wx, wy, wz, 3, 0x4b6e35);
     }
   }
 
@@ -171,8 +178,8 @@ export class ArchPartManager {
     const p = this.parts[partIdx]!;
     if (p.state !== 0 && p.state !== 3) return;
     const s = p.spec;
-    // 窗內暗／光面在脫離牆體時直接化作玻璃微塵消散，免得空中懸浮平板
-    if (s.kind === 'windowDark' || s.kind === 'windowGlow') {
+    // 窗內暗／光面與常春藤在脫離牆體時直接散落消散，免得空中懸浮
+    if (s.kind === 'windowDark' || s.kind === 'windowGlow' || s.kind === 'ivyStrand') {
       this.shatterPartAt(partIdx, s.x, s.y, s.z, vel, false);
       return;
     }

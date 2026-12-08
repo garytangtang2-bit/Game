@@ -3,7 +3,7 @@ import type { Vector3 } from 'three';
 /** 磚塊材質種類：灰紫主磚、帶青苔石磚、深色壓頂／雉堞磚（每種一個 InstancedMesh） */
 export type BrickMaterialKind = 'stone' | 'moss' | 'trim';
 
-/** 可破壞建築細節部件種類（屋頂尖頂、鐵尖刺、半圓拱窗框、暗窗／暖光窗、城門木門） */
+/** 可破壞建築細節部件種類（屋頂尖頂、鐵尖刺、拱窗框、窗面、木門、石雕排水槽、鍛鐵支架旗桿、常春藤） */
 export type ArchPartKind =
   | 'roofCone'
   | 'roofOct'
@@ -11,7 +11,10 @@ export type ArchPartKind =
   | 'archFrame'
   | 'windowDark'
   | 'windowGlow'
-  | 'woodGate';
+  | 'woodGate'
+  | 'stoneDetail'
+  | 'ironBracket'
+  | 'ivyStrand';
 
 /** 可破壞建築細節部件規格（支撐層流失或受擊時隨建築傾倒並撞碎） */
 export interface ArchPartSpec {
@@ -82,6 +85,8 @@ export interface StaticBoxSpec {
   /** 對應覆蓋的建築層範圍 [minLayer, maxLayer] */
   minLayer: number;
   maxLayer: number;
+  /** 碰撞體形狀：預設長方盒，圓塔使用圓柱以精準貼合石面、避免星形外凸 */
+  shape?: 'box' | 'cylinder';
 }
 
 /** 紅色旗幡裝飾規格 */

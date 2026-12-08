@@ -216,8 +216,11 @@ export class DestructionSystem {
             .setTranslation(spec.x, spec.y, spec.z)
             .setRotation({ x: 0, y: Math.sin(spec.yaw * 0.5), z: 0, w: Math.cos(spec.yaw * 0.5) }),
         );
+        const colDesc = spec.shape === 'cylinder'
+          ? this.physics.R.ColliderDesc.cylinder(spec.hy, spec.hx)
+          : this.physics.R.ColliderDesc.cuboid(spec.hx, spec.hy, spec.hz);
         this.physics.world.createCollider(
-          this.physics.R.ColliderDesc.cuboid(spec.hx, spec.hy, spec.hz).setCollisionGroups(CollisionGroups.structure),
+          colDesc.setCollisionGroups(CollisionGroups.structure),
           body,
         );
         this.staticColliders.push({ spec, body });
@@ -430,10 +433,41 @@ export class DestructionSystem {
   ): void {
     if (affectedBuildings.size === 0) return;
 
+    // 僅移除實際已有磚塊受損落入該碰撞盒範圍（含旋轉局部空間）的靜態碰撞體，保留完好牆段碰撞避免穿模
     for (const sc of this.staticColliders) {
       if (!sc.body || !affectedBuildings.has(sc.spec.buildingId)) continue;
-      const minL = minDamagedLayer.get(sc.spec.buildingId) ?? 0;
-      if (sc.spec.maxLayer >= minL) {
+      const sp = sc.spec;
+      const minL = minDamagedLayer.get(sp.buildingId) ?? 999;
+      if (sp.maxLayer < minL) continue;
+      const indices = this.buildingBricks[sp.buildingId];
+      if (!indices) continue;
+      const c = Math.cos(-sp.yaw);
+      const s = Math.sin(-sp.yaw);
+      let hitBox = false;
+      for (const idx of indices) {
+        const br = this.bricks[idx]!;
+        if (br.state === 0) continue;
+        const bs = br.spec;
+        if (bs.layer < sp.minLayer || bs.layer > sp.maxLayer) continue;
+        const dx = bs.x - sp.x;
+        const dy = bs.y - sp.y;
+        const dz = bs.z - sp.z;
+        if (Math.abs(dy) > sp.hy + bs.sy * 0.5 + 0.15) continue;
+        if (sp.shape === 'cylinder') {
+          if (Math.hypot(dx, dz) <= sp.hx + Math.max(bs.sx, bs.sz) * 0.5 + 0.2) {
+            hitBox = true;
+            break;
+          }
+          continue;
+        }
+        const lx = dx * c + dz * s;
+        const lz = -dx * s + dz * c;
+        if (Math.abs(lx) <= sp.hx + bs.sx * 0.5 + 0.2 && Math.abs(lz) <= sp.hz + bs.sz * 0.5 + 0.2) {
+          hitBox = true;
+          break;
+        }
+      }
+      if (hitBox) {
         this.physics.world.removeRigidBody(sc.body);
         sc.body = null;
       }
@@ -484,6 +518,13 @@ export class DestructionSystem {
 
         const bParts = this.archParts.buildingParts[bid] ?? [];
         if (collapseStartLayer >= 0) {
+          // 整段倒塌層以上的靜態碰撞盒同步移除，避免上層傾倒後留下空中不可見碰撞盒
+          for (const sc of this.staticColliders) {
+            if (sc.body && sc.spec.buildingId === bid && sc.spec.maxLayer >= collapseStartLayer) {
+              this.physics.world.removeRigidBody(sc.body);
+              sc.body = null;
+            }
+          }
           const upperBricks: number[] = [];
           for (let l = collapseStartLayer; l <= maxLayer; l++) {
             const arr = byLayer.get(l);
@@ -862,6 +903,7 @@ export class DestructionSystem {
   update(dt: number): void {
     const fadeDelay = Math.max(1.5, this.tuning.fadeDelay);
     const isLow = this.quality === 'low';
+    this.matSet.update(dt);
     this.decor.update(dt, fadeDelay);
     this.particles.update(dt);
     this.enforceDebrisLimit();

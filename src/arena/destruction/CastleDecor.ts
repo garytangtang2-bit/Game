@@ -1,9 +1,10 @@
 import type { RigidBody } from '@dimforge/rapier3d-compat';
 import {
-  DoubleSide, Group, InstancedMesh, Matrix4, PlaneGeometry, Quaternion, ShaderMaterial, Vector3,
+  DoubleSide, Group, InstancedMesh, Matrix4, PlaneGeometry, Quaternion, ShaderMaterial, UniformsLib, UniformsUtils, Vector3,
 } from 'three';
 import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
+import { KEY_LIGHT_DIR } from './StoneSurfacePatch';
 import type { BannerSpec, TowerWaterfallSpec } from './types';
 
 interface BannerRuntime {
@@ -28,37 +29,86 @@ interface WaterfallRuntime {
 
 const BANNER_FALL_KILL_Y = -26;
 
-/** 紅色旗幡材質（帶金黃十字紋理與微風波浪擺動） */
+/** 00GameDevs 標準紅色古堡旗幡材質（多頻頂點風動行波、織布纖維、皺摺陰影、金線徽記與夕陽暖邊） */
 function createBannerMaterial(): ShaderMaterial {
   return new ShaderMaterial({
     name: 'CastleBanner',
     side: DoubleSide,
-    uniforms: { uTime: { value: 0 } },
+    fog: true,
+    uniforms: {
+      uTime: { value: 0 },
+      ...UniformsUtils.clone(UniformsLib.fog),
+      // 布面摺影跟場景主平行光
+      uSunDir: { value: KEY_LIGHT_DIR.clone() },
+    },
     vertexShader: /* glsl */ `
 uniform float uTime;
 varying vec2 vUv;
+varying float vFold;
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+#include <fog_pars_vertex>
 void main() {
   vUv = uv;
   vec3 pos = position;
-  // 越靠下擺受風吹動越明顯
-  float sway = (1.0 - uv.y) * 0.14 * sin(uTime * 2.6 + uv.y * 5.0 + instanceMatrix[3].x * 0.7);
-  pos.z += sway;
-  gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(pos, 1.0);
+  float hang = 1.0 - uv.y;
+  float pin = smoothstep(0.0, 0.14, hang);
+  float seed = instanceMatrix[3].x * 0.73 + instanceMatrix[3].z * 0.41;
+  float gust = 0.72 + 0.28 * sin(uTime * 1.15 + seed * 1.7);
+  // 主風波＋細碎尾擺顫動（由頂桿向下傳播）
+  float wave1 = sin(uTime * 3.1 - hang * 6.8 + uv.x * 2.4 + seed);
+  float wave2 = sin(uTime * 5.8 - hang * 12.5 - uv.x * 4.2 + seed * 2.1) * 0.32;
+  float dispZ = (wave1 + wave2) * (0.14 + hang * 0.16) * pin * gust;
+  float dispX = cos(uTime * 2.4 - hang * 5.2 + seed) * 0.055 * hang * pin * gust;
+  pos.z += dispZ;
+  pos.x += dispX;
+  vFold = wave1 * 0.65 + wave2;
+  // 近似皺摺法線偏移供夕陽高光與布面摺影使用
+  vec3 nLocal = normalize(vec3(-wave1 * 0.22 * pin, -wave1 * 0.18 * pin, 1.0));
+  vec4 wp = modelMatrix * instanceMatrix * vec4(pos, 1.0);
+  vWorldPos = wp.xyz;
+  vWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * nLocal);
+  vec4 mvPosition = viewMatrix * wp;
+  gl_Position = projectionMatrix * mvPosition;
+  #include <fog_vertex>
 }`,
     fragmentShader: /* glsl */ `
+uniform vec3 uSunDir;
 varying vec2 vUv;
+varying float vFold;
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+#include <fog_pars_fragment>
+float bHash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
 void main() {
-  // 底部燕尾缺口
-  float notch = abs(vUv.x - 0.5) * 0.34;
-  if (vUv.y < 0.18 - notch) discard;
-  // 深紅旗面 + 金黃邊框與十字徽記（貼近設定圖古堡紅旗）
-  vec3 red = mix(vec3(0.46, 0.08, 0.11), vec3(0.72, 0.14, 0.16), vUv.y);
-  float border = step(vUv.x, 0.09) + step(0.91, vUv.x) + step(0.93, vUv.y);
-  float crossV = step(abs(vUv.x - 0.5), 0.065) * step(0.32, vUv.y) * step(vUv.y, 0.80);
-  float crossH = step(abs(vUv.y - 0.62), 0.045) * step(0.28, vUv.x) * step(vUv.x, 0.72);
-  float goldMask = clamp(border + crossV + crossH, 0.0, 1.0);
-  vec3 col = mix(red, vec3(0.94, 0.74, 0.28), goldMask);
+  // 底部雙尖燕尾缺口＋風化磨損微缺邊
+  float notch = abs(vUv.x - 0.5) * 0.38;
+  float fray = (bHash(floor(vUv * vec2(32.0, 12.0))) - 0.5) * 0.025;
+  if (vUv.y < 0.20 - notch + fray) discard;
+
+  // 細密亞麻織紋與水彩顏料漸層
+  float weave = sin(vUv.x * 160.0) * sin(vUv.y * 280.0) * 0.045;
+  float dirt = (1.0 - smoothstep(0.0, 0.38, vUv.y)) * 0.22;
+  vec3 red = mix(vec3(0.36, 0.06, 0.09), vec3(0.74, 0.14, 0.15), vUv.y);
+  // 金黃邊框、內細線與十字盾徽
+  float border = step(vUv.x, 0.085) + step(0.915, vUv.x) + step(0.935, vUv.y);
+  float innerTrim = (step(0.115, vUv.x) * step(vUv.x, 0.135) + step(0.865, vUv.x) * step(vUv.x, 0.885)) * step(0.24, vUv.y) * step(vUv.y, 0.90);
+  float crossV = step(abs(vUv.x - 0.5), 0.062) * step(0.32, vUv.y) * step(vUv.y, 0.82);
+  float crossH = step(abs(vUv.y - 0.62), 0.042) * step(0.26, vUv.x) * step(vUv.x, 0.74);
+  float goldMask = clamp(border + innerTrim * 0.85 + crossV + crossH, 0.0, 1.0);
+  vec3 baseCol = mix(red, vec3(0.92, 0.71, 0.26), goldMask);
+
+  // 布面皺摺陰影＋夕陽斜照暖金輪廓光
+  vec3 wn = normalize(vWorldNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+  vec3 vd = normalize(cameraPosition - vWorldPos);
+  float ndotl = dot(wn, uSunDir) * 0.5 + 0.5;
+  float cel = mix(0.66, 1.12, smoothstep(0.28, 0.72, ndotl + vFold * 0.22));
+  float rim = pow(1.0 - clamp(dot(wn, vd), 0.0, 1.0), 2.4) * smoothstep(-0.2, 0.8, dot(wn, uSunDir));
+  vec3 col = baseCol * (cel + weave) * (1.0 - dirt) + vec3(0.96, 0.46, 0.18) * rim * 0.34;
   gl_FragColor = vec4(col, 1.0);
+  #include <fog_fragment>
 }`,
   });
 }
@@ -121,7 +171,7 @@ export class CastleDecor {
     waterfalls: readonly TowerWaterfallSpec[],
   ) {
     this.group.name = 'castleDecor';
-    this.bannerGeo = new PlaneGeometry(1, 1, 1, 6);
+    this.bannerGeo = new PlaneGeometry(1, 1, 4, 10);
     this.bannerGeo.translate(0, -0.5, 0);
     this.bannerMat = createBannerMaterial();
 

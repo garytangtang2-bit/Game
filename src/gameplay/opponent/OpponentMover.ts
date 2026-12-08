@@ -1,15 +1,16 @@
 import type { Collider, KinematicCharacterController, RigidBody } from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
-import { islandEdgeRadius, sampleIslandHeight } from '../../arena/islandGeo';
 import type { MoveTuning } from '../../arena/tuning';
 import { angleDelta, damp, moveTowards } from '../../core/MathUtil';
 import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
+import {
+  CHAR_CAPSULE_HALF_HEIGHT, CHAR_CAPSULE_RADIUS, CHAR_CONTROLLER_OFFSET,
+  CHAR_SNAP_GROUND_DIST, configureCharacterController, isInsideMainIslandSurface,
+  sampleVisualGroundY,
+} from '../character/CharacterPhysics';
 
 const UP = new Vector3(0, 1, 0);
-/** 與主角一致之加寬膠囊體（半徑 0.34 m、總高 1.24 m），防止貼牆或穿磚 */
-const CAPSULE_RADIUS = 0.34;
-const CAPSULE_HALF_HEIGHT = 0.28;
 /** T9a 臨時平衡：對手移動與衝刺速度降至 60%，閃避冷卻至少 2.5 秒 */
 const OPPONENT_SPEED_SCALE = 0.6;
 const MIN_DODGE_COOLDOWN_SEC = 2.5;
@@ -55,20 +56,17 @@ export class OpponentMover {
       R.RigidBodyDesc.kinematicPositionBased().setTranslation(start.x, start.y, start.z),
     );
     this.collider = physics.world.createCollider(
-      R.ColliderDesc.capsule(CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS)
-        .setTranslation(0, CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS, 0)
+      R.ColliderDesc.capsule(CHAR_CAPSULE_HALF_HEIGHT, CHAR_CAPSULE_RADIUS)
+        .setTranslation(0, CHAR_CAPSULE_HALF_HEIGHT + CHAR_CAPSULE_RADIUS, 0)
         .setCollisionGroups(CollisionGroups.boss),
       this.body,
     );
-    this.cc = physics.world.createCharacterController(0.04);
-    this.cc.enableAutostep(0.45, 0.25, false);
-    this.cc.enableSnapToGround(0.3);
-    this.cc.setMaxSlopeClimbAngle((52 * Math.PI) / 180);
-    this.cc.setMinSlopeSlideAngle((62 * Math.PI) / 180);
-    this.cc.setApplyImpulsesToDynamicBodies(true);
-    this.cc.setCharacterMass(55);
-    this.cc.setUp({ x: 0, y: 1, z: 0 });
+    this.cc = physics.world.createCharacterController(CHAR_CONTROLLER_OFFSET);
+    configureCharacterController(this.cc, 55);
   }
+
+  /** 匯出 Rapier 角色控制器供安全角色分離使用 */
+  get controller(): KinematicCharacterController { return this.cc; }
 
   fixedUpdate(dt: number, cmd: OpponentMoveCmd | null): void {
     const m = this.tuning;
@@ -124,13 +122,13 @@ export class OpponentMover {
     }
 
     if (this.verticalSpeed > 0 || this.dashing) this.cc.disableSnapToGround();
-    else this.cc.enableSnapToGround(0.3);
+    else this.cc.enableSnapToGround(CHAR_SNAP_GROUND_DIST);
     this.desired.set(this.velocity.x * dt, this.verticalSpeed * dt, this.velocity.z * dt);
     this.cc.computeColliderMovement(this.collider, this.desired, this.physics.R.QueryFilterFlags.EXCLUDE_SENSORS, CollisionGroups.boss);
     const mv = this.cc.computedMovement();
     this.grounded = this.cc.computedGrounded();
     if (this.grounded && this.verticalSpeed < 0) this.verticalSpeed = 0;
-    if (dt > 1e-5 && !this.dashing) {
+    if (dt > 1e-5) {
       const ax = mv.x / dt;
       const az = mv.z / dt;
       if (Math.abs(ax) < Math.abs(this.velocity.x)) this.velocity.x = ax;
@@ -140,12 +138,9 @@ export class OpponentMover {
     let nx = t.x + mv.x;
     let ny = t.y + mv.y;
     let nz = t.z + mv.z;
-    if (this.grounded) {
-      const r = Math.hypot(nx, nz);
-      if (r < islandEdgeRadius(Math.atan2(nz, nx)) - 1.8) {
-        const surfaceY = sampleIslandHeight(nx, nz);
-        if (ny < surfaceY && surfaceY - ny < 0.35) ny = surfaceY;
-      }
+    if (this.grounded && isInsideMainIslandSurface(nx, nz, 1.8)) {
+      const visualY = sampleVisualGroundY(nx, nz);
+      if (ny < visualY && visualY - ny < 0.28) ny = visualY;
     }
     this.body.setNextKinematicTranslation({ x: nx, y: ny, z: nz });
 

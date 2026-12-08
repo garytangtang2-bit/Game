@@ -1,12 +1,23 @@
-import { Box3, Group, Vector3, type WebGLRenderer } from 'three';
+import {
+  Box3, Group, type Mesh, type MeshStandardMaterial, Object3D, Vector3, type WebGLRenderer,
+} from 'three';
 import type { AiTuning, MoveTuning, SkillTuning } from '../../arena/tuning';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 import { getGltfLoader } from '../../render/Loaders';
 import { ELEMENT_META } from '../../skills/types';
 import { CROSSFADE, type CastKind, TARGET_CHAR_HEIGHT } from '../character/AnimConfig';
+import { CastVfxRig } from '../character/CastVfxRig';
 import { CharacterAnimController } from '../character/CharacterAnimController';
+import {
+  createAccessoryDetailMaterial, OPPONENT_CHAR_STYLE, styleKayKitCharacter,
+} from '../character/CharacterMaterials';
+import {
+  buildArcaneFocusMesh, buildBodyAccessoriesMesh, buildHoodTrimMesh, OPPONENT_PART_PALETTE,
+} from '../character/CharacterParts';
+import { FootGroundIK } from '../character/FootGroundIK';
 import { HitFlashController } from '../character/HitFlash';
-import { FlowingCape, HandGlowRig, styleKayKitModel } from '../character/KayKitRig';
+import { type CharacterRenderStats, measureCharacterRenderStats } from '../character/KayKitRig';
+import { OPPONENT_CLOTH_PALETTE, ShaderCloth } from '../character/ShaderCloth';
 import { COMBAT_CONST, type CombatSkillKind, type SkillHazard } from '../combat/types';
 import { OpponentAI, type AiState } from './OpponentAI';
 import { OpponentMover, type OpponentMoveCmd } from './OpponentMover';
@@ -31,12 +42,21 @@ export class Opponent {
   hp: number = COMBAT_CONST.maxHp;
   aiEnabled = false;
 
+  private readonly physics: PhysicsWorld;
   private anim: CharacterAnimController | null = null;
-  private cape: FlowingCape | null = null;
-  private handGlow: HandGlowRig | null = null;
+  private cloth: ShaderCloth | null = null;
+  private accMat: MeshStandardMaterial | null = null;
+  private accTimeUniform: { value: number } | null = null;
+  private readonly accMeshes: Mesh[] = [];
+  private readonly leftHandAnchor = new Object3D();
+  private readonly rightHandAnchor = new Object3D();
+  private readonly castVfx = new CastVfxRig('#ff8c3a', '#5ce1ff', '#74a8ff', 4242);
+  private readonly footIK = new FootGroundIK();
   private readonly hitFlash = new HitFlashController();
   private readonly tmpPos = new Vector3();
   private readonly tmpHand = new Vector3();
+  private readonly tmpHandL = new Vector3();
+  private readonly tmpHandR = new Vector3();
   private readonly modelHolder = new Group();
   private pendingCmd: OpponentMoveCmd | null = null;
   private hitTimer = 0;
@@ -44,6 +64,7 @@ export class Opponent {
   private castGen = 0;
   private ultFloatHeight = 0;
   private ultRaising = false;
+  private glowSmooth = 0;
   ultCharge = 0;
 
   constructor(
@@ -54,8 +75,12 @@ export class Opponent {
     skillTuning: SkillTuning,
     aiTuning: AiTuning,
   ) {
+    this.physics = physics;
     this.root.name = 'opponentMage';
     this.root.add(this.modelHolder);
+    this.root.add(this.castVfx.mesh);
+    this.leftHandAnchor.name = 'oppHandAnchorL';
+    this.rightHandAnchor.name = 'oppHandAnchorR';
     this.mover = new OpponentMover(physics, startPos, moveTuning);
     this.ai = new OpponentAI(physics, skillTuning, aiTuning);
     physics.bind(this.mover.body, this.root);
@@ -71,28 +96,37 @@ export class Opponent {
     model.scale.setScalar(scale);
     model.position.y = -box.min.y * scale;
 
-    // 對手保留冷紫藍專屬輕量跟隨補光與銀藍邊緣光，與主角紅袍形成明確冷暖對比
-    styleKayKitModel(model, '#b8d2ff', 0.28, {
-      fillHex: '#9eb6ff',
-      fillStrength: 0.22,
-      rimPower: 3.8,
-    });
-    this.cape = new FlowingCape({
-      baseHex: '#3f309e',
-      darkHex: '#20165c',
-      trimHex: '#9eb2db',
-      trimLightHex: '#e6f0ff',
-      rimHex: '#b8d2ff',
-      fillHex: '#9eb6ff',
-      fillStrength: 0.20,
-    });
-    (model.getObjectByName('chest') ?? model).add(this.cape.mesh);
-    this.handGlow = new HandGlowRig('#ff8c3a', '#5ce1ff');
-    (model.getObjectByName('hand.l') ?? model).add(this.handGlow.left);
-    (model.getObjectByName('hand.r') ?? model).add(this.handGlow.right);
+    // 1) 紫藍冷調細節著色器（布紋、銀邊微閃、皮革壓紋、冷藍輪廓光）並隱藏靜態 Rogue_Cape
+    styleKayKitCharacter(model, OPPONENT_CHAR_STYLE);
+
+    // 2) assembleObject 風格多零件合併配件（肩披、腰帶小袋、兜帽銀邊、奧術法杖）
+    const acc = createAccessoryDetailMaterial(OPPONENT_CHAR_STYLE);
+    this.accMat = acc.material;
+    this.accTimeUniform = acc.timeUniform;
+    const chest = model.getObjectByName('chest') ?? model;
+    const head = model.getObjectByName('head') ?? chest;
+    const handL = model.getObjectByName('hand.l') ?? model;
+    const handR = model.getObjectByName('hand.r') ?? model;
+
+    const bodyAcc = buildBodyAccessoriesMesh(OPPONENT_PART_PALETTE, acc.material, 211);
+    const hoodAcc = buildHoodTrimMesh(OPPONENT_PART_PALETTE, acc.material, 277);
+    const focusAcc = buildArcaneFocusMesh(OPPONENT_PART_PALETTE, acc.material, 353);
+    chest.add(bodyAcc.mesh);
+    head.add(hoodAcc.mesh);
+    handR.add(focusAcc.mesh);
+    this.accMeshes.push(bodyAcc.mesh, hoodAcc.mesh, focusAcc.mesh);
+
+    // 3) 頂點著色器紫藍銀邊動態披風、雙飄尾與分層袍擺（綁定雙腿骨防穿模）
+    this.cloth = new ShaderCloth(OPPONENT_CLOTH_PALETTE);
+    chest.add(this.cloth.mesh);
+    this.cloth.bind(model);
+
+    handL.add(this.leftHandAnchor);
+    handR.add(this.rightHandAnchor);
 
     this.modelHolder.add(model);
-    this.hitFlash.bind(model);
+    this.hitFlash.bind(this.modelHolder);
+    this.footIK.bind(model);
     this.anim = new CharacterAnimController(model, gltf.animations);
     this.anim.play('Idle', 0);
   }
@@ -185,11 +219,15 @@ export class Opponent {
     this.ultCharge = 0;
     this.ultFloatHeight = 0;
     this.ultRaising = false;
+    this.glowSmooth = 0;
     this.modelHolder.position.y = 0;
     this.hitTimer = 0;
     this.pendingCmd = null;
     this.mover.reset(startPos, this.yawToward(startPos, facePos));
     this.ai.reset();
+    this.castVfx.reset();
+    this.cloth?.reset();
+    this.footIK.reset();
     this.hitFlash.reset();
     this.anim?.cancelCast();
     this.anim?.play('Idle', 0);
@@ -199,16 +237,78 @@ export class Opponent {
     if (dt <= 0) return;
     this.hitTimer = Math.max(0, this.hitTimer - dt);
     this.hitFlash.update(dt);
-    this.modelHolder.position.y += (this.ultFloatHeight - this.modelHolder.position.y) * Math.min(1, dt * 10);
+    if (this.accTimeUniform) this.accTimeUniform.value += dt;
+
     const speed = Math.hypot(this.mover.velocity.x, this.mover.velocity.z);
-    this.cape?.update(dt, speed, this.mover.verticalSpeed, this.mover.dashing);
-    this.handGlow?.update(dt, this.alive ? (this.ultRaising ? 2.2 : this.anim?.isCasting ? 1.15 : 0.25) : 0);
     if (this.anim) {
       if (this.alive && !this.anim.isCasting && !this.ultRaising && this.hitTimer <= 0) {
         this.updateLocomotion(speed);
       }
       this.anim.update(dt);
     }
+    this.footIK.sample(
+      dt, this.physics, this.root,
+      this.mover.grounded, this.alive && !this.mover.hovering && this.ultFloatHeight < 0.02,
+    );
+    const targetY = this.ultFloatHeight > 0.01 ? this.ultFloatHeight : this.footIK.hipOffsetY;
+    this.modelHolder.position.y += (targetY - this.modelHolder.position.y) * Math.min(1, dt * 12);
+    this.footIK.solve(dt, this.root, this.root.position.y + this.modelHolder.position.y);
+
+    const castInfo = this.anim?.getCastStageInfo();
+    const glowTarget = !this.alive ? 0
+      : this.ultRaising ? 2.2
+      : castInfo && castInfo.stage !== 'idle' ? 0.9 + castInfo.runeLevel * 0.85 : 0.22;
+    this.glowSmooth += (glowTarget - this.glowSmooth) * Math.min(1, dt * 12);
+
+    this.root.updateMatrixWorld(true);
+    if (this.leftHandAnchor.parent) {
+      this.leftHandAnchor.getWorldPosition(this.tmpHandL);
+      this.root.worldToLocal(this.tmpHandL);
+    } else {
+      this.tmpHandL.set(-0.28, 0.78, -0.22);
+    }
+    if (this.rightHandAnchor.parent) {
+      this.rightHandAnchor.getWorldPosition(this.tmpHandR);
+      this.root.worldToLocal(this.tmpHandR);
+    } else {
+      this.tmpHandR.set(0.28, 0.78, -0.22);
+    }
+
+    this.castVfx.update({
+      dt,
+      leftHandLocal: this.tmpHandL,
+      rightHandLocal: this.tmpHandR,
+      leftGlow: this.glowSmooth,
+      rightGlow: this.glowSmooth,
+      runeLevel: this.alive ? Math.max(this.ultRaising ? 1 : 0, castInfo?.runeLevel ?? 0) : 0,
+      releaseBurst: castInfo?.releaseBurst ?? 0,
+      hoverLevel: this.alive && (this.ultFloatHeight > 0.05 || this.mover.hovering) ? 0.85 : 0,
+      hoverY: Math.max(0.05, this.modelHolder.position.y + 0.05),
+    });
+
+    const clothPulse = Math.max(
+      castInfo?.clothPulse ?? 0,
+      this.mover.dashing ? 0.85 : 0,
+      this.ultRaising ? 0.95 : 0,
+    );
+    this.cloth?.update(
+      dt, this.mover.velocity.x, this.mover.verticalSpeed, this.mover.velocity.z, this.mover.yaw,
+      clothPulse, this.footIK.groundWorldY, this.physics,
+    );
+  }
+
+  getRenderStats(): CharacterRenderStats {
+    return measureCharacterRenderStats(this.root);
+  }
+
+  dispose(): void {
+    this.anim?.dispose();
+    this.cloth?.dispose();
+    this.castVfx.dispose();
+    for (const m of this.accMeshes) m.geometry.dispose();
+    this.accMeshes.length = 0;
+    this.accMat?.dispose();
+    this.accMat = null;
   }
 
   private updateLocomotion(speed: number): void {
@@ -220,8 +320,8 @@ export class Opponent {
   }
 
   private getHandWorldPos(hand: 'left' | 'right', out: Vector3): Vector3 {
-    const node = hand === 'left' ? this.handGlow?.left : this.handGlow?.right;
-    if (node) {
+    const node = hand === 'left' ? this.leftHandAnchor : this.rightHandAnchor;
+    if (node.parent) {
       this.root.updateMatrixWorld(true);
       return node.getWorldPosition(out);
     }

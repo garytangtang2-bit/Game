@@ -20,12 +20,12 @@ export function createSunsetSkyMaterial(sunDir: Vector3, sunColor: Color): Shade
   const uniforms: SunsetSkyUniforms = {
     uSunDir: { value: sunDir.clone().normalize() },
     uSunColor: { value: sunColor.clone() },
-    // 對照目標圖四段夕陽層次：地平線暖金黃 → 粉紅 → 夢幻紫 → 高空淡藍
-    uZenith: { value: new Color('#4b6fc2') },
-    uUpperMid: { value: new Color('#9e6bc4') },
-    uLowerMid: { value: new Color('#f68ba6') },
-    uHorizon: { value: new Color('#ffe499') },
-    uBelow: { value: new Color('#7b5b9e') },
+    // 對照目標圖四段夕陽層次：地平線暖金黃 → 粉桃 → 夢幻薰衣草紫 → 高空藍紫，地平線下深冷紫藍銜接雲海
+    uZenith: { value: new Color('#4668be') },
+    uUpperMid: { value: new Color('#9462be') },
+    uLowerMid: { value: new Color('#f2859f') },
+    uHorizon: { value: new Color('#ffe092') },
+    uBelow: { value: new Color('#4e3b7a') },
     uDarken: { value: 0.0 },
   };
   return new ShaderMaterial({
@@ -126,13 +126,13 @@ void main() {
   // 柔和分層卷雲輪廓：外薄霧層 ＋ 較紮實的核心雲絲，呼應 3D 實體雲的風格化色階
   float wispMask = smoothstep(0.45, 0.78, wispField) * wispFade;
   float wispCore = smoothstep(0.58, 0.74, wispField) * wispFade;
-  // 卷雲受夕陽由下方映照：背陽側冷薰衣草紫、中段柔粉桃、向陽邊緣暖杏金
-  vec3 wispShadow = mix(vec3(0.46, 0.36, 0.72), vec3(0.82, 0.52, 0.72), smoothstep(0.06, 0.38, up));
-  vec3 wispMid = mix(vec3(0.95, 0.64, 0.70), vec3(1.0, 0.78, 0.66), pow(sunCos, 1.6));
-  vec3 wispLit = mix(vec3(1.0, 0.82, 0.66), vec3(1.0, 0.93, 0.74), pow(sunCos, 2.2));
-  float wispSun = clamp(0.24 + 0.68 * pow(sunCos, 1.7) + (1.0 - fine) * 0.24, 0.0, 1.0);
-  vec3 wispCol = mix(wispShadow, wispMid, smoothstep(0.24, 0.56, wispSun));
-  wispCol = mix(wispCol, wispLit, smoothstep(0.52, 0.86, wispSun) * (0.55 + 0.45 * wispCore));
+  // 卷雲受夕陽由下方映照：背陽側深薰衣草紫、中段暖粉桃、向陽邊緣暖桃金，與 3D 實體積雲共用夕陽色階
+  vec3 wispShadow = mix(vec3(0.36, 0.27, 0.64), vec3(0.74, 0.45, 0.68), smoothstep(0.06, 0.38, up));
+  vec3 wispMid = mix(vec3(0.94, 0.58, 0.66), vec3(1.0, 0.76, 0.60), pow(sunCos, 1.5));
+  vec3 wispLit = mix(vec3(1.0, 0.80, 0.58), vec3(1.0, 0.92, 0.70), pow(sunCos, 2.0));
+  float wispSun = clamp(0.18 + 0.72 * pow(sunCos, 1.6) + (1.0 - fine) * 0.26, 0.0, 1.0);
+  vec3 wispCol = mix(wispShadow, wispMid, smoothstep(0.26, 0.56, wispSun));
+  wispCol = mix(wispCol, wispLit, smoothstep(0.56, 0.86, wispSun) * (0.55 + 0.45 * wispCore));
 
   float disc = smoothstep(0.9964, 0.9990, sunCos) * horizonMask;
   float discCore = smoothstep(0.9988, 0.9996, sunCos) * horizonMask;

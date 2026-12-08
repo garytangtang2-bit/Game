@@ -79,16 +79,16 @@ export function ensureOutwardCloudWinding(geometry: BufferGeometry): BufferGeome
 
 /**
  * 參考 meteor-strike.js 的 createSmoothCloudGeometry：
- * 建立具輕微蓬鬆波瓣起伏的焊接 3D 雲球（InstancedMesh 基礎瓣體）。
+ * 建立具清晰低頻波瓣起伏的焊接 3D 雲球（InstancedMesh 基礎瓣體）。
  * - detail = 1：42 頂點／80 三角形（低畫質雲海波枕）
  * - detail = 2：92 頂點／180 三角形（中高畫質雲海波枕；低畫質積雲）
- * - detail = 3：162 頂點／320 三角形（中高畫質近中景主角立體積雲叢集）
+ * - detail = 3：162 頂點／320 三角形（中高畫質立體積雲叢集）
  */
 export function createSmoothCloudGeometry(
   radius = 1,
   detail = 2,
   seed = 314,
-  puffiness = 0.14,
+  puffiness = 0.20,
 ): BufferGeometry {
   const geo = weldCloudVertices(new IcosahedronGeometry(radius, detail));
   const pos = geo.attributes['position']!;
@@ -98,10 +98,11 @@ export function createSmoothCloudGeometry(
 
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i);
-    const billow =
-      Math.sin(v.x * 2.4 + s1) * Math.cos(v.y * 2.2 + s2) +
-      0.45 * Math.sin(v.z * 3.8 - s1) * Math.cos(v.x * 3.2 + v.y * 2.7);
-    v.multiplyScalar(1 + billow * puffiness * 0.55);
+    // 雙頻立體鼓包：低頻塑造大雲瓣輪廓，中頻補出次級花椰菜突起
+    const macro = Math.sin(v.x * 2.2 + s1) * Math.cos(v.y * 2.1 + s2) * Math.cos(v.z * 1.9 - s2 * 0.5);
+    const sub = Math.sin(v.z * 3.7 - s1) * Math.cos(v.x * 3.3 + v.y * 2.9);
+    const billow = macro * 0.72 + sub * 0.42;
+    v.multiplyScalar(1 + billow * puffiness * 0.62);
     pos.setXYZ(i, v.x, v.y, v.z);
   }
   pos.needsUpdate = true;

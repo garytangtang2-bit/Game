@@ -1,96 +1,52 @@
-import { Color, Group, Mesh, Quaternion, type ShaderMaterial, Vector3 } from 'three';
+import { Group, Quaternion, Vector3 } from 'three';
 import { EXPLOSION_PRESETS } from '../arena/destruction/types';
-import { sampleIslandHeight } from '../arena/islandGeo';
 import { COMBAT_CONST, type SkillHazard } from '../gameplay/combat/types';
 import { CollisionGroups, Group as PhysicsGroup } from '../physics/Groups';
-import {
-  createFlameMaterial, createHeatShimmerMaterial, createWindRibbonMaterial,
-} from './FireTornadoShaders';
-import { buildTornadoConeGeo, ScorchTrailPool } from './ScorchTrailPool';
+import type { VfxHandle } from '../vfx/types';
+import type { VfxManager } from '../vfx/VfxManager';
 import type { SkillCastContext, SkillEffect } from './types';
-import type { SparkParticlePool } from './VfxPools';
 
 interface FireVortexInstance {
   active: boolean;
-  detonated: boolean;
-  detonateAge: number;
-  root: Group;
-  spinGroup: Group;
-  mats: ShaderMaterial[];
   pos: Vector3;
   dir: Vector3;
-  age: number;
   traveled: number;
   maxDistance: number;
-  scorchTimer: number;
-  sparkTimer: number;
+  vfx: VfxHandle | null;
   ctx: SkillCastContext | null;
 }
 
-const MAX_ACTIVE = 5;
-/** 橫向螺旋火焰旋渦飛行速度（m/s）與最大射程 */
+const MAX_ACTIVE = 4;
 const FIRE_VORTEX_SPEED = 28;
 const FIRE_MAX_RANGE = 400;
-const GROW_SEC = 0.16;
-const DETONATE_FLASH_SEC = 0.36;
 const UP = new Vector3(0, 1, 0);
-const SPARK_HOT = new Color(2.1, 1.45, 0.45);
-const SPARK_MID = new Color(1.95, 0.55, 0.06);
-const SPARK_EMBER = new Color(1.45, 0.22, 0.03);
+const AXIS_X = new Vector3(1, 0, 0);
 
 /**
- * 火元素技能：橫向螺旋火焰旋渦
- * - 由施法手掌沿準星射線方向以 28 m/s 飛向命中點（無限距離至 400 m）；
- * - 沿軸高速自轉的 4 層螺旋火焰旋渦，命中敵人／建築／地形時引爆並觸發 explode(medium)。
+ * 火元素技能：火龍捲（00GameDevs）
+ * - 飛行段：presets/fire-vortex 沿準星射線以 28 m/s 推進；
+ * - 命中段：停止火龍捲並於落點生成 presets/fire-explosion ＋ presets/billowing-airburst，
+ *   保留原 explode(medium)、swirlDebris 與 300 範圍傷害邏輯。
  */
 export class FireTornadoSkill implements SkillEffect {
   readonly element = 'fire' as const;
   readonly group = new Group();
   private readonly pool: FireVortexInstance[] = [];
-  private readonly scorch: ScorchTrailPool;
-  private readonly geos: ReturnType<typeof buildTornadoConeGeo>[];
   private readonly tmpQuat = new Quaternion();
   private readonly tmpHitPos = new Vector3();
   private cursor = 0;
 
-  constructor(private readonly sparks: SparkParticlePool) {
+  constructor(private readonly vfx: VfxManager) {
     this.group.name = 'fireTornadoSkill';
-    this.scorch = new ScorchTrailPool(sparks);
-    this.group.add(this.scorch.mesh);
-
-    // 4 層橫向螺旋火焰錐體（尖端朝手掌、前端旋渦展開，長度約 4.4 m）
-    this.geos = [
-      buildTornadoConeGeo(1.05, 0.32, 3.8, 20, 10),
-      buildTornadoConeGeo(1.55, 0.52, 4.3, 22, 10),
-      buildTornadoConeGeo(1.95, 0.68, 4.1, 20, 9),
-      buildTornadoConeGeo(2.20, 0.80, 4.2, 16, 8),
-    ];
-
     for (let i = 0; i < MAX_ACTIVE; i++) {
-      const root = new Group();
-      root.visible = false;
-      const spinGroup = new Group();
-      // 將錐體中心移近前端，讓旋渦口圍繞彈頭向前旋轉噴出
-      spinGroup.position.y = -2.2;
-      const mats: ShaderMaterial[] = [
-        createFlameMaterial(0),
-        createFlameMaterial(1),
-        createWindRibbonMaterial(),
-        createHeatShimmerMaterial(),
-      ];
-      for (let l = 0; l < 4; l++) {
-        const mesh = new Mesh(this.geos[l]!, mats[l]!);
-        mesh.frustumCulled = false;
-        mesh.renderOrder = 4 + l;
-        spinGroup.add(mesh);
-      }
-      root.add(spinGroup);
-      this.group.add(root);
       this.pool.push({
-        active: false, detonated: false, detonateAge: 0, root, spinGroup, mats,
-        pos: new Vector3(), dir: new Vector3(0, 0, -1),
-        age: 0, traveled: 0, maxDistance: FIRE_MAX_RANGE,
-        scorchTimer: 0, sparkTimer: 0, ctx: null,
+        active: false,
+        pos: new Vector3(),
+        dir: new Vector3(0, 0, -1),
+        traveled: 0,
+        maxDistance: FIRE_MAX_RANGE,
+        vfx: null,
+        ctx: null,
       });
     }
   }
@@ -98,58 +54,36 @@ export class FireTornadoSkill implements SkillEffect {
   cast(ctx: SkillCastContext): void {
     const inst = this.pool[this.cursor]!;
     this.cursor = (this.cursor + 1) % MAX_ACTIVE;
+    if (inst.active && inst.vfx) inst.vfx.stop();
 
     inst.active = true;
-    inst.detonated = false;
-    inst.detonateAge = 0;
-    inst.age = 0;
     inst.traveled = 0;
     inst.maxDistance = FIRE_MAX_RANGE;
-    inst.scorchTimer = 0;
-    inst.sparkTimer = 0;
     inst.ctx = ctx;
 
-    // 由施法手掌精準指向準星命中點以修正視差
     inst.dir.subVectors(ctx.aim.point, ctx.handPos);
     if (inst.dir.lengthSq() < 0.25) inst.dir.copy(ctx.aim.direction);
     else inst.dir.normalize();
 
-    inst.pos.copy(ctx.handPos).addScaledVector(inst.dir, 0.75);
-    inst.root.position.copy(inst.pos);
-    this.tmpQuat.setFromUnitVectors(UP, inst.dir);
-    inst.root.quaternion.copy(this.tmpQuat);
-    inst.root.scale.setScalar(0.32);
-    inst.root.visible = true;
+    inst.pos.copy(ctx.handPos).addScaledVector(inst.dir, 0.85);
+    if (inst.dir.y < -0.999) this.tmpQuat.setFromAxisAngle(AXIS_X, Math.PI);
+    else this.tmpQuat.setFromUnitVectors(UP, inst.dir);
+
+    inst.vfx = this.vfx.spawn('presets/fire-vortex', {
+      position: inst.pos,
+      quaternion: this.tmpQuat,
+      color: '#ff6a1a',
+      size: 1.05,
+      speed: 1.35,
+    });
   }
 
-  update(dt: number, elapsed: number): void {
-    this.scorch.update(dt);
+  update(dt: number): void {
+    const stepDist = FIRE_VORTEX_SPEED * dt;
     for (const inst of this.pool) {
       if (!inst.active || !inst.ctx) continue;
-      inst.age += dt;
 
-      if (inst.detonated) {
-        inst.detonateAge += dt;
-        const dp = inst.detonateAge / DETONATE_FLASH_SEC;
-        if (dp >= 1) {
-          inst.active = false;
-          inst.root.visible = false;
-          continue;
-        }
-        const expand = 1.05 + dp * 1.45;
-        inst.root.scale.set(expand, 0.72 * (1 - dp * 0.55), expand);
-        inst.spinGroup.rotation.y += dt * 14.0;
-        const fade = Math.pow(1 - dp, 1.4);
-        const baseOp = [0.92, 0.82, 0.46, 0.1];
-        for (let l = 0; l < inst.mats.length; l++) {
-          inst.mats[l]!.uniforms['uTime']!.value = elapsed;
-          inst.mats[l]!.uniforms['uOpacity']!.value = baseOp[l]! * fade;
-        }
-        continue;
-      }
-
-      const stepDist = FIRE_VORTEX_SPEED * dt;
-      // 1) 檢查飛行段是否命中敵方角色（3D 球體／膠囊距離判定）
+      // 1) 檢查飛行段是否命中敵方角色
       let hitEnemy = false;
       for (const t of inst.ctx.targets) {
         if (!t.alive || t.id === inst.ctx.casterId) continue;
@@ -162,9 +96,8 @@ export class FireTornadoSkill implements SkillEffect {
         const py = inst.pos.y + inst.dir.y * proj;
         const pz = inst.pos.z + inst.dir.z * proj;
         const r = t.radius + 1.05;
-        const hdx = px - t.position.x;
-        const hdz = pz - t.position.z;
-        if (hdx * hdx + hdz * hdz <= r * r && py >= t.position.y - 0.8 && py <= t.position.y + t.height + 0.9) {
+        if ((px - t.position.x) ** 2 + (pz - t.position.z) ** 2 <= r * r
+          && py >= t.position.y - 0.8 && py <= t.position.y + t.height + 0.9) {
           this.tmpHitPos.set(px, py, pz);
           hitEnemy = true;
           break;
@@ -199,47 +132,35 @@ export class FireTornadoSkill implements SkillEffect {
       inst.traveled += stepDist;
       if (inst.traveled >= inst.maxDistance) {
         inst.active = false;
-        inst.root.visible = false;
+        inst.vfx?.stop();
+        inst.vfx = null;
         continue;
       }
 
-      inst.root.position.copy(inst.pos);
-      const growT = Math.min(1, inst.age / GROW_SEC);
-      const grow = 1 - Math.pow(1 - growT, 2.2);
-      const scXZ = 0.32 + grow * 0.68;
-      const scLen = 0.38 + grow * 0.68;
-      inst.root.scale.set(scXZ, scLen, scXZ);
-      inst.spinGroup.rotation.y += dt * 11.5;
-
-      const baseOp = [0.92, 0.82, 0.46, 0.1];
-      for (let l = 0; l < inst.mats.length; l++) {
-        inst.mats[l]!.uniforms['uTime']!.value = elapsed;
-        inst.mats[l]!.uniforms['uOpacity']!.value = baseOp[l]! * Math.min(1, growT * 1.6);
-      }
-
-      // 掠過地面 3 m 內留低燒焦痕，沿途持續噴出旋轉火星
-      inst.scorchTimer -= dt;
-      if (inst.scorchTimer <= 0) {
-        inst.scorchTimer = 0.1;
-        const gY = sampleIslandHeight(inst.pos.x, inst.pos.z);
-        if (Math.abs(inst.pos.y - gY) < 3.0) this.scorch.spawn(inst.pos.x, inst.pos.z, 2.3);
-      }
-      inst.sparkTimer -= dt;
-      if (inst.sparkTimer <= 0) {
-        inst.sparkTimer = 0.018;
-        this.emitVortexSparks(inst.pos, inst.dir, scXZ);
+      if (inst.vfx && !inst.vfx.finished) {
+        inst.vfx.group.position.copy(inst.pos);
       }
     }
   }
 
-  /** 命中爆炸：觸發 explode(medium)、火焰衝擊火星、範圍傷害與建築回饋 */
+  /** 命中爆炸：關閉火龍捲並生成 fire-explosion ＋ billowing-airburst，保留原傷害與破壞邏輯 */
   private detonate(inst: FireVortexInstance, hitPos: Vector3, isBuilding: boolean): void {
     const ctx = inst.ctx;
+    inst.active = false;
+    inst.vfx?.stop();
+    inst.vfx = null;
     if (!ctx) return;
-    inst.detonated = true;
-    inst.detonateAge = 0;
-    inst.pos.copy(hitPos);
-    inst.root.position.copy(hitPos);
+
+    this.vfx.spawn('presets/fire-explosion', {
+      position: hitPos,
+      color: '#ff5c26',
+      size: 1.35,
+    });
+    this.vfx.spawn('presets/billowing-airburst', {
+      position: hitPos,
+      color: '#ff7a24',
+      size: 1.25,
+    });
 
     const med = EXPLOSION_PRESETS.medium;
     const broken = ctx.destruction.explode(hitPos, med.radius, med.force, med.upward);
@@ -247,26 +168,6 @@ export class FireTornadoSkill implements SkillEffect {
     if (isBuilding || broken > 0) ctx.onWorldHit?.(hitPos, true);
     ctx.onImpact(broken, Math.min(0.52, 0.24 + broken * 0.015), 0.28);
 
-    const gY = sampleIslandHeight(hitPos.x, hitPos.z);
-    if (Math.abs(hitPos.y - gY) < 4.0) this.scorch.spawn(hitPos.x, hitPos.z, 3.6);
-
-    // 爆心火焰衝擊火星
-    for (let k = 0; k < 44; k++) {
-      const a = Math.random() * Math.PI * 2;
-      const elev = (Math.random() - 0.25) * Math.PI * 0.65;
-      const spd = 4.5 + Math.random() * 11.5;
-      const ce = Math.cos(elev);
-      this.sparks.spawn(
-        hitPos.x + (Math.random() - 0.5) * 0.8,
-        hitPos.y + (Math.random() - 0.5) * 0.8,
-        hitPos.z + (Math.random() - 0.5) * 0.8,
-        Math.cos(a) * ce * spd, Math.sin(elev) * spd + 2.4, Math.sin(a) * ce * spd,
-        k < 14 ? SPARK_HOT : k < 32 ? SPARK_MID : SPARK_EMBER,
-        0.24 + Math.random() * 0.34, 0.45 + Math.random() * 0.52, 7.0, 0.85,
-      );
-    }
-
-    // 爆炸傷害判定（保留原火龍捲總傷害定位：5 × fireTickDamage = 300）
     const blastR = COMBAT_CONST.fireHitRadius + 1.65;
     const blastDamage = COMBAT_CONST.fireTickDamage * 5;
     for (const t of ctx.targets) {
@@ -293,26 +194,9 @@ export class FireTornadoSkill implements SkillEffect {
     }
   }
 
-  private emitVortexSparks(origin: Vector3, dir: Vector3, scaleMul: number): void {
-    const rBase = 0.9 * Math.max(0.4, scaleMul);
-    for (let k = 0; k < 6; k++) {
-      const a = Math.random() * Math.PI * 2;
-      const col = k < 2 ? SPARK_HOT : k < 4 ? SPARK_MID : SPARK_EMBER;
-      this.sparks.spawn(
-        origin.x - dir.x * (Math.random() * 2.2) + Math.cos(a) * rBase,
-        origin.y - dir.y * (Math.random() * 2.2) + (Math.random() - 0.5) * rBase,
-        origin.z - dir.z * (Math.random() * 2.2) + Math.sin(a) * rBase,
-        -dir.x * 4.5 + (Math.random() - 0.5) * 6.0,
-        1.2 + Math.random() * 4.2,
-        -dir.z * 4.5 + (Math.random() - 0.5) * 6.0,
-        col, 0.18 + Math.random() * 0.28, 0.36 + Math.random() * 0.40, 2.0, 0.75,
-      );
-    }
-  }
-
   collectHazards(out: SkillHazard[]): void {
     for (const inst of this.pool) {
-      if (!inst.active || inst.detonated || !inst.ctx) continue;
+      if (!inst.active || !inst.ctx) continue;
       out.push({
         casterId: inst.ctx.casterId,
         kind: 'fire',
@@ -324,34 +208,16 @@ export class FireTornadoSkill implements SkillEffect {
     }
   }
 
-  warmup(anchor: Vector3): void {
-    const inst = this.pool[0];
-    if (!inst) return;
-    inst.root.position.copy(anchor);
-    inst.root.scale.setScalar(0.6);
-    inst.root.visible = true;
-    for (let l = 0; l < inst.mats.length; l++) {
-      inst.mats[l]!.uniforms['uTime']!.value = 0.2;
-      inst.mats[l]!.uniforms['uOpacity']!.value = 0.5;
-    }
-    this.scorch.spawn(anchor.x, anchor.z, 2.2);
-    this.scorch.update(0.02);
-  }
-
   reset(): void {
     for (const inst of this.pool) {
       inst.active = false;
-      inst.detonated = false;
-      inst.root.visible = false;
+      inst.vfx?.stop();
+      inst.vfx = null;
+      inst.ctx = null;
     }
-    this.scorch.reset();
   }
 
   dispose(): void {
-    this.scorch.dispose();
-    for (const g of this.geos) g.dispose();
-    for (const inst of this.pool) {
-      for (const m of inst.mats) m.dispose();
-    }
+    this.reset();
   }
 }

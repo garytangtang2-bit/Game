@@ -30,19 +30,22 @@ export class CloudClusters {
   private quality: QualityLevel = 'medium';
 
   constructor(tuning: CloudTuning, sunDir: Vector3) {
-    this.lobeSet = buildCumulusLobes();
+    this.lobeSet = buildCumulusLobes(sunDir);
     const maxCount = this.lobeSet.lobes.length;
-    this.geometry = createSmoothCloudGeometry(1, CLUSTER_DETAIL_FULL, 314, 0.14);
-    this.geometryLow = createSmoothCloudGeometry(1, CLUSTER_DETAIL_LOW, 314, 0.14);
+    this.geometry = createSmoothCloudGeometry(1, CLUSTER_DETAIL_FULL, 314, 0.20);
+    this.geometryLow = createSmoothCloudGeometry(1, CLUSTER_DETAIL_LOW, 314, 0.20);
 
     const paramsData = new Float32Array(maxCount * 4);
     const metaData = new Float32Array(maxCount * 4);
+    const formData = new Float32Array(maxCount * 4);
     // 兩組幾何共用同一實例屬性物件，切換畫質只換 mesh.geometry，零重複上傳
     const paramsAttr = new InstancedBufferAttribute(paramsData, 4);
     const metaAttr = new InstancedBufferAttribute(metaData, 4);
+    const formAttr = new InstancedBufferAttribute(formData, 4);
     for (const g of [this.geometry, this.geometryLow]) {
       g.setAttribute('aCloudParams', paramsAttr);
       g.setAttribute('aCloudMeta', metaAttr);
+      g.setAttribute('aCloudForm', formAttr);
     }
 
     this.material = new ShaderMaterial({
@@ -57,9 +60,9 @@ export class CloudClusters {
         uSunDir: { value: sunDir.clone().normalize() },
         uColorHigh: { value: new Color(tuning.colorHigh) },
         uColorLow: { value: new Color(tuning.colorLow) },
-        uColorInk: { value: new Color('#2a214c') },
-        uColorSunRim: { value: new Color('#ffd996') },
-        uFogColor: { value: new Color('#c995ce') },
+        uColorInk: { value: new Color('#241c52') },
+        uColorSunRim: { value: new Color('#ffdf98') },
+        uFogColor: { value: new Color('#b892d4') },
         uGlobalOpacity: { value: tuning.opacity },
       },
       vertexShader: TOON_CLOUD_VERT,
@@ -97,6 +100,11 @@ export class CloudClusters {
       metaData[o4 + 1] = l.dispAmp;
       metaData[o4 + 2] = l.tier;
       metaData[o4 + 3] = l.maxFadeDist;
+
+      formData[o4] = l.clusterOcc;
+      formData[o4 + 1] = l.heightNorm;
+      formData[o4 + 2] = l.flatBottom;
+      formData[o4 + 3] = l.radialPos;
     }
     this.mesh.instanceMatrix.needsUpdate = true;
 

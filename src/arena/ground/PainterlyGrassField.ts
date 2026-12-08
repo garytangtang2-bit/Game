@@ -1,0 +1,220 @@
+import { Group } from 'three';
+import type { QualityLevel } from '../../render/Quality';
+import createPainterlyGrass, { type PainterlyGrassInstance } from '../../vfx/lib/presets/painterly-grass.js';
+import { DESTRUCTIBLE_FOOTPRINTS } from '../destruction/arenaBuildings';
+import { createSeededRng } from '../destruction/generators';
+import { islandEdgeRadius, sampleIslandHeight, stonePathFactor } from '../islandGeo';
+
+/** 擺放類型：石板路緣、建築牆腳、浮島外緣 */
+type GrassZone = 'tileEdge' | 'buildingBase' | 'islandRim';
+
+interface GrassPatchSpec {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly scaleXZ: number;
+  readonly scaleY: number;
+  readonly color: string;
+  readonly zone: GrassZone;
+}
+
+interface GrassPatchRuntime {
+  readonly inst: PainterlyGrassInstance;
+  readonly spec: GrassPatchSpec;
+  active: boolean;
+}
+
+/** painterly-grass 預設草根分佈半徑（legacyRuntime：root = (seed*2-1) * 1.85） */
+const PRESET_ROOT_RADIUS = 1.85;
+/** 各區目標片數（交錯排序後：low 取前 5、medium 取前 10、high 全部） */
+const ZONE_TARGETS: Readonly<Record<GrassZone, number>> = { tileEdge: 6, buildingBase: 5, islandRim: 4 };
+const PATCHES_BY_QUALITY: Readonly<Record<QualityLevel, number>> = { low: 5, medium: 10, high: 15 };
+const DENSITY_BY_QUALITY: Readonly<Record<QualityLevel, number>> = { low: 0.45, medium: 0.75, high: 0.92 };
+/** 兩片草叢中心最少間距（避免重疊成一團，令草沿邊緣分散） */
+const MIN_PATCH_GAP = 5.4;
+/** 主對戰中心半徑內不放草（保持出招地面清晰） */
+const CENTER_CLEAR_RADIUS = 6.5;
+
+const PATCH_COLORS: readonly string[] = ['#829544', '#8d9b48', '#748b3e', '#889742', '#7a9040'];
+
+/**
+ * 量度草叢覆蓋範圍內「非石板路」地面的高低差並回傳草根高度：
+ * 石板走道是墊高脊道（最多 +1.15 m），路上的草葉會被脊道地形遮住，所以只用路外取樣點判斷平坦度。
+ * 回傳 null 代表坡度太大（草葉會懸空），棄用此點。
+ */
+function measurePatchGround(x: number, z: number, radius: number, maxRange: number): number | null {
+  let minH = Infinity;
+  let maxH = -Infinity;
+  let offPath = 0;
+  const rings = [0, radius * 0.5, radius * 0.92];
+  for (const rr of rings) {
+    const n = rr === 0 ? 1 : 8;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + rr * 0.37;
+      const sx = x + Math.cos(a) * rr;
+      const sz = z + Math.sin(a) * rr;
+      if (stonePathFactor(sx, sz) > 0.06) continue;
+      const h = sampleIslandHeight(sx, sz);
+      if (h < minH) minH = h;
+      if (h > maxH) maxH = h;
+      offPath++;
+    }
+  }
+  if (offPath < 8 || maxH - minH > maxRange) return null;
+  // 稍為壓低：高處草根埋入地面少許，低處最多離地數厘米
+  return minH + (maxH - minH) * 0.3 - 0.03;
+}
+
+/** 候選點基本規則：在主島可走範圍內、避開中心、避開建築內部與石板路中心 */
+function isInsideGrassArea(x: number, z: number, rimMargin: number): boolean {
+  const r = Math.hypot(x, z);
+  if (r < CENTER_CLEAR_RADIUS) return false;
+  if (r > islandEdgeRadius(Math.atan2(z, x)) - rimMargin) return false;
+  if (stonePathFactor(x, z) > 0.12) return false;
+  for (const fp of DESTRUCTIBLE_FOOTPRINTS) {
+    if (Math.hypot(x - fp.x, z - fp.z) < fp.radius * 0.8) return false;
+  }
+  return true;
+}
+
+/** 檢查 (x, z) 兩側約 2.6 m 內是否接觸石板路（路緣草） */
+function touchesPath(x: number, z: number): boolean {
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    if (stonePathFactor(x + Math.cos(a) * 2.6, z + Math.sin(a) * 2.6) > 0.35) return true;
+  }
+  return false;
+}
+
+/**
+ * 以固定種子生成草叢分佈：沿石板路緣、建築牆腳與浮島外緣三類地帶取樣，
+ * 每點須通過平坦度與間距檢查；三類交錯排序，令低畫質只取前幾片時仍三類都有。
+ */
+export function buildSeededPatchLayout(seed: number): GrassPatchSpec[] {
+  const rand = createSeededRng(seed);
+  const placed: GrassPatchSpec[] = [];
+  const byZone: Record<GrassZone, GrassPatchSpec[]> = { tileEdge: [], buildingBase: [], islandRim: [] };
+
+  const tryPlace = (x: number, z: number, zone: GrassZone, rimMargin: number): boolean => {
+    if (!isInsideGrassArea(x, z, rimMargin)) return false;
+    for (const p of placed) {
+      if (Math.hypot(p.x - x, p.z - z) < MIN_PATCH_GAP) return false;
+    }
+    const scaleXZ = 1.28 + rand() * 0.3;
+    const y = measurePatchGround(x, z, PRESET_ROOT_RADIUS * scaleXZ, zone === 'islandRim' ? 0.55 : 0.4);
+    if (y === null) return false;
+    const spec: GrassPatchSpec = {
+      x, y, z, scaleXZ,
+      scaleY: 0.82 + rand() * 0.2,
+      color: PATCH_COLORS[Math.floor(rand() * PATCH_COLORS.length)] ?? '#829544',
+      zone,
+    };
+    placed.push(spec);
+    byZone[zone].push(spec);
+    return true;
+  };
+
+  // 1) 建築牆腳：每座主島建築外圍取樣（衛星島／橋頭會被島緣規則自動排除）
+  const footprints = [...DESTRUCTIBLE_FOOTPRINTS];
+  for (let tries = 0; tries < 220 && byZone.buildingBase.length < ZONE_TARGETS.buildingBase; tries++) {
+    const fp = footprints[tries % footprints.length]!;
+    const a = rand() * Math.PI * 2;
+    const d = fp.radius * (0.9 + rand() * 0.25) + 0.8;
+    tryPlace(fp.x + Math.cos(a) * d, fp.z + Math.sin(a) * d, 'buildingBase', 2.4);
+  }
+
+  // 2) 石板路緣：路外 0.5–2.6 m 內貼著石板邊的草坡
+  for (let tries = 0; tries < 900 && byZone.tileEdge.length < ZONE_TARGETS.tileEdge; tries++) {
+    const a = rand() * Math.PI * 2;
+    const r = 8 + rand() * 20;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    if (!touchesPath(x, z)) continue;
+    tryPlace(x, z, 'tileEdge', 2.4);
+  }
+
+  // 3) 浮島外緣：懸崖邊內縮 3–7 m 的草坡
+  for (let tries = 0; tries < 1200 && byZone.islandRim.length < ZONE_TARGETS.islandRim; tries++) {
+    // 四個象限輪流取樣，令島緣草分佈在四周而唔會集中一邊
+    const a = ((tries % 4) + rand()) * Math.PI * 0.5;
+    const inset = 3.0 + rand() * 4.0;
+    const r = islandEdgeRadius(a) - inset;
+    tryPlace(Math.cos(a) * r, Math.sin(a) * r, 'islandRim', 2.2);
+  }
+
+  // 三類交錯：路緣 → 牆腳 → 島緣 → 路緣 …
+  const out: GrassPatchSpec[] = [];
+  const order: readonly GrassZone[] = ['tileEdge', 'buildingBase', 'islandRim'];
+  for (let i = 0; out.length < placed.length; i++) {
+    for (const zone of order) {
+      const s = byZone[zone][i];
+      if (s) out.push(s);
+    }
+  }
+  return out;
+}
+
+/**
+ * 00GameDevs painterly-grass 手繪草地叢管理器：
+ * 直接使用 src/vfx/lib/presets/painterly-grass.js（每片約 480 草叢＋32 白花，2 draw calls），
+ * 以固定種子沿石板路緣、建築牆腳與島緣擺放，按畫質決定啟用片數同密度。
+ */
+export class PainterlyGrassField {
+  readonly group = new Group();
+  private readonly patches: GrassPatchRuntime[] = [];
+
+  constructor(seed = 607319, initialQuality: QualityLevel = 'medium') {
+    this.group.name = 'painterlyGrassField';
+    const layout = buildSeededPatchLayout(seed);
+    const rng = createSeededRng(seed ^ 0x51a9);
+
+    for (let i = 0; i < layout.length; i++) {
+      const spec = layout[i]!;
+      const inst = createPainterlyGrass({
+        color: spec.color,
+        size: 0.9 + rng() * 0.16,
+        speed: 0.9 + rng() * 0.22,
+        detail: 1.0,
+        density: DENSITY_BY_QUALITY[initialQuality],
+        seed: seed + i * 1973,
+      });
+      inst.group.position.set(spec.x, spec.y, spec.z);
+      inst.group.rotation.y = rng() * Math.PI * 2;
+      inst.group.scale.set(spec.scaleXZ, spec.scaleY, spec.scaleXZ);
+      // 跳過 0.6 秒萌芽過渡，開局第一幀草地同白花已完全展開
+      inst.update(0.85 + rng() * 0.4);
+      this.group.add(inst.group);
+      this.patches.push({ inst, spec, active: true });
+    }
+    this.applyQuality(initialQuality);
+  }
+
+  /** 已擺放片數（報告／除錯用） */
+  get patchCount(): number {
+    return this.patches.length;
+  }
+
+  /** 依畫質控制啟用片數與單片密度（low 大幅減量） */
+  applyQuality(level: QualityLevel): void {
+    const maxPatches = PATCHES_BY_QUALITY[level];
+    const density = DENSITY_BY_QUALITY[level];
+    for (let i = 0; i < this.patches.length; i++) {
+      const p = this.patches[i]!;
+      const show = i < maxPatches;
+      p.active = show;
+      p.inst.group.visible = show;
+      if (show) p.inst.setOptions({ density });
+    }
+  }
+
+  update(dt: number): void {
+    const safeDt = Math.min(0.05, Math.max(0, dt));
+    for (const p of this.patches) {
+      if (p.active) p.inst.update(safeDt);
+    }
+  }
+
+  dispose(): void {
+    for (const p of this.patches) p.inst.dispose();
+  }
+}

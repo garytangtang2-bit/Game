@@ -1,4 +1,7 @@
-import { ACESFilmicToneMapping, HalfFloatType, PCFShadowMap, SRGBColorSpace, WebGLRenderer, type PerspectiveCamera, type Scene } from 'three';
+import {
+  ACESFilmicToneMapping, HalfFloatType, PCFShadowMap, SRGBColorSpace, WebGLRenderer, WebGLRenderTarget,
+  type Object3D, type PerspectiveCamera, type Scene,
+} from 'three';
 import {
   BloomEffect, EffectComposer, EffectPass, FXAAEffect, LUT3DEffect, RenderPass, SMAAEffect, SMAAPreset,
   ToneMappingEffect, ToneMappingMode, VignetteEffect, type Effect, type LookupTexture,
@@ -10,6 +13,7 @@ import { createDuskLUT } from './ColorGrade';
 import { DynamicResolution } from './DynamicResolution';
 import { getPreset, type QualityLevel, type QualityPreset } from './Quality';
 import type { BloomTuning, PostTuning } from '../arena/tuning';
+import { ImpactFramePostPass } from '../vfx/ImpactFramePass';
 
 export interface RenderStats {
   drawCalls: number;
@@ -45,6 +49,9 @@ export class RenderPipeline {
   private composer: EffectComposer;
   /** 環境光遮蔽（除錯面板調參用） */
   aoPass: N8AOPostPass | null = null;
+  /** 衝擊幀後處理 Pass（僅於大招命中瞬間短暫啟用，平時 enabled=false 零成本） */
+  impactFramePass: ImpactFramePostPass | null = null;
+  private impactSubjects: readonly Object3D[] = [];
   /** Bloom 效果（供調參面板即時調整） */
   bloomEffect: BloomEffect | null = null;
   private sunGlowEffect: SunGlowEffect | null = null;
@@ -111,9 +118,11 @@ export class RenderPipeline {
   private buildComposer(): void {
     const q = this.preset;
     this.composer.removeAllPasses();
-    // removeAllPasses 不會釋放 pass 的 GPU 資源；AO 有自己的多張 render target，要手動釋放
+    // removeAllPasses 不會釋放 pass 的 GPU 資源；AO 與衝擊幀各有內部 render target，要手動釋放
     this.aoPass?.dispose();
     this.aoPass = null;
+    this.impactFramePass?.dispose();
+    this.impactFramePass = null;
     for (const e of this.effects) e.dispose();
     this.effects.length = 0;
 
@@ -134,6 +143,23 @@ export class RenderPipeline {
       ao.setQualityMode(q.ssao === 'half' ? 'Medium' : 'High');
       this.composer.addPass(ao);
       this.aoPass = ao;
+    }
+
+    // 衝擊幀後處理（線性 HDR 階段、ToneMapping 前；平時 enabled=false 直接跳過，失敗時自動降級停用）
+    try {
+      const impact = new ImpactFramePostPass();
+      if (!impact.disabled) {
+        if (this.impactSubjects.length > 0) {
+          impact.setSubjects(this.scene, this.camera, this.impactSubjects);
+        }
+        this.composer.addPass(impact);
+        this.impactFramePass = impact;
+      } else {
+        impact.dispose();
+      }
+    } catch (err) {
+      console.warn('[RenderPipeline] ImpactFramePostPass 建立失敗，已停用衝擊幀:', err);
+      this.impactFramePass = null;
     }
 
     const grade: Effect[] = [];
@@ -223,10 +249,61 @@ export class RenderPipeline {
     this.sunDirRef.copy(dir).normalize();
   }
 
+  /** 設定衝擊幀保留剪影的主體根節點（例如主角與對手／Boss） */
+  setImpactFrameSubjects(subjects: readonly Object3D[]): void {
+    this.impactSubjects = subjects;
+    if (!this.impactFramePass || this.impactFramePass.disabled) return;
+    try {
+      this.impactFramePass.setSubjects(this.scene, this.camera, subjects);
+    } catch (err) {
+      console.warn('[RenderPipeline] 設定衝擊幀主體失敗，已停用衝擊幀:', err);
+      this.impactFramePass.enabled = false;
+      this.impactFramePass = null;
+    }
+  }
+
+  /** 觸發 00GameDevs 衝擊幀（傳入世界命中座標，未傳入則於畫面中心觸發） */
+  triggerImpactFrame(worldHitPos?: Vector3): void {
+    if (!this.impactFramePass || this.impactFramePass.disabled) return;
+    if (worldHitPos) {
+      if (!this.impactFramePass.triggerAtWorld(worldHitPos, this.camera)) {
+        this.impactFramePass.triggerCenter();
+      }
+    } else {
+      this.impactFramePass.triggerCenter();
+    }
+  }
+
+  /** 立即取消衝擊幀並關閉 Pass */
+  resetImpactFrame(): void {
+    this.impactFramePass?.reset();
+  }
+
+  /** 載入時以 16×16 暫存緩衝預編譯衝擊幀著色器與主體遮罩材質（失敗不中斷載入） */
+  prewarmImpactFrame(): void {
+    if (!this.impactFramePass || this.impactFramePass.disabled) return;
+    const rtA = new WebGLRenderTarget(16, 16, { type: HalfFloatType });
+    const rtB = new WebGLRenderTarget(16, 16, { type: HalfFloatType });
+    try {
+      this.impactFramePass.prewarm(this.renderer, rtA, rtB);
+      if (this.impactFramePass.disabled) {
+        this.impactFramePass.enabled = false;
+      }
+    } catch (err) {
+      console.warn('[RenderPipeline] 預熱衝擊幀失敗，已停用衝擊幀:', err);
+      this.impactFramePass.enabled = false;
+      this.impactFramePass = null;
+    } finally {
+      rtA.dispose();
+      rtB.dispose();
+    }
+  }
+
   /** resize 後的回呼（例如更新 CSM 視錐） */
   onResize: (() => void) | null = null;
 
   render(realDelta: number): void {
+    this.impactFramePass?.step(realDelta, this.camera);
     this.sunGlowEffect?.updateSun(
       this.camera, this.sunDirRef, this.pendingPost.sunGlowEnabled, this.pendingPost.sunGlowIntensity,
     );

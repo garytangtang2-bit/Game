@@ -24,4 +24,6 @@ export const CollisionGroups = {
   aimQuery: groups(0xffff, Group.ENV | Group.STRUCTURE | Group.BOSS),
   /** 離地高度查詢：地形、靜止建築與動態碎磚 */
   groundQuery: groups(0xffff, Group.ENV | Group.STRUCTURE | Group.DEBRIS),
+  /** 雙腳貼地與牆體穿透檢測：只計地形與建築（排除角色自身與細碎動態塊） */
+  solidEnvQuery: groups(0xffff, Group.ENV | Group.STRUCTURE),
 } as const;

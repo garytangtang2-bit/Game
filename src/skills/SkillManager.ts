@@ -1,4 +1,4 @@
-import { Color, Group, Vector3, type PerspectiveCamera } from 'three';
+import { Group, Vector3, type PerspectiveCamera } from 'three';
 import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
 import { sampleIslandHeight } from '../arena/islandGeo';
 import type { SkillTuning } from '../arena/tuning';
@@ -13,13 +13,13 @@ import type { PlayerController } from '../gameplay/player/PlayerController';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { RenderPipeline } from '../render/RenderPipeline';
 import type { UiState } from '../ui/UiState';
+import type { VfxManager } from '../vfx/VfxManager';
 import { AimRaycaster } from './AimRaycaster';
 import { BasicAttackSystem, type BasicAttackHitInfo } from './BasicAttackSystem';
 import { CastJuice } from './CastJuice';
 import { FireTornadoSkill } from './FireTornadoSkill';
 import { GlacierSpikeSkill } from './GlacierSpikeSkill';
 import { LightningDragonSkill } from './LightningDragonSkill';
-import { MagicCircle } from './MagicCircle';
 import { MeteorFallSkill } from './MeteorFallSkill';
 import { UltimatePillarSkill } from './UltimatePillarSkill';
 import { WindCycloneSkill } from './WindCycloneSkill';
@@ -27,7 +27,6 @@ import {
   ELEMENT_META, ELEMENT_ORDER, type AimResult, type ElementId, type HandSide,
   type SkillEffect, type SkillsHudSnapshot,
 } from './types';
-import { SparkParticlePool } from './VfxPools';
 
 const UP = new Vector3(0, 1, 0);
 
@@ -43,11 +42,9 @@ export type WorldHitCallback = (kind: 'basic' | 'skill', hitPos: Vector3, isBuil
 export class SkillManager {
   readonly group = new Group();
   readonly juice: CastJuice;
-  readonly sparks = new SparkParticlePool(1800);
   readonly basicAttack: BasicAttackSystem;
   readonly ultimate: UltimatePillarSkill;
   private readonly aim: AimRaycaster;
-  private readonly magicCircle = new MagicCircle();
   private readonly skills = new Map<ElementId, SkillEffect>();
   private readonly cooldowns: Record<ElementId, number> = { fire: 0, ice: 0, lightning: 0, wind: 0, earth: 0 };
   private readonly cooldownMax: Record<ElementId, number> = { fire: 2.2, ice: 2.0, lightning: 6.0, wind: 4.0, earth: 8.0 };
@@ -75,24 +72,25 @@ export class SkillManager {
     private readonly physics: PhysicsWorld,
     time: Time,
     private readonly camera: ThirdPersonCamera,
-    pipeline: RenderPipeline,
+    private readonly pipeline: RenderPipeline,
     private readonly player: PlayerController,
     private readonly avatar: MageAvatar,
     private readonly destruction: DestructionSystem,
     private readonly tuning: SkillTuning,
+    private readonly vfx: VfxManager,
   ) {
     this.group.name = 'skillManager';
     this.energy = tuning.energyMax;
     this.aim = new AimRaycaster(physics);
     this.juice = new CastJuice(time, camera, pipeline, tuning);
-    this.basicAttack = new BasicAttackSystem(physics, destruction, this.sparks);
+    this.basicAttack = new BasicAttackSystem(physics, destruction, vfx);
 
-    const fire = new FireTornadoSkill(this.sparks);
-    const ice = new GlacierSpikeSkill(this.sparks);
-    const lightning = new LightningDragonSkill(this.sparks);
-    const wind = new WindCycloneSkill(this.sparks);
-    const earth = new MeteorFallSkill(this.sparks);
-    this.ultimate = new UltimatePillarSkill(this.sparks);
+    const fire = new FireTornadoSkill(vfx);
+    const ice = new GlacierSpikeSkill(vfx);
+    const lightning = new LightningDragonSkill(vfx);
+    const wind = new WindCycloneSkill(vfx);
+    const earth = new MeteorFallSkill(vfx);
+    this.ultimate = new UltimatePillarSkill(vfx);
     this.skills.set('fire', fire);
     this.skills.set('ice', ice);
     this.skills.set('lightning', lightning);
@@ -104,7 +102,7 @@ export class SkillManager {
     }
 
     this.group.add(
-      this.sparks.points, this.magicCircle.mesh, this.basicAttack.group,
+      this.basicAttack.group,
       fire.group, ice.group, lightning.group, wind.group, earth.group, this.ultimate.group,
     );
     this.syncHandColors();
@@ -157,14 +155,17 @@ export class SkillManager {
       this.targets,
       this.damageHandler,
       (info: BasicAttackHitInfo) => {
-        if (info.isBuilding) this.worldHitHandler('basic', info.hitPos, true, info.bricksBroken);
+        if (info.isBuilding) {
+          this.worldHitHandler('basic', info.hitPos, true, info.bricksBroken);
+          if (info.bricksBroken > 0) {
+            this.vfx.spawn('presets/smoke-puff', { position: info.hitPos, size: 0.45, color: '#c4b8a8' });
+          }
+        }
       },
     );
-    this.magicCircle.update(gameDt);
-    this.sparks.update(gameDt);
     const camPos = this.camera.camera.position;
     for (const s of this.skills.values()) s.update(gameDt, elapsed, camPos);
-    this.ultimate.update(realDt, elapsed);
+    this.ultimate.update(realDt);
   }
 
   /** 選擇技能索引（0..4 循環）並同步角色雙手元素光色 */
@@ -218,16 +219,8 @@ export class SkillManager {
     const hand: HandSide = element === 'fire' || element === 'lightning' || element === 'wind' ? 'left' : 'right';
     const isLightning = element === 'lightning';
     this.avatar.pulseHandGlow(hand, isLightning ? 2.6 : 1.85);
-    this.magicCircle.trigger(
-      this.avatar.root.position,
-      isLightning ? '#9b5cff' : meta.color,
-      isLightning ? 1.15 : 1.0,
-      isLightning ? 4.8 : 3.6,
-      this.avatar.root.position,
-    );
     if (isLightning) {
       this.juice.triggerSkyDarken(0.55);
-      this.magicCircle.trigger(this.avatar.root.position, '#e5ccff', 0.55, 6.0, this.avatar.root.position);
     }
 
     const token = this.castGen;
@@ -295,21 +288,19 @@ export class SkillManager {
       flatDirection: flat, hit: true, distance: dist, targetKind: 'enemy',
     };
     if (element === 'ultimate') {
-      this.magicCircle.trigger(casterPos, '#ffe48a', 1.6, 4.6);
       this.ultimate.cast({
         casterId: 'opponent', hand: 'right', casterPos: casterPos.clone(), handPos: handPos.clone(),
         aim, physics: this.physics, destruction: this.destruction, tuning: this.tuning, targets: this.targets,
         onImpact: (b, t, bl) => this.juice.triggerImpact(b, t * 0.65, bl * 0.6),
         onDamage: this.damageHandler,
         onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt * 0.55, kind),
+        onImpactFrame: (hitPos) => this.pipeline.triggerImpactFrame(hitPos),
         onCasterFloat: onCasterFloat ?? (() => {}),
       });
       return;
     }
     const effect = this.skills.get(element);
     if (!effect) return;
-    const oppColor = ELEMENT_META[element].glowColor;
-    this.magicCircle.trigger(casterPos, oppColor, 1.15, 3.6);
     effect.cast({
       casterId: 'opponent',
       hand: element === 'fire' || element === 'lightning' || element === 'wind' ? 'left' : 'right',
@@ -329,7 +320,6 @@ export class SkillManager {
     this.lastAim = aim;
     this.avatar.pulseHandGlow('left', 3.0);
     this.avatar.pulseHandGlow('right', 3.0);
-    this.magicCircle.trigger(this.avatar.root.position, '#ffe48a', 1.6, 5.2, this.avatar.root.position);
     this.avatar.getHandWorldPosition('right', this.tmpHandPos);
     this.juice.triggerCast(0.32, 0.72);
     this.ultimate.cast({
@@ -341,11 +331,17 @@ export class SkillManager {
       onWorldHit: (hitPos, isBuilding) => this.worldHitHandler('skill', hitPos, isBuilding, 0),
       onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt, kind),
       onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
+      onImpactFrame: (hitPos) => this.pipeline.triggerImpactFrame(hitPos),
       onCasterFloat: (h, raising) => this.avatar.setUltFloat(h, raising),
       onCameraFraming: (w) => this.camera.setUltFraming(w),
       onUltDim: (w) => this.juice.setUltDim(w),
     });
     return aim;
+  }
+
+  /** 格擋／彈反特效（presets/prism-parry） */
+  triggerParry(position: Vector3, normal?: Vector3): void {
+    this.vfx.spawn('presets/prism-parry', { position, normal, size: 1.0, color: '#ffe3a0' });
   }
 
   /** 截圖預設（?shot=keyart）專用展示 */
@@ -366,8 +362,6 @@ export class SkillManager {
     });
     if (onlyDragon) return;
 
-    this.magicCircle.trigger(playerPos, '#ff8828', 6.0, 3.8, playerPos);
-    this.magicCircle.trigger(oppPos, '#4de2ff', 6.0, 4.0, oppPos);
     const fireDir = new Vector3(flatToOpp.x - 0.16, 0, flatToOpp.z).normalize();
     const fireHand = playerPos.clone().add(new Vector3(0.38, 0.94, -0.32));
     this.skills.get('fire')?.cast({
@@ -477,20 +471,8 @@ export class SkillManager {
     this.avatar.setHandElementColors(m.color, m.glowColor);
   }
 
-  prepareWarmup(camera: PerspectiveCamera): void {
-    const camPos = camera.position.clone();
-    const fwd = new Vector3();
-    camera.getWorldDirection(fwd);
-    const anchor = camPos.clone().addScaledVector(fwd, 12);
-    anchor.y = sampleIslandHeight(anchor.x, anchor.z);
-
-    this.basicAttack.warmup(anchor);
-    this.magicCircle.trigger(anchor, '#a855ff', 1.0, 3.6);
-    this.magicCircle.update(0.05);
-    this.sparks.spawn(anchor.x, anchor.y + 1.2, anchor.z, 0, 2, 0, new Color(2.0, 1.4, 2.5), 0.4, 0.5, 1, 1);
-    this.sparks.update(0.02);
-    for (const s of this.skills.values()) s.warmup?.(anchor, camPos);
-    this.ultimate.warmup(anchor);
+  prepareWarmup(_camera: PerspectiveCamera): void {
+    // 所有 00GameDevs 魔法特效已統一交由 VfxManager.prewarm() 預熱
   }
 
   reset(): void {
@@ -499,8 +481,7 @@ export class SkillManager {
     for (const el of ELEMENT_ORDER) this.cooldowns[el] = 0;
     this.basicAttack.reset();
     this.juice.reset();
-    this.magicCircle.reset();
-    this.sparks.reset();
+    this.pipeline.resetImpactFrame();
     for (const s of this.skills.values()) s.reset();
     this.ultimate.reset();
     this.syncHandColors();
@@ -509,8 +490,6 @@ export class SkillManager {
   dispose(): void {
     this.castGen++;
     this.basicAttack.dispose();
-    this.magicCircle.dispose();
-    this.sparks.dispose();
     for (const s of this.skills.values()) s.dispose();
     this.ultimate.dispose();
   }

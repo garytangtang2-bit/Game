@@ -70,22 +70,24 @@ export function pickMasonryLook(
     return { material: 'moss', color: tmpColor.getHex() };
   }
 
-  // 牆腳與背光面的潮濕污漬降明度係數
-  const grimeDarken = -(nearBase * 0.075 + shade * 0.055);
+  // 牆腳與背光面的潮濕污漬降明度係數＋00GameDevs 風格逐塊石材 tone 變化（0.86..1.12）
+  const grimeDarken = -(nearBase * 0.08 + shade * 0.06);
+  const stoneToneJitter = (rand() - 0.5) * 0.15;
   if (role === 'quoin') {
-    tmpColor.set('#dfd2be').offsetHSL((rand() - 0.5) * 0.012, (rand() - 0.5) * 0.025, (rand() - 0.5) * 0.06 + grimeDarken * 0.5);
+    tmpColor.set('#e2d4bf').offsetHSL((rand() - 0.5) * 0.016, (rand() - 0.5) * 0.035, stoneToneJitter * 0.65 + grimeDarken * 0.45);
     return { material: 'trim', color: tmpColor.getHex() };
   }
   if (role === 'plinth' || role === 'buttress') {
-    tmpColor.set('#aa9b8c').offsetHSL((rand() - 0.5) * 0.016, (rand() - 0.5) * 0.03, (rand() - 0.5) * 0.07 + grimeDarken);
+    tmpColor.set('#a89889').offsetHSL((rand() - 0.5) * 0.020, (rand() - 0.5) * 0.04, stoneToneJitter * 0.8 + grimeDarken);
     return { material: 'trim', color: tmpColor.getHex() };
   }
   if (role === 'trim') {
-    tmpColor.set('#c4b4a0').offsetHSL((rand() - 0.5) * 0.015, (rand() - 0.5) * 0.03, (rand() - 0.5) * 0.09 + grimeDarken * 0.6);
+    tmpColor.set('#c6b5a0').offsetHSL((rand() - 0.5) * 0.018, (rand() - 0.5) * 0.035, stoneToneJitter * 0.85 + grimeDarken * 0.55);
     return { material: 'trim', color: tmpColor.getHex() };
   }
-  const baseHex = rand() < 0.5 ? '#c9b7a2' : '#d5c3ad';
-  tmpColor.set(baseHex).offsetHSL((rand() - 0.5) * 0.016, (rand() - 0.5) * 0.035, (rand() - 0.5) * 0.10 + grimeDarken);
+  const palette = ['#c7b49e', '#d6c3ac', '#bfb0a1', '#cfbca4'];
+  const baseHex = palette[Math.floor(rand() * palette.length)] ?? '#c9b7a2';
+  tmpColor.set(baseHex).offsetHSL((rand() - 0.5) * 0.022, (rand() - 0.5) * 0.045, stoneToneJitter + grimeDarken);
   return { material: 'stone', color: tmpColor.getHex() };
 }
 
@@ -286,22 +288,65 @@ export function generateRoundTower(
     sx: 0.55, sy: 1.55, sz: 0.55, color: 0x3b4250, supportLayer: layers - 2, isRoof: true,
   });
 
-  // 簡化靜態碰撞盒（每 4 層一個）
-  for (let ly = 0; ly < layers; ly += 4) {
-    const endL = Math.min(layers - 1, ly + 3);
-    const bot = yCenters[ly]! - heights[ly]! * 0.5;
-    const top = yCenters[endL]! + heights[endL]! * 0.5;
-    colliders.push({
-      buildingId: id, x: cx, y: baseY + (bot + top) * 0.5, z: cz,
-      hx: radius + 0.42, hy: (top - bot) * 0.5, hz: radius + 0.42,
-      yaw, minLayer: ly, maxLayer: endL,
+  // 屋簷四向石雕排水槽（drain spouts）＋懸垂常春藤（ivy strands）
+  const corniceY = yCenters[layers - 2]!;
+  for (let k = 0; k < 4; k++) {
+    const ang = k * Math.PI * 0.5 + (withWaterfall ? 0 : Math.PI * 0.25);
+    const [sx, sy, sz] = toWorld(cx, baseY, cz, yaw, Math.cos(ang) * (radius + 0.55), corniceY, Math.sin(ang) * (radius + 0.55));
+    parts.push({
+      buildingId: id, kind: 'stoneDetail', x: sx, y: sy, z: sz, yaw: yaw - ang + Math.PI * 0.5,
+      sx: 0.78, sy: 0.68, sz: 0.95, color: 0xcabaa5, supportLayer: layers - 2,
+    });
+  }
+  for (let k = 0; k < 5; k++) {
+    const ang = k * 1.26 + 0.35 + rand() * 0.28;
+    const ivyH = 2.0 + rand() * 1.9;
+    const ivyY = totalH * (0.28 + rand() * 0.44);
+    const [ix, iy, iz] = toWorld(cx, baseY, cz, yaw, Math.cos(ang) * (radius + 0.42), ivyY, Math.sin(ang) * (radius + 0.42));
+    parts.push({
+      buildingId: id, kind: 'ivyStrand', x: ix, y: iy, z: iz, yaw: yaw - ang + Math.PI * 0.5,
+      sx: 0.95 + rand() * 0.35, sy: ivyH, sz: 0.75, color: 0x9ec072, supportLayer: Math.max(1, Math.floor((ivyY / totalH) * layers)),
     });
   }
 
-  const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, 0, totalH * 0.65, radius + 0.48);
+  // 精準圓柱靜態碰撞體（每 3 層一段，緊貼圓塔基石與主牆半徑，避免雙盒旋轉產生星形空氣牆）
+  for (let ly = 0; ly < layers; ly += 3) {
+    const endL = Math.min(layers - 1, ly + 2);
+    const bot = yCenters[ly]! - heights[ly]! * 0.5;
+    const top = yCenters[endL]! + heights[endL]! * 0.5;
+    const baseExpand = ly <= 2 ? 0.60 : 0.36;
+    const cylR = radius + baseExpand;
+    const cyMid = baseY + (bot + top) * 0.5;
+    const hy = (top - bot) * 0.5 + 0.02;
+    colliders.push({
+      buildingId: id, x: cx, y: cyMid, z: cz,
+      hx: cylR, hy, hz: cylR, yaw, minLayer: ly, maxLayer: endL, shape: 'cylinder',
+    });
+  }
+  // 4 向斜坡扶壁低層獨立碰撞盒（僅包覆扶壁本體，不向主牆面外凸）
+  const butColMaxL = Math.min(3, butMaxL);
+  const butColTop = yCenters[butColMaxL]! + heights[butColMaxL]! * 0.5;
+  for (let k = 0; k < 4; k++) {
+    const ang = k * Math.PI * 0.5 + Math.PI * 0.25;
+    const brR = radius + 0.68;
+    const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, Math.cos(ang) * brR, butColTop * 0.5, Math.sin(ang) * brR);
+    colliders.push({
+      buildingId: id, x: bx, y: by, z: bz,
+      hx: 0.46, hy: butColTop * 0.5 + 0.02, hz: 0.56,
+      yaw: yaw - ang + Math.PI * 0.5, minLayer: 0, maxLayer: butColMaxL,
+    });
+  }
+
+  // 紅旗與配套壁掛鍛鐵旗桿托架
+  const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, 0, totalH * 0.65, radius + 0.64);
   banners.push({ buildingId: id, x: bx, y: by, z: bz, yaw, width: 1.15, height: 3.1 });
+  const [px, py, pz] = toWorld(cx, baseY, cz, yaw, 0, totalH * 0.65 - 0.10, radius + 0.50);
+  parts.push({
+    buildingId: id, kind: 'ironBracket', x: px, y: py, z: pz, yaw,
+    sx: 1.24, sy: 0.86, sz: 0.92, color: 0x3b4250, supportLayer: Math.floor(layers * 0.62),
+  });
   if (withWaterfall) {
-    const [fx, fy, fz] = toWorld(cx, baseY, cz, yaw, radius + 0.38, totalH * 0.60, 0);
+    const [fx, fy, fz] = toWorld(cx, baseY, cz, yaw, radius + 0.42, totalH * 0.60, 0);
     waterfalls.push({ buildingId: id, x: fx, y: fy, z: fz, yaw: yaw + Math.PI * 0.5, width: 1.05, height: totalH * 0.64 });
   }
   return { id, name, bricks, colliders, banners, waterfalls, parts };

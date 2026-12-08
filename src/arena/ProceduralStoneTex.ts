@@ -1,5 +1,6 @@
 import {
-  BufferAttribute, BufferGeometry, CanvasTexture, DataTexture, RepeatWrapping, RGBAFormat, SRGBColorSpace,
+  BufferAttribute, BufferGeometry, CanvasTexture, DataTexture, IcosahedronGeometry,
+  RepeatWrapping, RGBAFormat, SRGBColorSpace,
 } from 'three';
 
 export interface StoneTextureSet {
@@ -13,6 +14,7 @@ let cachedFractureAtlas: StoneTextureSet | null = null;
 let cachedSlateRoof: StoneTextureSet | null = null;
 let cachedWoodGate: StoneTextureSet | null = null;
 let cachedBeveledBrickGeo: BufferGeometry | null = null;
+let cachedChippedRockGeo: BufferGeometry | null = null;
 
 function hash2(x: number, y: number): number {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
@@ -161,16 +163,23 @@ export function buildBeveledSlabGeo(): BufferGeometry {
   ];
   const pos: number[] = [];
   const uv: number[] = [];
-  for (const [a, bI, c, d] of quadIdx) {
+  const col: number[] = [];
+  for (let qi = 0; qi < quadIdx.length; qi++) {
+    const [a, bI, c, d] = quadIdx[qi]!;
+    // 頂面微亮、四條 45° 倒角邊磨白提亮、石側底部壓暗形成灰縫陰影
+    const isBevel = qi >= 1 && qi <= 4;
     for (const vi of [a, bI, c, a, c, d]) {
       const v = pts[vi]!;
       pos.push(v[0], v[1], v[2]);
       uv.push(v[3], v[4]);
+      const baseTone = v[1] < 0 ? 0.78 : isBevel ? 1.07 : 0.99;
+      col.push(baseTone, baseTone * 0.995, baseTone * 0.985);
     }
   }
   const geo = new BufferGeometry();
   geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
   geo.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
+  geo.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
   geo.computeVertexNormals();
   return geo;
 }
@@ -436,8 +445,9 @@ export function buildBeveledBrickGeo(): BufferGeometry {
   type V3 = readonly [number, number, number];
   const pos: number[] = [];
   const uv: number[] = [];
+  const col: number[] = [];
 
-  const pushTri = (p0: V3, p1: V3, p2: V3): void => {
+  const pushTri = (p0: V3, p1: V3, p2: V3, faceTone: number): void => {
     const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
     const vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2];
     let nx = uy * vz - uz * vy;
@@ -458,35 +468,36 @@ export function buildBeveledBrickGeo(): BufferGeometry {
       if (ax >= ay && ax >= az) uv.push(p[2] + 0.5, p[1] + 0.5);
       else if (ay >= ax && ay >= az) uv.push(p[0] + 0.5, p[2] + 0.5);
       else uv.push(p[0] + 0.5, p[1] + 0.5);
+      // 頂部與上倒角略亮磨白，底緣縫隙壓暗形成內建灰縫 AO
+      const yShade = 0.89 + (p[1] + 0.5) * 0.16;
+      const t = Math.min(1.12, faceTone * yShade);
+      col.push(t, t * 0.994, t * 0.985);
     }
   };
-  const pushQuad = (p0: V3, p1: V3, p2: V3, p3: V3): void => {
-    pushTri(p0, p1, p2);
-    pushTri(p0, p2, p3);
+  const pushQuad = (p0: V3, p1: V3, p2: V3, p3: V3, faceTone: number): void => {
+    pushTri(p0, p1, p2, faceTone);
+    pushTri(p0, p2, p3, faceTone);
   };
 
   // 6 個主面
   for (const s of [-1, 1] as const) {
-    pushQuad([s * b, -a, -a], [s * b, a, -a], [s * b, a, a], [s * b, -a, a]);
-    pushQuad([-a, s * b, -a], [a, s * b, -a], [a, s * b, a], [-a, s * b, a]);
-    pushQuad([-a, -a, s * b], [a, -a, s * b], [a, a, s * b], [-a, a, s * b]);
+    pushQuad([s * b, -a, -a], [s * b, a, -a], [s * b, a, a], [s * b, -a, a], 0.97);
+    pushQuad([-a, s * b, -a], [a, s * b, -a], [a, s * b, a], [-a, s * b, a], s > 0 ? 1.04 : 0.84);
+    pushQuad([-a, -a, s * b], [a, -a, s * b], [a, a, s * b], [-a, a, s * b], 0.98);
   }
-  // 12 條倒角邊（每對正交軸各 4 條）
+  // 12 條倒角邊（磨白提亮）
   for (const s1 of [-1, 1] as const) {
     for (const s2 of [-1, 1] as const) {
-      // 沿 X 軸：Y 面與 Z 面交界
-      pushQuad([-a, s1 * b, s2 * a], [a, s1 * b, s2 * a], [a, s1 * a, s2 * b], [-a, s1 * a, s2 * b]);
-      // 沿 Y 軸：X 面與 Z 面交界
-      pushQuad([s1 * b, -a, s2 * a], [s1 * b, a, s2 * a], [s1 * a, a, s2 * b], [s1 * a, -a, s2 * b]);
-      // 沿 Z 軸：X 面與 Y 面交界
-      pushQuad([s1 * b, s2 * a, -a], [s1 * b, s2 * a, a], [s1 * a, s2 * b, a], [s1 * a, s2 * b, -a]);
+      pushQuad([-a, s1 * b, s2 * a], [a, s1 * b, s2 * a], [a, s1 * a, s2 * b], [-a, s1 * a, s2 * b], s1 > 0 ? 1.07 : 0.88);
+      pushQuad([s1 * b, -a, s2 * a], [s1 * b, a, s2 * a], [s1 * a, a, s2 * b], [s1 * a, -a, s2 * b], 1.03);
+      pushQuad([s1 * b, s2 * a, -a], [s1 * b, s2 * a, a], [s1 * a, s2 * b, a], [s1 * a, s2 * b, -a], 1.03);
     }
   }
   // 8 個角切面
   for (const sx of [-1, 1] as const) {
     for (const sy of [-1, 1] as const) {
       for (const sz of [-1, 1] as const) {
-        pushTri([sx * b, sy * a, sz * a], [sx * a, sy * b, sz * a], [sx * a, sy * a, sz * b]);
+        pushTri([sx * b, sy * a, sz * a], [sx * a, sy * b, sz * a], [sx * a, sy * a, sz * b], sy > 0 ? 1.08 : 0.86);
       }
     }
   }
@@ -494,7 +505,59 @@ export function buildBeveledBrickGeo(): BufferGeometry {
   const geo = new BufferGeometry();
   geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
   geo.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
+  geo.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
   geo.computeVertexNormals();
   cachedBeveledBrickGeo = geo;
+  return geo;
+}
+
+/**
+ * 建立 00GameDevs angular-rock.js 風格的切面崩石碎屑幾何（80 三角形）：
+ * 以多組不對稱斜切面削出銳利石棱並烘焙頂點明暗，供爆炸／倒塌碎石飛濺翻滾使用。
+ */
+export function buildChippedRockChipGeo(): BufferGeometry {
+  if (cachedChippedRockGeo) return cachedChippedRockGeo;
+  const raw = new IcosahedronGeometry(0.5, 1);
+  const geo = raw.index ? raw.toNonIndexed() : raw;
+  const posAttr = geo.getAttribute('position');
+  const count = posAttr.count;
+  const cols = new Float32Array(count * 3);
+
+  // 五組斜切平面削出銳角崩裂石塊輪廓
+  const planes: readonly [number, number, number, number][] = [
+    [0.62, 0.72, 0.31, 0.34],
+    [-0.75, 0.48, -0.45, 0.36],
+    [0.24, -0.88, 0.41, 0.30],
+    [-0.38, -0.35, 0.85, 0.35],
+    [0.52, -0.25, -0.81, 0.33],
+  ];
+
+  for (let i = 0; i < count; i++) {
+    let x = posAttr.getX(i) * 1.18;
+    let y = posAttr.getY(i) * 0.76;
+    let z = posAttr.getZ(i) * 0.96;
+    const n = hash2(Math.round(x * 13 + 7), Math.round(z * 17 - y * 11));
+    const scale = 0.84 + n * 0.28;
+    x *= scale; y *= scale; z *= scale;
+    for (const [px, py, pz, dist] of planes) {
+      const d = x * px + y * py + z * pz;
+      if (d > dist) {
+        const push = (d - dist) * 0.76;
+        x -= px * push;
+        y -= py * push;
+        z -= pz * push;
+      }
+    }
+    posAttr.setXYZ(i, x, y, z);
+    // 頂面微亮、切面邊角帶微暖灰層次
+    const shade = 0.80 + Math.max(0, Math.min(1, y + 0.45)) * 0.28;
+    cols[i * 3] = shade;
+    cols[i * 3 + 1] = shade * 0.985;
+    cols[i * 3 + 2] = shade * 0.96;
+  }
+  geo.setAttribute('color', new BufferAttribute(cols, 3));
+  geo.computeVertexNormals();
+  if (raw !== geo) raw.dispose();
+  cachedChippedRockGeo = geo;
   return geo;
 }

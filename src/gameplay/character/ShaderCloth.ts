@@ -1,0 +1,506 @@
+import {
+  BufferAttribute, BufferGeometry, Color, DoubleSide, Matrix4, Mesh, MeshDepthMaterial,
+  MeshStandardMaterial, type Object3D, RGBADepthPacking, Vector3, Vector4,
+} from 'three';
+import { CollisionGroups } from '../../physics/Groups';
+import type { PhysicsWorld } from '../../physics/PhysicsWorld';
+import { addShaderPatch } from '../../render/ShaderPatches';
+import { CHARACTER_SUN_DIR, CHAR_NOISE_GLSL } from './CharacterMaterials';
+
+export interface ShaderClothPalette {
+  readonly id: string;
+  readonly baseHex: string;
+  readonly darkHex: string;
+  readonly trimHex: string;
+  readonly trimBrightHex: string;
+  readonly sashHex: string;
+  readonly rimHex: string;
+  readonly fillHex: string;
+  readonly fillStrength: number;
+}
+
+export const PLAYER_CLOTH_PALETTE: ShaderClothPalette = {
+  id: 'player_cloth',
+  baseHex: '#bf1b2a',
+  darkHex: '#630c18',
+  trimHex: '#e6ae38',
+  trimBrightHex: '#fff2a4',
+  sashHex: '#a31624',
+  rimHex: '#ffb56c',
+  fillHex: '#ffaa6e',
+  fillStrength: 0.36,
+};
+
+export const OPPONENT_CLOTH_PALETTE: ShaderClothPalette = {
+  id: 'opp_cloth',
+  baseHex: '#4332a6',
+  darkHex: '#1f165c',
+  trimHex: '#9fb4de',
+  trimBrightHex: '#e8f2ff',
+  sashHex: '#37288e',
+  rimHex: '#b8d4ff',
+  fillHex: '#9eb6ff',
+  fillStrength: 0.22,
+};
+
+interface ClothVertexSink {
+  pos: number[];
+  nrm: number[];
+  uv: number[];
+  data: number[];
+  idx: number[];
+}
+
+/** 建立可匯入單一 BufferGeometry 的分片布網格（披風／飄帶／分層袍擺共用） */
+function appendClothGrid(
+  sink: ClothVertexSink,
+  cols: number,
+  rows: number,
+  kind: number,
+  phase: number,
+  sample: (u: number, v: number) => [number, number, number],
+): void {
+  const baseVert = sink.pos.length / 3;
+  for (let r = 0; r <= rows; r++) {
+    const v = r / rows; // 0 = 固定根部，1 = 自由垂尾
+    for (let c = 0; c <= cols; c++) {
+      const u = c / cols;
+      const [x, y, z] = sample(u, v);
+      sink.pos.push(x, y, z);
+      sink.nrm.push(0, 0, -1);
+      sink.uv.push(u, v);
+      sink.data.push(kind, v, phase, u * 2 - 1);
+    }
+  }
+  const stride = cols + 1;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const a = baseVert + r * stride + c;
+      const b = a + 1;
+      const d = a + stride;
+      const e = d + 1;
+      sink.idx.push(a, d, b, b, d, e);
+    }
+  }
+}
+
+/** 組裝披風＋雙腰帶飄尾＋四片分層袍擺成單一幾何體（1 draw call） */
+function buildMergedClothGeometry(): BufferGeometry {
+  const sink: ClothVertexSink = { pos: [], nrm: [], uv: [], data: [], idx: [] };
+
+  // 1) 主長披風（上窄下寬帶立體直褶，掛於肩後 y=+0.26, z=-0.22，總長 1.24 本地單位）
+  appendClothGrid(sink, 10, 14, 0, 0.0, (u, v) => {
+    const sx = u * 2 - 1;
+    const halfW = 0.24 + v * 0.28;
+    const x = sx * halfW;
+    const y = 0.26 - v * 1.24;
+    const pleat = Math.cos(sx * Math.PI * 2.5) * 0.036 * v;
+    const archBack = -0.24 - v * 0.24 - v * v * 0.08 + pleat;
+    return [x, y, archBack];
+  });
+
+  // 2) 雙側腰帶飄尾（左右各一條，從腰側後方優雅垂墜並收尖，隨風與轉彎甩動）
+  for (const side of [-1, 1]) {
+    appendClothGrid(sink, 3, 10, 1, side < 0 ? 1.7 : 3.4, (u, v) => {
+      const sx = u * 2 - 1;
+      const taper = 1 - v * 0.42;
+      const width = 0.085 * taper;
+      const x = side * (0.28 + v * 0.14) + sx * width;
+      const y = -0.17 - v * 0.78 + (1 - Math.abs(sx)) * (v > 0.85 ? -0.05 : 0);
+      const z = -0.10 - v * 0.14 + Math.sin(v * Math.PI) * 0.03;
+      return [x, y, z];
+    });
+  }
+
+  // 3) 分層下擺袍裙（後左／後右／前左／前右四片微外展袍擺，隨步伐輕擺且留出腿部通道）
+  const hemAngles = [0.68, -0.68, 2.38, -2.38];
+  for (let i = 0; i < hemAngles.length; i++) {
+    const centerAng = hemAngles[i]!;
+    appendClothGrid(sink, 4, 6, 2, 4.8 + i * 1.15, (u, v) => {
+      const a = centerAng + (u - 0.5) * 0.78;
+      const rad = 0.35 + v * 0.15;
+      const x = Math.sin(a) * rad;
+      const z = Math.cos(a) * rad;
+      const y = -0.22 - v * 0.54;
+      return [x, y, z];
+    });
+  }
+
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(new Float32Array(sink.pos), 3));
+  geo.setAttribute('normal', new BufferAttribute(new Float32Array(sink.nrm), 3));
+  geo.setAttribute('uv', new BufferAttribute(new Float32Array(sink.uv), 2));
+  geo.setAttribute('aClothData', new BufferAttribute(new Float32Array(sink.data), 4));
+  geo.setIndex(sink.idx);
+  geo.computeVertexNormals();
+  geo.boundingSphere = null;
+  return geo;
+}
+
+/** 頂點著色器共用宣告（主材質與陰影深度材質共用，確保陰影跟布料一起郁） */
+const CLOTH_VERT_DECL = /* glsl */ `
+attribute vec4 aClothData;
+uniform float uTime, uBank, uCastPulse, uFloorWorldY, uBackLimit;
+uniform vec3 uLocalVel, uUpLocal;
+uniform vec4 uLegSph[6];
+`;
+
+/**
+ * 頂點著色器：painterly-grass 風格風場＋速度／側傾響應＋身體與雙腿動態防穿模球體約束
+ * ＋背後牆面距離限制＋世界座標地面保護。
+ */
+const CLOTH_VERT_CORE = /* glsl */ `
+vec3 cp = transformed;
+float cKind = aClothData.x;
+float cFlex = aClothData.y;
+float cPhase = aClothData.z;
+float cSide = aClothData.w;
+float bend = cFlex * cFlex;
+float speedH = length(uLocalVel.xz);
+float fwd = max(0.0, uLocalVel.z);
+
+// 1) painterly-grass 風格雙頻風場＋高頻布緣抖動
+float wWave = sin(cp.x * 3.1 - uTime * 2.8 + cPhase);
+float wGust = 0.5 + 0.5 * sin(cp.y * 1.8 - uTime * 1.25 + cPhase * 0.7);
+float flutter = sin(uTime * 6.4 - cFlex * 5.0 + cSide * 2.6 + cPhase) * (0.042 + min(0.11, speedH * 0.011));
+
+if (cKind < 0.5) {
+  // 主披風：永遠受夕陽高空微風向後揚起（>= 0.16 防止倒走時貼入背脊），衝刺／飛行順勢拉平
+  float lift = clamp(0.18 + fwd * 0.055 + speedH * 0.025 + uCastPulse * 0.30 + max(0.0, -uLocalVel.y) * 0.04, 0.16, 1.05);
+  float angle = lift * cFlex * 0.92;
+  float lenY = max(0.0, 0.26 - cp.y);
+  cp.y = 0.26 - lenY * cos(angle) + (wGust * 0.06 + uCastPulse * 0.08) * bend;
+  cp.z -= lenY * sin(angle) + (0.08 + wWave * 0.05 + flutter) * bend;
+  cp.x += (-uLocalVel.x * 0.045 + uBank * 0.42 + wWave * 0.055) * bend;
+} else if (cKind < 1.5) {
+  // 腰帶飄尾：細長高柔度，對轉彎側傾與側風更靈敏
+  float drag = clamp(0.12 + speedH * 0.05 + uCastPulse * 0.28, 0.10, 0.85);
+  cp.z -= (drag * 0.45 + flutter * 1.15) * bend;
+  cp.y += drag * 0.22 * bend + wGust * 0.04 * bend;
+  cp.x += (-uLocalVel.x * 0.055 + uBank * 0.52 + sin(uTime * 4.4 - cFlex * 4.2 + cPhase) * 0.09) * bend;
+} else {
+  // 分層袍擺：溫和隨步伐與風場外展擺動，永不翻折穿腿
+  vec2 radial = normalize(cp.xz + vec2(0.0001, 0.0001));
+  float outPush = (0.04 + min(0.12, speedH * 0.014) + wGust * 0.045 + uCastPulse * 0.08) * bend;
+  cp.xz += radial * outPush;
+  cp.z -= (fwd * 0.018 + flutter * 0.35) * bend;
+  cp.x += (uBank * 0.16 - uLocalVel.x * 0.018) * bend;
+}
+
+// 2) 背後牆面限制：CPU 以射線量度背後牆距（本地單位），披風與飄尾貼牆而唔會插入石牆
+if (cKind < 1.5 && cFlex > 0.04) cp.z = max(cp.z, -uBackLimit);
+
+// 3) 解析式身體防穿模球體約束：胸廓、骨盆固定球＋每幀由大腿／膝／小腿骨位置更新的 6 顆動態球
+// 根部（cFlex < 0.04）釘死於領口與腰帶，僅對自由布面套用球體推開避免接縫拉裂
+float sphWeight = smoothstep(0.03, 0.16, cFlex);
+if (sphWeight > 0.001) {
+  vec4 bodySpheres[8];
+  bodySpheres[0] = vec4(0.0, 0.04, 0.04, 0.37);
+  bodySpheres[1] = vec4(0.0, -0.26, 0.02, 0.38);
+  for (int i = 0; i < 6; i++) bodySpheres[i + 2] = uLegSph[i];
+  for (int i = 0; i < 8; i++) {
+    vec3 d = cp - bodySpheres[i].xyz;
+    float r = bodySpheres[i].w;
+    float lenD = length(d);
+    if (r > 0.001 && lenD < r) {
+      vec3 pushDir = lenD > 0.001 ? (d / lenD) : vec3(0.0, 0.0, -1.0);
+      if (cKind < 0.5 && pushDir.z > -0.15) pushDir = normalize(vec3(pushDir.x, pushDir.y * 0.3, -0.65));
+      vec3 pushed = bodySpheres[i].xyz + pushDir * (r + 0.015);
+      cp = mix(cp, pushed, sphWeight);
+    }
+  }
+}
+
+// 4) 世界座標地面保護：低於腳下地面 + 3.5 cm 的頂點沿世界上方向推回（uUpLocal 已含骨骼縮放）
+float cWorldY = (modelMatrix * vec4(cp, 1.0)).y;
+float cUnder = uFloorWorldY + 0.035 - cWorldY;
+if (cUnder > 0.0) cp += uUpLocal * cUnder;
+transformed = cp;
+`;
+
+/** 片元著色器：布料直褶陰影、編織紋理、雙層金銀織邊＋微閃、夕陽輪廓光 */
+const CLOTH_COLOR_INJECT = /* glsl */ `
+float u = vClothUv.x;
+float v = vClothUv.y;
+float cKind = vClothData.x;
+float edgeX = min(u, 1.0 - u);
+float edgeBot = 1.0 - v;
+float outerBand = cKind < 0.5 ? 0.085 : cKind < 1.5 ? 0.14 : 0.10;
+float innerLine = cKind < 0.5 ? (abs(edgeX - 0.125) < 0.018 || abs(edgeBot - 0.13) < 0.022 ? 1.0 : 0.0) : 0.0;
+float isOuterTrim = (edgeX < outerBand || edgeBot < (cKind < 0.5 ? 0.095 : 0.12) || (cKind < 0.5 && v < 0.06)) ? 1.0 : 0.0;
+float trimMask = max(isOuterTrim, innerLine * 0.85);
+float hiStripe = (abs(edgeX - outerBand * 0.45) < 0.018 || abs(edgeBot - 0.048) < 0.02) ? 1.0 : 0.0;
+
+vec3 clothBase = mix(uDarkCol, cKind > 0.5 && cKind < 1.5 ? uSashCol : uBaseCol, smoothstep(0.0, 0.25, v) * (1.0 - smoothstep(0.84, 1.0, v) * 0.35));
+float pleatShade = sin(u * 18.85 + v * 2.2) * 0.14 * (0.35 + v * 0.65);
+vec3 cp = vClothLocal * 2.4;
+float weave = chClothWeave(cp);
+float wash = (chNoise(cp * 2.2) - 0.5) * 0.16;
+clothBase *= 1.0 + pleatShade + weave + wash;
+
+vec3 trimCol = mix(uTrimCol, uTrimBrightCol, hiStripe * 0.8 + innerLine * 0.5);
+diffuseColor.rgb = mix(clothBase, trimCol, trimMask);
+`;
+
+interface LegBones {
+  readonly thigh: Object3D;
+  readonly shin: Object3D;
+  readonly foot: Object3D;
+}
+
+/**
+ * 角色頂點著色器次要動態布料（披風＋腰帶雙飄尾＋分層袍擺，共 1 draw call）：
+ * CPU 每幀僅更新平滑 uniform、6 顆動態雙腿球與背後牆面安全距離，並同步陰影深度著色器。
+ */
+export class ShaderCloth {
+  readonly mesh: Mesh;
+  private readonly geo: BufferGeometry;
+  private readonly mat: MeshStandardMaterial;
+  private readonly depthMat: MeshDepthMaterial;
+  private readonly uTime = { value: 0 };
+  private readonly uLocalVel = { value: new Vector3() };
+  private readonly uBank = { value: 0 };
+  private readonly uCastPulse = { value: 0 };
+  private readonly uFloorWorldY = { value: -10 };
+  private readonly uBackLimit = { value: 2.2 };
+  private readonly uUpLocal = { value: new Vector3(0, 1.85, 0) };
+  private readonly uLegSph: { value: Vector4[] } = {
+    value: Array.from({ length: 6 }, () => new Vector4(0, -0.6, 0, 0)),
+  };
+
+  private legBones: LegBones[] = [];
+  private smoothVx = 0;
+  private smoothVy = 0;
+  private smoothVz = 0;
+  private smoothBank = 0;
+  private smoothPulse = 0;
+  private smoothBackLimit = 2.2;
+  private prevYaw = 0;
+  private hasYaw = false;
+  private readonly invChest = new Matrix4();
+  private readonly tmpA = new Vector3();
+  private readonly tmpB = new Vector3();
+  private readonly tmpC = new Vector3();
+  private readonly tmpMid = new Vector3();
+  private readonly tmpChestW = new Vector3();
+  private readonly tmpScale = new Vector3();
+
+  constructor(palette: ShaderClothPalette) {
+    this.geo = buildMergedClothGeometry();
+    this.mat = new MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.78,
+      metalness: 0.10,
+      side: DoubleSide,
+    });
+    const baseCol = new Color(palette.baseHex);
+    const darkCol = new Color(palette.darkHex);
+    const trimCol = new Color(palette.trimHex);
+    const trimBrightCol = new Color(palette.trimBrightHex);
+    const sashCol = new Color(palette.sashHex);
+    const rimCol = new Color(palette.rimHex);
+    const fillCol = new Color(palette.fillHex);
+
+    const bindCommonUniforms = (uniforms: Record<string, { value: unknown }>): void => {
+      uniforms['uTime'] = this.uTime;
+      uniforms['uLocalVel'] = this.uLocalVel;
+      uniforms['uBank'] = this.uBank;
+      uniforms['uCastPulse'] = this.uCastPulse;
+      uniforms['uFloorWorldY'] = this.uFloorWorldY;
+      uniforms['uBackLimit'] = this.uBackLimit;
+      uniforms['uUpLocal'] = this.uUpLocal;
+      uniforms['uLegSph'] = this.uLegSph;
+    };
+
+    addShaderPatch(
+      this.mat,
+      (shader) => {
+        bindCommonUniforms(shader.uniforms);
+        shader.uniforms['uBaseCol'] = { value: baseCol };
+        shader.uniforms['uDarkCol'] = { value: darkCol };
+        shader.uniforms['uTrimCol'] = { value: trimCol };
+        shader.uniforms['uTrimBrightCol'] = { value: trimBrightCol };
+        shader.uniforms['uSashCol'] = { value: sashCol };
+        shader.uniforms['uRimCol'] = { value: rimCol };
+        shader.uniforms['uFillCol'] = { value: fillCol };
+        shader.uniforms['uFillStrength'] = { value: palette.fillStrength };
+        shader.uniforms['uSunDir'] = { value: CHARACTER_SUN_DIR };
+        shader.vertexShader =
+          `${CLOTH_VERT_DECL}\nvarying vec3 vClothLocal, vClothWorldN, vClothWorldV;\nvarying vec4 vClothData;\nvarying vec2 vClothUv;\n` +
+          shader.vertexShader
+            .replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>\nvClothWorldN = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz);`)
+            .replace('#include <begin_vertex>', `#include <begin_vertex>\n${CLOTH_VERT_CORE}\nvClothLocal = cp;\nvClothData = aClothData;\nvClothUv = uv;`)
+            .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>\nvClothWorldV = cameraPosition - (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+        shader.fragmentShader =
+          `varying vec3 vClothLocal, vClothWorldN, vClothWorldV;\nvarying vec4 vClothData;\nvarying vec2 vClothUv;\nuniform vec3 uBaseCol, uDarkCol, uTrimCol, uTrimBrightCol, uSashCol, uRimCol, uFillCol, uSunDir;\nuniform float uFillStrength;\n${CHAR_NOISE_GLSL}\n` +
+          shader.fragmentShader
+            .replace('#include <color_fragment>', `#include <color_fragment>\n${CLOTH_COLOR_INJECT}`)
+            .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.28, trimMask);`)
+            .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.76, trimMask);`)
+            .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+              vec3 cN = normalize(normal);
+              vec3 cV = normalize(vViewPosition);
+              vec3 cWN = normalize(vClothWorldN);
+              float cNdv = clamp(abs(dot(cN, cV)), 0.0, 1.0);
+              float cSun = 0.35 + 0.65 * clamp(dot(cWN, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
+              vec3 cGlow = uRimCol * pow(1.0 - cNdv, 3.2) * 0.30 * cSun;
+              if (uFillStrength > 0.001) {
+                float fNdl = max(dot(cN, normalize(vec3(-0.42, 0.48, 0.77))), 0.0) * 0.65 + 0.35;
+                cGlow += diffuseColor.rgb * uFillCol * (fNdl * uFillStrength * 0.72);
+              }
+              if (trimMask > 0.4) {
+                cGlow += uTrimBrightCol * chGoldSparkle(vClothLocal * 2.5, cWN, normalize(vClothWorldV), uSunDir) * 0.75 * trimMask;
+              }
+              totalEmissiveRadiance += vec3(1.0) - exp(-cGlow);`);
+      },
+      `char_shader_cloth_v3_${palette.id}`,
+    );
+
+    // 同步陰影深度材質：確保布料投影與飄動輪廓完全一致，無殘留靜止剪影
+    this.depthMat = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, side: DoubleSide });
+    addShaderPatch(
+      this.depthMat,
+      (shader) => {
+        bindCommonUniforms(shader.uniforms);
+        shader.vertexShader =
+          `${CLOTH_VERT_DECL}\n` +
+          shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n${CLOTH_VERT_CORE}`);
+      },
+      `char_shader_cloth_depth_v3`,
+    );
+
+    this.mesh = new Mesh(this.geo, this.mat);
+    this.mesh.name = 'shaderCloth';
+    this.mesh.customDepthMaterial = this.depthMat;
+    this.mesh.castShadow = true;
+    this.mesh.receiveShadow = true;
+    // 頂點由著色器大幅展開飄動，關閉視錐裁剪避免邊緣誤裁
+    this.mesh.frustumCulled = false;
+  }
+
+  /** 綁定雙腿骨骼，每幀將大腿／膝蓋／小腿即時映射為 chest 本地防穿模球體 */
+  bind(model: Object3D): void {
+    this.legBones = [];
+    for (const side of ['l', 'r'] as const) {
+      const thigh = model.getObjectByName(`upperleg.${side}`);
+      const shin = model.getObjectByName(`lowerleg.${side}`);
+      const foot = model.getObjectByName(`foot.${side}`);
+      if (thigh && shin && foot) this.legBones.push({ thigh, shin, foot });
+    }
+  }
+
+  /** 以指數阻尼平滑更新風場、本地速度、轉彎側傾、動態雙腿球與背後牆距（零彈跳） */
+  update(
+    dt: number,
+    worldVelX: number,
+    worldVelY: number,
+    worldVelZ: number,
+    yaw: number,
+    castOrBoost: number,
+    floorWorldY = -10,
+    physics: PhysicsWorld | null = null,
+  ): void {
+    if (dt <= 0) return;
+    this.uTime.value += dt;
+    // 將世界速度轉為 KayKit 本地座標（前 = +Z 對應世界 -Z 朝向，右 = +X）
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const rx = Math.cos(yaw);
+    const rz = -Math.sin(yaw);
+    const localFwd = worldVelX * fx + worldVelZ * fz;
+    const localRight = worldVelX * rx + worldVelZ * rz;
+
+    let yawRate = 0;
+    if (this.hasYaw) {
+      let dYaw = yaw - this.prevYaw;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      yawRate = Math.max(-5, Math.min(5, dYaw / Math.max(0.004, dt)));
+    }
+    this.prevYaw = yaw;
+    this.hasYaw = true;
+
+    const k = 1 - Math.exp(-9.5 * dt);
+    // model.rotation.y = Math.PI，本地 +X 對應角色左側，故本地橫向速度取 -localRight
+    this.smoothVx += (-localRight - this.smoothVx) * k;
+    this.smoothVy += (worldVelY - this.smoothVy) * k;
+    this.smoothVz += (localFwd - this.smoothVz) * k;
+    const targetBank = Math.max(-0.65, Math.min(0.65, -yawRate * 0.16 + localRight * 0.04));
+    this.smoothBank += (targetBank - this.smoothBank) * (1 - Math.exp(-8.0 * dt));
+    this.smoothPulse += (castOrBoost - this.smoothPulse) * (1 - Math.exp(-10.0 * dt));
+
+    this.uLocalVel.value.set(this.smoothVx, this.smoothVy, this.smoothVz);
+    this.uBank.value = this.smoothBank;
+    this.uCastPulse.value = this.smoothPulse;
+    this.uFloorWorldY.value = floorWorldY;
+    this.syncBodyAndWall(dt, yaw, physics);
+  }
+
+  /** 將雙腿骨節、世界向上向量與背後牆面射線距離轉成 chest 本地空間約束 */
+  private syncBodyAndWall(dt: number, yaw: number, physics: PhysicsWorld | null): void {
+    const parent = this.mesh.parent;
+    if (!parent) return;
+    this.invChest.copy(parent.matrixWorld).invert();
+
+    // uUpLocal = invChest 線性部分乘 (0,1,0)，令 modelMatrix * (cp + uUpLocal * dY) 精準上移 dY 公尺
+    const e = this.invChest.elements;
+    this.uUpLocal.value.set(e[4]!, e[5]!, e[6]!);
+
+    // 6 顆動態雙腿球（左／右各 3 顆：大腿中點、膝蓋、小腿中點）
+    const sphs = this.uLegSph.value;
+    let idx = 0;
+    for (const leg of this.legBones) {
+      leg.thigh.getWorldPosition(this.tmpA);
+      leg.shin.getWorldPosition(this.tmpB);
+      leg.foot.getWorldPosition(this.tmpC);
+      this.tmpMid.lerpVectors(this.tmpA, this.tmpB, 0.48).applyMatrix4(this.invChest);
+      sphs[idx++]?.set(this.tmpMid.x, this.tmpMid.y, this.tmpMid.z, 0.23);
+      this.tmpMid.copy(this.tmpB).applyMatrix4(this.invChest);
+      sphs[idx++]?.set(this.tmpMid.x, this.tmpMid.y, this.tmpMid.z, 0.21);
+      this.tmpMid.lerpVectors(this.tmpB, this.tmpC, 0.50).applyMatrix4(this.invChest);
+      sphs[idx++]?.set(this.tmpMid.x, this.tmpMid.y, this.tmpMid.z, 0.19);
+    }
+    while (idx < sphs.length) sphs[idx++]?.set(0, -0.6, 0, 0);
+
+    // 背後牆距射線（世界後方 = (+sin yaw, 0, +cos yaw)），避免角色背貼石牆時披風插進牆面
+    let targetBack = 2.2;
+    if (physics) {
+      parent.getWorldPosition(this.tmpChestW);
+      parent.getWorldScale(this.tmpScale);
+      const scale = Math.max(0.2, (this.tmpScale.x + this.tmpScale.y + this.tmpScale.z) / 3);
+      const ray = new physics.R.Ray(
+        { x: this.tmpChestW.x, y: this.tmpChestW.y, z: this.tmpChestW.z },
+        { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) },
+      );
+      const hit = physics.world.castRay(
+        ray, 1.35, true, physics.R.QueryFilterFlags.EXCLUDE_SENSORS, CollisionGroups.solidEnvQuery,
+      );
+      if (hit && hit.timeOfImpact > 0.05) {
+        const safeWorld = Math.max(0.18, hit.timeOfImpact - 0.06);
+        targetBack = Math.max(0.32, Math.min(2.2, safeWorld / scale));
+      }
+    }
+    this.smoothBackLimit += (targetBack - this.smoothBackLimit) * (1 - Math.exp(-14 * dt));
+    this.uBackLimit.value = this.smoothBackLimit;
+  }
+
+  reset(): void {
+    this.smoothVx = 0;
+    this.smoothVy = 0;
+    this.smoothVz = 0;
+    this.smoothBank = 0;
+    this.smoothPulse = 0;
+    this.smoothBackLimit = 2.2;
+    this.hasYaw = false;
+    this.uLocalVel.value.set(0, 0, 0);
+    this.uBank.value = 0;
+    this.uCastPulse.value = 0;
+    this.uBackLimit.value = 2.2;
+  }
+
+  dispose(): void {
+    this.geo.dispose();
+    this.mat.dispose();
+    this.depthMat.dispose();
+  }
+}

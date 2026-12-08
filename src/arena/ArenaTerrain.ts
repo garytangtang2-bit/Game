@@ -1,12 +1,12 @@
-import { Group, Mesh, MeshStandardMaterial, type Vector3 } from 'three';
+import { type BufferGeometry, Group, Mesh, type Vector3 } from 'three';
+import { createIslandRockMaterials, type IslandRockMaterialBundle } from '../objects/IslandRockMaterial';
 import { CollisionGroups } from '../physics/Groups';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { QualityLevel } from '../render/Quality';
 import { DESTRUCTIBLE_FOOTPRINTS, SATELLITE_ISLANDS } from './destruction/arenaBuildings';
 import { DistantIslands } from './DistantIslands';
-import { GrassField } from './GrassField';
-import { buildMainIslandGeometries } from './islandGeo';
-import { buildIslandProps, type PropExclusion } from './IslandProps';
+import { buildIslandCliffGeometry, buildMainIslandGeometries, type IslandDetail } from './islandGeo';
+import { IslandProps, type PropExclusion } from './IslandProps';
 
 /** T2 建築位置預留規格（塔／城牆） */
 export interface BuildingSlot {
@@ -28,33 +28,37 @@ export const BUILDING_SLOTS: readonly BuildingSlot[] = [
 ];
 
 /**
- * 浮空島競技場地形、環境道具、風吹草叢、中性灰石建築佔位與遠景浮空島（含瀑布）。
+ * 浮空島競技場地形、分層懸崖岩體、00GameDevs 環境道具與遠景浮空島（含瀑布）。
  */
 export class ArenaTerrain {
   readonly group = new Group();
+  private readonly rockMaterials: IslandRockMaterialBundle;
+  private readonly topGeometry: BufferGeometry;
+  private readonly underMesh: Mesh;
+  private readonly cliffGeos: Partial<Record<IslandDetail, BufferGeometry>> = {};
+  private cliffDetail: IslandDetail = 'high';
+  private readonly props: IslandProps;
   private readonly distant: DistantIslands;
-  private readonly grass: GrassField;
 
   constructor(physics: PhysicsWorld, sunDir: Vector3) {
     this.group.name = 'arenaTerrain';
 
-    // 1) 主浮空島（高細節頂面 + 多層懸崖岩底）
-    const { topGeometry, collisionGeometry, undersideGeometry } = buildMainIslandGeometries();
-    const islandMat = new MeshStandardMaterial({
-      vertexColors: true,
-      flatShading: true,
-      roughness: 0.9,
-      metalness: 0.03,
-    });
-    const topMesh = new Mesh(topGeometry, islandMat);
+    // 1) 主浮空島（高細節頂面 + 多層懸崖岩底，搭配 onBeforeCompile 岩石與青苔材質）
+    const { topGeometry, collisionGeometry, undersideGeometry } = buildMainIslandGeometries('high');
+    this.topGeometry = topGeometry;
+    this.cliffGeos.high = undersideGeometry;
+    this.rockMaterials = createIslandRockMaterials(sunDir);
+
+    const topMesh = new Mesh(topGeometry, this.rockMaterials.topMaterial);
     topMesh.receiveShadow = true;
     topMesh.castShadow = true;
     topMesh.name = 'islandTop';
 
-    const underMesh = new Mesh(undersideGeometry, islandMat);
+    const underMesh = new Mesh(undersideGeometry, this.rockMaterials.cliffMaterial);
     underMesh.castShadow = true;
     underMesh.receiveShadow = true;
     underMesh.name = 'islandUnderside';
+    this.underMesh = underMesh;
     this.group.add(topMesh, underMesh);
 
     // 2) Rapier 靜態三角網格碰撞（使用輕量頂面幾何，兼顧精度與效能）
@@ -82,36 +86,53 @@ export class ArenaTerrain {
       );
     }
 
-    // 3) 島上環境道具（窄身石板走道、碎石、樹、灌木、花叢）與風吹草叢（避開可破壞建築）
+    // 3) 島上環境道具（稜角岩、風吹樹與灌木、花草、木箱桶柵欄、石燈與紅金旗柱；避開可破壞建築）
     const exclusions: PropExclusion[] = [
       { x: 0, z: 0, radius: 4.8 },
       ...DESTRUCTIBLE_FOOTPRINTS.map((f) => ({ x: f.x, z: f.z, radius: f.radius })),
     ];
-    this.group.add(buildIslandProps(exclusions));
-    this.grass = new GrassField(exclusions, sunDir);
-    this.group.add(this.grass.mesh);
+    this.props = new IslandProps(exclusions);
+    this.group.add(this.props.group);
+    // 草地已移至 ground/PainterlyGrassField（由 ArenaLevel 的 ArenaGround 建立）
 
     // 4) 遠景浮空島群與流動瀑布
     this.distant = new DistantIslands(sunDir);
     this.group.add(this.distant.group);
   }
 
+  /** 依畫質切換懸崖細分等級與實例化道具數量（草地畫質由 ArenaGround 處理） */
   applyQuality(level: QualityLevel): void {
-    this.grass.applyQuality(level);
+    const target: IslandDetail = level === 'low' ? 'low' : 'high';
+    if (target !== this.cliffDetail) {
+      this.cliffDetail = target;
+      let geo = this.cliffGeos[target];
+      if (!geo) {
+        geo = buildIslandCliffGeometry(target);
+        this.cliffGeos[target] = geo;
+      }
+      this.underMesh.geometry = geo;
+    }
+    this.props.applyQuality(level);
   }
 
   setAtmosphere(sunDir: Vector3, fogColor: string, fogDensity: number): void {
-    this.grass.setAtmosphere(sunDir, fogColor, fogDensity);
+    this.rockMaterials.setSunDirection(sunDir);
+    this.props.setAtmosphere(sunDir, fogColor, fogDensity);
     this.distant.setAtmosphere(sunDir, fogColor, fogDensity);
   }
 
   update(dt: number, elapsed: number): void {
-    this.grass.update(dt);
+    this.rockMaterials.update(elapsed);
+    this.props.update(dt);
     this.distant.update(dt, elapsed);
   }
 
   dispose(): void {
-    this.grass.dispose();
+    this.topGeometry.dispose();
+    this.cliffGeos.high?.dispose();
+    this.cliffGeos.low?.dispose();
+    this.rockMaterials.dispose();
+    this.props.dispose();
     this.distant.dispose();
   }
 }

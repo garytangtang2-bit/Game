@@ -1,9 +1,49 @@
 import {
-  AdditiveBlending, Color, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial,
-  NearestFilter, type Object3D, PlaneGeometry, SphereGeometry, Vector2,
+  AdditiveBlending, Color, DoubleSide, Group, InstancedMesh, Mesh, MeshBasicMaterial,
+  MeshStandardMaterial, NearestFilter, type Object3D, PlaneGeometry, SphereGeometry, Vector2,
 } from 'three';
 import { addShaderPatch } from '../../render/ShaderPatches';
 import { createCapeTextures } from './CapeTexture';
+
+export interface CharacterRenderStats {
+  readonly drawCalls: number;
+  readonly visibleDrawCalls: number;
+  readonly triangles: number;
+  readonly visibleTriangles: number;
+  readonly meshNames: readonly string[];
+}
+
+/** 統計角色階層下所有 Mesh（含 InstancedMesh）的 draw call 與三角形數量，驗證預算（≤12 DC、≤40k tris） */
+export function measureCharacterRenderStats(root: Object3D): CharacterRenderStats {
+  let drawCalls = 0;
+  let visibleDrawCalls = 0;
+  let triangles = 0;
+  let visibleTriangles = 0;
+  const meshNames: string[] = [];
+
+  root.traverse((obj) => {
+    if (!(obj instanceof Mesh)) return;
+    if (obj.name === 'Rogue_Cape' && !obj.visible) return;
+    const geo = obj.geometry;
+    const indexCount = geo.index ? geo.index.count : (geo.attributes['position']?.count ?? 0);
+    const inst = obj instanceof InstancedMesh ? obj.count : 1;
+    const tris = Math.floor(indexCount / 3) * inst;
+    drawCalls += 1;
+    triangles += tris;
+    meshNames.push(obj.name || 'mesh');
+    let vis = obj.visible;
+    let p = obj.parent;
+    while (vis && p && p !== root.parent) {
+      vis = p.visible;
+      p = p.parent;
+    }
+    if (vis) {
+      visibleDrawCalls += 1;
+      visibleTriangles += tris;
+    }
+  });
+  return { drawCalls, visibleDrawCalls, triangles, visibleTriangles, meshNames };
+}
 
 /** 角色專屬補光與邊緣光設定（僅寫入角色自身材質，不外溢污染地面或環境） */
 export interface CharacterLightOptions {

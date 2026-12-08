@@ -37,28 +37,31 @@ export class CloudSeaSurface {
 
   constructor(tuning: CloudTuning, sunDir: Vector3) {
     this.group.name = 'solidCloudSea';
-    this.billowSet = buildCloudSeaBillows();
+    this.billowSet = buildCloudSeaBillows(sunDir);
     const maxCount = this.billowSet.lobes.length;
-    this.billowGeo = createSmoothCloudGeometry(1, BILLOW_DETAIL_FULL, 521, 0.16);
-    this.billowGeoLow = createSmoothCloudGeometry(1, BILLOW_DETAIL_LOW, 521, 0.16);
+    this.billowGeo = createSmoothCloudGeometry(1, BILLOW_DETAIL_FULL, 521, 0.22);
+    this.billowGeoLow = createSmoothCloudGeometry(1, BILLOW_DETAIL_LOW, 521, 0.22);
 
     const paramsData = new Float32Array(maxCount * 4);
     const metaData = new Float32Array(maxCount * 4);
+    const formData = new Float32Array(maxCount * 4);
     // 高／低細分幾何共用同一組實例屬性，畫質切換只替換 mesh.geometry
     const paramsAttr = new InstancedBufferAttribute(paramsData, 4);
     const metaAttr = new InstancedBufferAttribute(metaData, 4);
+    const formAttr = new InstancedBufferAttribute(formData, 4);
     for (const g of [this.billowGeo, this.billowGeoLow]) {
       g.setAttribute('aCloudParams', paramsAttr);
       g.setAttribute('aCloudMeta', metaAttr);
+      g.setAttribute('aCloudForm', formAttr);
     }
 
     const sharedColors = {
       sunDir: sunDir.clone().normalize(),
       high: new Color(tuning.colorHigh),
       low: new Color(tuning.colorLow),
-      ink: new Color('#261d46'),
-      rim: new Color('#ffd996'),
-      fog: new Color('#c995ce'),
+      ink: new Color('#221a4e'),
+      rim: new Color('#ffdf98'),
+      fog: new Color('#b892d4'),
     };
 
     this.billowMat = new ShaderMaterial({
@@ -111,6 +114,11 @@ export class CloudSeaSurface {
       metaData[o4 + 1] = l.dispAmp;
       metaData[o4 + 2] = l.tier;
       metaData[o4 + 3] = l.maxFadeDist;
+
+      formData[o4] = l.clusterOcc;
+      formData[o4 + 1] = l.heightNorm;
+      formData[o4 + 2] = l.flatBottom;
+      formData[o4 + 3] = l.radialPos;
     }
     this.billowMesh.instanceMatrix.needsUpdate = true;
 

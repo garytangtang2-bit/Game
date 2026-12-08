@@ -1,19 +1,36 @@
 import { Group, Vector3 } from 'three';
 import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
+import { sampleIslandHeight } from '../arena/islandGeo';
 import type { CombatTarget, DamageEvent, FighterId } from '../gameplay/combat/types';
 import { CollisionGroups, Group as PhysicsGroup } from '../physics/Groups';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
-import { BasicAttackVisuals, MAX_BASIC_BOLTS } from './BasicAttackVisuals';
+import type { VfxHandle, VfxId } from '../vfx/types';
+import type { VfxManager } from '../vfx/VfxManager';
 import type { ElementId, HandSide } from './types';
-import type { SparkParticlePool } from './VfxPools';
 
 /** 普攻數值常數 */
 export const BASIC_ATTACK_INTERVAL = 0.22;
 export const BASIC_BOLT_SPEED = 70;
 export const BASIC_ATTACK_DAMAGE = 60;
+const MAX_BASIC_BOLTS = 40;
 const BASIC_MAX_DISTANCE = 400;
 const BASIC_BUILD_RADIUS = 0.9;
 const UP = new Vector3(0, 1, 0);
+
+interface BasicVfxSpec {
+  readonly id: VfxId;
+  readonly color?: string;
+  readonly size: number;
+}
+
+/** 各元素左鍵普攻對應的 00GameDevs 彈體特效（命中皆呼叫特效自帶 hit()） */
+const BASIC_VFX_MAP: Readonly<Record<ElementId, BasicVfxSpec>> = {
+  fire: { id: 'standalone/flame-magic-bolt', size: 0.48 },
+  ice: { id: 'presets/ice-shard', color: '#7be3ff', size: 0.62 },
+  lightning: { id: 'presets/plasma-bolt', color: '#b870ff', size: 0.62 },
+  wind: { id: 'presets/spiral-gale', color: '#8ff5ff', size: 0.62 },
+  earth: { id: 'presets/plasma-bolt', color: '#f29b38', size: 0.65 },
+};
 
 export interface BasicAttackHitInfo {
   readonly hitPos: Vector3;
@@ -31,18 +48,17 @@ interface BoltSlot {
   pos: Vector3;
   dir: Vector3;
   traveled: number;
-  age: number;
+  vfx: VfxHandle | null;
 }
 
 /**
  * 左鍵普通攻擊系統（物件池上限 40 發）：
- * - 按住左鍵每 0.22 秒左右手交替發射元素魔法彈，速度 70 m/s、最遠 400 m；
+ * - 按住左鍵每 0.22 秒左右手交替發射 00GameDevs 元素魔法彈，速度 70 m/s、最遠 400 m；
  * - 由施法手掌直飛準星命中點以修正視差；
- * - 命中敵人造成 60 傷害；命中建築觸發 explode(命中點, 半徑 0.9) 崩落一細角。
+ * - 命中敵人造成 60 傷害；命中建築觸發 explode(命中點, 半徑 0.9) 並呼叫彈體自帶 hit()。
  */
 export class BasicAttackSystem {
   readonly group = new Group();
-  readonly visuals: BasicAttackVisuals;
   private readonly pool: BoltSlot[] = [];
   private cursor = 0;
   private nextHand: HandSide = 'left';
@@ -50,7 +66,6 @@ export class BasicAttackSystem {
   private spread = 0;
   private firingNow = false;
 
-  private readonly tmpNext = new Vector3();
   private readonly tmpHitPos = new Vector3();
   private readonly tmpHitNormal = new Vector3();
   private readonly tmpKb = new Vector3();
@@ -58,12 +73,9 @@ export class BasicAttackSystem {
   constructor(
     private readonly physics: PhysicsWorld,
     private readonly destruction: DestructionSystem,
-    sparks: SparkParticlePool,
+    private readonly vfx: VfxManager,
   ) {
     this.group.name = 'basicAttackSystem';
-    this.visuals = new BasicAttackVisuals(sparks);
-    this.group.add(this.visuals.group);
-
     for (let i = 0; i < MAX_BASIC_BOLTS; i++) {
       this.pool.push({
         active: false,
@@ -72,7 +84,7 @@ export class BasicAttackSystem {
         pos: new Vector3(),
         dir: new Vector3(0, 0, -1),
         traveled: 0,
-        age: 0,
+        vfx: null,
       });
     }
   }
@@ -85,12 +97,10 @@ export class BasicAttackSystem {
     return n;
   }
 
-  /** 查詢目前是否已冷卻完畢（可供連發與 debugFire 呼叫） */
   canFire(): boolean {
     return this.fireCooldown <= 0;
   }
 
-  /** 發射一發普攻魔法彈，回傳本次施法使用的手側（供手光與動作同步） */
   fire(
     casterId: FighterId,
     handPos: Vector3,
@@ -105,8 +115,8 @@ export class BasicAttackSystem {
     this.spread = 1;
     this.firingNow = true;
 
-    const idx = this.acquireSlot();
-    const b = this.pool[idx]!;
+    const b = this.pool[this.acquireSlot()]!;
+    if (b.active && b.vfx) b.vfx.stop();
     b.active = true;
     b.casterId = casterId;
     b.element = element;
@@ -115,9 +125,16 @@ export class BasicAttackSystem {
     if (b.dir.lengthSq() < 0.04) b.dir.set(0, 0, -1);
     else b.dir.normalize();
     b.traveled = 0;
-    b.age = 0;
 
-    this.visuals.onBoltSpawn(idx, b.pos, b.dir, element);
+    const spec = BASIC_VFX_MAP[element];
+    b.vfx = this.vfx.spawn(spec.id, {
+      position: b.pos,
+      direction: b.dir,
+      travelSpeed: BASIC_BOLT_SPEED,
+      color: spec.color,
+      size: spec.size,
+      groundY: sampleIslandHeight(aimPoint.x, aimPoint.z),
+    });
     return hand;
   }
 
@@ -134,7 +151,7 @@ export class BasicAttackSystem {
     return idx;
   }
 
-  /** 每幀推進全部活躍魔法彈、執行射線與敵方膠囊段碰撞、更新外觀池 */
+  /** 每幀推進全部活躍魔法彈、執行射線與敵方膠囊段碰撞、觸發 00GameDevs 命中特效 */
   update(
     dt: number,
     holdingFire: boolean,
@@ -144,20 +161,16 @@ export class BasicAttackSystem {
   ): void {
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     if (!holdingFire) this.firingNow = false;
-    // 停手後 0.2 秒內將準星擴散權重平滑收斂歸零
     this.spread = Math.max(0, this.spread - dt / 0.2);
 
     const stepDist = BASIC_BOLT_SPEED * dt;
+    if (stepDist <= 1e-5) return;
+
     for (let i = 0; i < MAX_BASIC_BOLTS; i++) {
       const b = this.pool[i]!;
       if (!b.active) continue;
-      b.age += dt;
-      if (stepDist <= 1e-5) {
-        this.visuals.syncBolt(i, true, b.pos, b.dir, b.age);
-        continue;
-      }
 
-      // 1) 檢查與敵方角色碰撞體之線段交點（避免高速 70 m/s 穿透移動目標）
+      // 1) 檢查與敵方角色碰撞體之線段交點
       let bestDist = stepDist + 0.001;
       let hitTarget: CombatTarget | null = null;
       for (const t of targets) {
@@ -193,21 +206,20 @@ export class BasicAttackSystem {
 
         if (isBoss) {
           const bossTarget = targets.find((t) => t.alive && t.id !== b.casterId) ?? null;
-          if (bossTarget) this.resolveEnemyHit(i, b, bossTarget, this.tmpHitPos, this.tmpHitNormal, onDamage, onHitFeedback);
-          else this.deactivateBolt(i, b);
+          if (bossTarget) this.resolveEnemyHit(b, bossTarget, this.tmpHitPos, this.tmpHitNormal, onDamage, onHitFeedback);
+          else this.deactivateBolt(b, this.tmpHitPos, this.tmpHitNormal);
         } else {
           let broken = 0;
           if (isBuilding) {
             broken = this.destruction.explode(this.tmpHitPos, BASIC_BUILD_RADIUS, 7.5, 0.32);
           }
-          this.visuals.onBoltHit(this.tmpHitPos, this.tmpHitNormal, b.element, false, isBuilding);
           if (isBuilding) {
             onHitFeedback({
               hitPos: this.tmpHitPos.clone(), damage: 0, isEnemy: false,
               isBuilding: true, bricksBroken: broken, element: b.element,
             });
           }
-          this.deactivateBolt(i, b);
+          this.deactivateBolt(b, this.tmpHitPos, this.tmpHitNormal);
         }
         continue;
       }
@@ -215,25 +227,19 @@ export class BasicAttackSystem {
       if (hitTarget) {
         this.tmpHitPos.copy(b.pos).addScaledVector(b.dir, bestDist);
         this.tmpHitNormal.copy(b.dir).negate();
-        this.resolveEnemyHit(i, b, hitTarget, this.tmpHitPos, this.tmpHitNormal, onDamage, onHitFeedback);
+        this.resolveEnemyHit(b, hitTarget, this.tmpHitPos, this.tmpHitNormal, onDamage, onHitFeedback);
         continue;
       }
 
-      this.tmpNext.copy(b.pos).addScaledVector(b.dir, stepDist);
-      b.pos.copy(this.tmpNext);
+      b.pos.addScaledVector(b.dir, stepDist);
       b.traveled += stepDist;
       if (b.traveled >= BASIC_MAX_DISTANCE) {
-        this.deactivateBolt(i, b);
-      } else {
-        this.visuals.syncBolt(i, true, b.pos, b.dir, b.age);
+        this.deactivateBolt(b);
       }
     }
-
-    this.visuals.update(dt);
   }
 
   private resolveEnemyHit(
-    slotIndex: number,
     b: BoltSlot,
     target: CombatTarget,
     hitPos: Vector3,
@@ -241,7 +247,6 @@ export class BasicAttackSystem {
     onDamage: (ev: DamageEvent) => void,
     onHitFeedback: (info: BasicAttackHitInfo) => void,
   ): void {
-    this.visuals.onBoltHit(hitPos, normal, b.element, true, false);
     this.tmpKb.set(b.dir.x * 2.2, 0.8, b.dir.z * 2.2);
     onDamage({
       targetId: target.id,
@@ -261,28 +266,37 @@ export class BasicAttackSystem {
       bricksBroken: 0,
       element: b.element,
     });
-    this.deactivateBolt(slotIndex, b);
+    this.deactivateBolt(b, hitPos, normal);
   }
 
-  private deactivateBolt(slotIndex: number, b: BoltSlot): void {
+  private deactivateBolt(b: BoltSlot, hitPos?: Vector3, normal?: Vector3): void {
     b.active = false;
-    this.visuals.syncBolt(slotIndex, false, b.pos, b.dir, 0);
+    if (b.vfx) {
+      if (hitPos && b.vfx.hit) b.vfx.hit(hitPos, normal);
+      else b.vfx.stop();
+      b.vfx = null;
+    }
   }
 
   peekNextHand(): HandSide { return this.nextHand; }
-  warmup(anchor: Vector3): void { this.visuals.warmup(anchor); }
+  warmup(_anchor: Vector3): void {}
 
   reset(): void {
     this.fireCooldown = 0;
     this.spread = 0;
     this.firingNow = false;
     this.nextHand = 'left';
-    for (const b of this.pool) b.active = false;
-    this.visuals.reset();
+    for (const b of this.pool) {
+      b.active = false;
+      if (b.vfx) {
+        b.vfx.stop();
+        b.vfx = null;
+      }
+    }
   }
 
   dispose(): void {
-    this.visuals.dispose();
+    this.reset();
   }
 }
 
@@ -322,9 +336,7 @@ function intersectSegmentCylinder(
   }
   const ty0 = (y0 - origin.y) / dir.y;
   const ty1 = (y1 - origin.y) / dir.y;
-  const tYMin = Math.min(ty0, ty1);
-  const tYMax = Math.max(ty0, ty1);
-  const hitT = Math.max(tMin, tYMin);
-  if (hitT > Math.min(tMax, tYMax) || hitT < 0 || hitT > maxLen) return null;
+  const hitT = Math.max(tMin, Math.min(ty0, ty1));
+  if (hitT > Math.min(tMax, Math.max(ty0, ty1)) || hitT < 0 || hitT > maxLen) return null;
   return hitT;
 }

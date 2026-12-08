@@ -149,28 +149,60 @@ export function generateWallWithArch(
     });
   }
 
-  // 簡化靜態碰撞盒：左右城牆段＋拱門上方過樑（保持拱門洞通行順暢）
+  // 城牆細部配件：拱頂鎖石外突雕飾、城簷排水槽、懸垂常春藤與旗桿鍛鐵支架
+  const walkY = yCenters[layers - 2]!;
+  for (const sign of [-1, 1]) {
+    for (const zSign of [-1, 1]) {
+      const [dx, dy, dz] = toWorld(cx, baseY, cz, yaw, sign * (length * 0.32), walkY, zSign * (thickness * 0.56));
+      parts.push({
+        buildingId: id, kind: 'stoneDetail', x: dx, y: dy, z: dz, yaw: yaw + (zSign < 0 ? Math.PI : 0),
+        sx: 0.72, sy: 0.62, sz: 0.88, color: 0xcabaa5, supportLayer: layers - 2,
+      });
+    }
+    const ivyH = 1.9 + rand() * 1.4;
+    const [ix, iy, iz] = toWorld(cx, baseY, cz, yaw, sign * (archHalfW + 0.55), totalH * 0.58, thickness * 0.56);
+    parts.push({
+      buildingId: id, kind: 'ivyStrand', x: ix, y: iy, z: iz, yaw,
+      sx: 1.0, sy: ivyH, sz: 0.72, color: 0x99ba6c, supportLayer: Math.max(1, archLayer - 1),
+    });
+  }
+
+  // 分段靜態碰撞盒：左右城牆各分為下／上兩層段（厚實貼合基石與牆體，保留中央拱門順暢通行）
   const sideLen = (length - archHalfW * 2) * 0.5;
   const sideOffset = archHalfW + sideLen * 0.5;
+  const splitY = Math.min(totalH * 0.55, archTopY);
+  const splitLayer = Math.max(1, Math.min(layers - 2, archLayer));
   for (const sign of [-1, 1]) {
-    const [sx, sy, sz] = toWorld(cx, baseY, cz, yaw, sign * sideOffset, totalH * 0.5, 0);
+    const [sx1, sy1, sz1] = toWorld(cx, baseY, cz, yaw, sign * sideOffset, splitY * 0.5, 0);
     colliders.push({
-      buildingId: id, x: sx, y: sy, z: sz,
-      hx: sideLen * 0.5, hy: totalH * 0.5, hz: thickness * 0.54,
-      yaw, minLayer: 0, maxLayer: layers - 1,
+      buildingId: id, x: sx1, y: sy1, z: sz1,
+      hx: sideLen * 0.5 + 0.08, hy: splitY * 0.5 + 0.02, hz: thickness * 0.62,
+      yaw, minLayer: 0, maxLayer: splitLayer - 1,
+    });
+    const upH = Math.max(0.8, totalH - splitY);
+    const [sx2, sy2, sz2] = toWorld(cx, baseY, cz, yaw, sign * sideOffset, splitY + upH * 0.5, 0);
+    colliders.push({
+      buildingId: id, x: sx2, y: sy2, z: sz2,
+      hx: sideLen * 0.5 + 0.08, hy: upH * 0.5 + 0.02, hz: thickness * 0.56,
+      yaw, minLayer: splitLayer, maxLayer: layers - 1,
     });
   }
   const topH = Math.max(1.2, totalH - archTopY);
   const [tx, ty, tz] = toWorld(cx, baseY, cz, yaw, 0, archTopY + topH * 0.5, 0);
   colliders.push({
     buildingId: id, x: tx, y: ty, z: tz,
-    hx: archHalfW, hy: topH * 0.5, hz: thickness * 0.54,
+    hx: archHalfW + 0.06, hy: topH * 0.5 + 0.02, hz: thickness * 0.56,
     yaw, minLayer: archLayer, maxLayer: layers - 1,
   });
 
   for (const sign of [-1, 1]) {
-    const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, sign * (archHalfW + 1.5), totalH * 0.72, thickness * 0.62);
+    const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, sign * (archHalfW + 1.5), totalH * 0.72, thickness * 0.68);
     banners.push({ buildingId: id, x: bx, y: by, z: bz, yaw, width: 1.05, height: 2.6 });
+    const [px, py, pz] = toWorld(cx, baseY, cz, yaw, sign * (archHalfW + 1.5), totalH * 0.72 - 0.10, thickness * 0.54);
+    parts.push({
+      buildingId: id, kind: 'ironBracket', x: px, y: py, z: pz, yaw,
+      sx: 1.14, sy: 0.80, sz: 0.88, color: 0x3b4250, supportLayer: Math.max(1, layers - 3),
+    });
   }
   return { id, name, bricks, colliders, banners, waterfalls: [], parts };
 }
@@ -193,6 +225,7 @@ export function generateStoneBridge(
   const bricks: BrickSpec[] = [];
   const colliders: StaticBoxSpec[] = [];
   const banners: BannerSpec[] = [];
+  const parts: ArchPartSpec[] = [];
 
   const brickW = 0.88;
   const brickH = 0.68;
@@ -265,23 +298,53 @@ export function generateStoneBridge(
     }
   }
 
-  // 簡化靜態碰撞：橋面與左右橋墩
-  const [dx, dy, dz] = toWorld(cx, baseY, cz, yaw, 0, (deckLayer + 0.5) * brickH, 0);
-  colliders.push({
-    buildingId: id, x: dx, y: dy, z: dz,
-    hx: length * 0.5, hy: brickH * 0.65, hz: width * 0.52, yaw, minLayer: deckLayer, maxLayer: deckLayer + 2,
-  });
-  const pierLen = (length - archSpan * 2) * 0.5;
-  for (const sign of [-1, 1]) {
-    const [px, py, pz] = toWorld(cx, baseY, cz, yaw, sign * (archSpan + pierLen * 0.5), deckY * 0.5, 0);
-    colliders.push({
-      buildingId: id, x: px, y: py, z: pz,
-      hx: pierLen * 0.5, hy: deckY * 0.5, hz: width * 0.52, yaw, minLayer: 0, maxLayer: deckLayer - 1,
+  // 石橋細部配件：橋面排水槽、橋墩垂掛常春藤與旗桿鐵架
+  const deckMidY = (deckLayer + 0.5) * brickH;
+  for (const xSign of [-1, 1]) {
+    for (const zSign of [-1, 1]) {
+      const [sx, sy, sz] = toWorld(cx, baseY, cz, yaw, xSign * (archSpan * 0.45), deckMidY + 0.08, zSign * (width * 0.50));
+      parts.push({
+        buildingId: id, kind: 'stoneDetail', x: sx, y: sy, z: sz, yaw: yaw + (zSign < 0 ? Math.PI : 0),
+        sx: 0.65, sy: 0.55, sz: 0.80, color: 0xc8b8a2, supportLayer: deckLayer,
+      });
+    }
+    const [ix, iy, iz] = toWorld(cx, baseY, cz, yaw, xSign * (archSpan + 0.55), deckLayer * brickH * 0.62, width * 0.50);
+    parts.push({
+      buildingId: id, kind: 'ivyStrand', x: ix, y: iy, z: iz, yaw,
+      sx: 0.92, sy: 1.85, sz: 0.70, color: 0x90b664, supportLayer: Math.max(0, deckLayer - 2),
     });
   }
-  const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, 0, deckY + 0.1, width * 0.54);
+
+  // 靜態碰撞盒：橋面與左右橋墩無縫銜接（橋墩頂端齊平橋面底緣，並加兩側護欄防穿牆盒）
+  const deckBotY = deckLayer * brickH;
+  const [dx, dy, dz] = toWorld(cx, baseY, cz, yaw, 0, deckMidY, 0);
+  colliders.push({
+    buildingId: id, x: dx, y: dy, z: dz,
+    hx: length * 0.5 + 0.08, hy: brickH * 0.50, hz: width * 0.54, yaw, minLayer: deckLayer, maxLayer: deckLayer + 2,
+  });
+  for (const zSign of [-1, 1]) {
+    const [rx, ry, rz] = toWorld(cx, baseY, cz, yaw, 0, (deckLayer + 1.35) * brickH, zSign * width * 0.45);
+    colliders.push({
+      buildingId: id, x: rx, y: ry, z: rz,
+      hx: length * 0.5, hy: brickH * 0.55, hz: 0.30, yaw, minLayer: deckLayer + 1, maxLayer: deckLayer + 2,
+    });
+  }
+  const pierLen = (length - archSpan * 2) * 0.5;
+  for (const sign of [-1, 1]) {
+    const [px, py, pz] = toWorld(cx, baseY, cz, yaw, sign * (archSpan + pierLen * 0.5), deckBotY * 0.5, 0);
+    colliders.push({
+      buildingId: id, x: px, y: py, z: pz,
+      hx: pierLen * 0.5 + 0.08, hy: deckBotY * 0.5 + 0.04, hz: width * 0.55, yaw, minLayer: 0, maxLayer: deckLayer - 1,
+    });
+  }
+  const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, 0, deckMidY + 0.35, width * 0.62);
   banners.push({ buildingId: id, x: bx, y: by, z: bz, yaw, width: 0.95, height: 2.2 });
-  return { id, name, bricks, colliders, banners, waterfalls: [], parts: [] };
+  const [ipx, ipy, ipz] = toWorld(cx, baseY, cz, yaw, 0, deckMidY + 0.25, width * 0.48);
+  parts.push({
+    buildingId: id, kind: 'ironBracket', x: ipx, y: ipy, z: ipz, yaw,
+    sx: 1.04, sy: 0.72, sz: 0.80, color: 0x3b4250, supportLayer: deckLayer,
+  });
+  return { id, name, bricks, colliders, banners, waterfalls: [], parts };
 }
 
 /**
@@ -456,21 +519,58 @@ export function generateClockTower(
     sx: 0.62, sy: 1.75, sz: 0.62, color: 0x3b4250, supportLayer: layers - 2, isRoof: true,
   });
 
-  // 每 5 層建一個簡化靜態碰撞盒
-  for (let ly = 0; ly < layers; ly += 5) {
-    const endL = Math.min(layers - 1, ly + 4);
-    const bot = yCenters[ly]! - heights[ly]! * 0.5;
-    const top = yCenters[endL]! + heights[endL]! * 0.5;
-    colliders.push({
-      buildingId: id, x: cx, y: baseY + (bot + top) * 0.5, z: cz,
-      hx: half + 0.34, hy: (top - bot) * 0.5, hz: half + 0.34,
-      yaw, minLayer: ly, maxLayer: endL,
+  // 鐘樓細部配件：四面屋簷石雕排水槽、懸垂常春藤與紅旗鍛鐵托架
+  const corniceY = yCenters[layers - 2]!;
+  for (let side = 0; side < 4; side++) {
+    const sYaw = side * Math.PI * 0.5;
+    const sn = Math.sin(sYaw), cs = Math.cos(sYaw);
+    const [sx, sy, sz] = toWorld(cx, baseY, cz, yaw, (half + 0.58) * sn, corniceY, (half + 0.58) * cs);
+    parts.push({
+      buildingId: id, kind: 'stoneDetail', x: sx, y: sy, z: sz, yaw: yaw + sYaw,
+      sx: 0.84, sy: 0.72, sz: 1.0, color: 0xcebeaa, supportLayer: layers - 2,
+    });
+    const ivyY = totalH * (0.34 + (side % 2) * 0.16);
+    const [ix, iy, iz] = toWorld(cx, baseY, cz, yaw, (half + 0.44) * sn + (side % 2 === 0 ? 1.1 : -1.1) * cs, ivyY, (half + 0.44) * cs - (side % 2 === 0 ? 1.1 : -1.1) * sn);
+    parts.push({
+      buildingId: id, kind: 'ivyStrand', x: ix, y: iy, z: iz, yaw: yaw + sYaw,
+      sx: 1.05, sy: 2.4 + (side % 2) * 0.9, sz: 0.78, color: 0x99bc6c, supportLayer: Math.floor(layers * 0.35),
     });
   }
 
-  const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, 0, totalH * 0.68, half + 0.58);
+  // 每 3 層建一段靜態碰撞盒：底段覆蓋厚基石與轉角外皮，中上段緊貼磚面（避免角色穿入牆身）
+  for (let ly = 0; ly < layers; ly += 3) {
+    const endL = Math.min(layers - 1, ly + 2);
+    const bot = yCenters[ly]! - heights[ly]! * 0.5;
+    const top = yCenters[endL]! + heights[endL]! * 0.5;
+    const pad = ly <= 2 ? 0.58 : 0.40;
+    colliders.push({
+      buildingId: id, x: cx, y: baseY + (bot + top) * 0.5, z: cz,
+      hx: half + pad, hy: (top - bot) * 0.5 + 0.02, hz: half + pad,
+      yaw, minLayer: ly, maxLayer: endL,
+    });
+  }
+  // 四角斜坡扶壁低層獨立碰撞盒（緊貼四角突出扶壁，避免在正門與牆面中央形成空氣牆）
+  const butColMaxL = Math.min(3, butMaxL);
+  const butTop = yCenters[butColMaxL]! + heights[butColMaxL]! * 0.5;
+  for (const sxSign of [-1, 1]) {
+    for (const szSign of [-1, 1]) {
+      const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, sxSign * (half + 0.48), butTop * 0.5, szSign * (half + 0.48));
+      colliders.push({
+        buildingId: id, x: bx, y: by, z: bz,
+        hx: 0.62, hy: butTop * 0.5 + 0.02, hz: 0.62,
+        yaw: yaw + Math.PI * 0.25, minLayer: 0, maxLayer: butColMaxL,
+      });
+    }
+  }
+
+  const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, 0, totalH * 0.68, half + 0.74);
   banners.push({ buildingId: id, x: bx, y: by, z: bz, yaw, width: 1.35, height: 3.6 });
-  const [fx, fy, fz] = toWorld(cx, baseY, cz, yaw, half + 0.48, totalH * 0.62, 0);
+  const [px, py, pz] = toWorld(cx, baseY, cz, yaw, 0, totalH * 0.68 - 0.12, half + 0.58);
+  parts.push({
+    buildingId: id, kind: 'ironBracket', x: px, y: py, z: pz, yaw,
+    sx: 1.44, sy: 0.96, sz: 0.98, color: 0x3b4250, supportLayer: Math.floor(layers * 0.64),
+  });
+  const [fx, fy, fz] = toWorld(cx, baseY, cz, yaw, half + 0.52, totalH * 0.62, 0);
   waterfalls.push({ buildingId: id, x: fx, y: fy, z: fz, yaw: yaw + Math.PI * 0.5, width: 1.25, height: totalH * 0.64 });
   return { id, name, bricks, colliders, banners, waterfalls, parts };
 }

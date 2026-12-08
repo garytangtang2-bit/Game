@@ -137,3 +137,4 @@
 - `src/vfx/lib/legacyRuntime.js`：由 58 個特效檔逐字相同的共用 runtime 抽出，內容未改；`src/vfx/lib/presets/*.js` 為各特效的設定部分，改為 import 共用 runtime。
 - `src/vfx/lib/standalone/*.js`：獨立 runtime 的特效，原檔照搬。
 - 每個檔案頂部保留原授權文字。完整原始檔（141 個，含物件與 shader）只作開發參考，存於 `assets-src/vfx-ref/`，不隨遊戲發佈。
+- `src/objects/lib/*.js`（angular-rock、flower-clump、grass-clump、round-tree、wooden-barrel、wooden-crate、wooden-fence）：00GameDevs 物件原檔照搬（MIT），用於主浮島道具。

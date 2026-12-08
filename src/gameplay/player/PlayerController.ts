@@ -6,11 +6,13 @@ import type { Input } from '../../core/Input';
 import { angleDelta, damp, moveTowards } from '../../core/MathUtil';
 import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
+import {
+  CHAR_CAPSULE_HALF_HEIGHT, CHAR_CAPSULE_RADIUS, CHAR_CONTROLLER_OFFSET,
+  CHAR_SNAP_GROUND_DIST, configureCharacterController, isInsideMainIslandSurface,
+  sampleVisualGroundY,
+} from '../character/CharacterPhysics';
 
 const UP = new Vector3(0, 1, 0);
-/** 膠囊體尺寸（半徑 0.34 m、總高 1.24 m，避免法袍與雙肩穿入牆壁與磚塊） */
-const CAPSULE_RADIUS = 0.34;
-const CAPSULE_HALF_HEIGHT = 0.28;
 /** 離地寬容時間（秒） */
 const COYOTE_TIME = 0.1;
 /** 飛行參數：一般速度、Shift 2 倍加速、加減速慣性時間、自動降落離地門檻、高度上限 */
@@ -94,24 +96,21 @@ export class PlayerController {
     this.body = physics.world.createRigidBody(
       R.RigidBodyDesc.kinematicPositionBased().setTranslation(start.x, start.y, start.z),
     );
-    // 碰撞體向上偏移，使剛體原點精準位於腳底
+    // 碰撞體向上偏移，使剛體原點精準位於腳底（總高 1.40 m、半徑 0.46 m，完整包覆兜帽、肩披與腰袋）
     this.collider = physics.world.createCollider(
-      R.ColliderDesc.capsule(CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS)
-        .setTranslation(0, CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS, 0)
+      R.ColliderDesc.capsule(CHAR_CAPSULE_HALF_HEIGHT, CHAR_CAPSULE_RADIUS)
+        .setTranslation(0, CHAR_CAPSULE_HALF_HEIGHT + CHAR_CAPSULE_RADIUS, 0)
         .setCollisionGroups(CollisionGroups.player),
       this.body,
     );
-    this.cc = physics.world.createCharacterController(0.04);
-    this.cc.enableAutostep(0.45, 0.25, false);
-    this.cc.enableSnapToGround(0.3);
-    this.cc.setMaxSlopeClimbAngle((52 * Math.PI) / 180);
-    this.cc.setMinSlopeSlideAngle((62 * Math.PI) / 180);
-    this.cc.setApplyImpulsesToDynamicBodies(true);
-    this.cc.setCharacterMass(55);
-    this.cc.setUp({ x: 0, y: 1, z: 0 });
+    this.cc = physics.world.createCharacterController(CHAR_CONTROLLER_OFFSET);
+    configureCharacterController(this.cc, 55);
     this.yaw = startYaw;
     this.applyRotation();
   }
+
+  /** 匯出 Rapier 角色控制器供安全角色分離計算使用 */
+  get controller(): KinematicCharacterController { return this.cc; }
 
   get isFlying(): boolean { return this._isFlying; }
   get isBoosting(): boolean { return this._isBoosting; }
@@ -371,7 +370,7 @@ export class PlayerController {
 
   private solveMovement(dt: number, holdDescend: boolean): void {
     if (this._isFlying || this.verticalSpeed > 0 || this.dashing) this.cc.disableSnapToGround();
-    else this.cc.enableSnapToGround(0.3);
+    else this.cc.enableSnapToGround(CHAR_SNAP_GROUND_DIST);
 
     this.desired.set(this.velocity.x * dt, this.verticalSpeed * dt, this.velocity.z * dt);
     this.cc.computeColliderMovement(
@@ -413,19 +412,17 @@ export class PlayerController {
     } else {
       this.grounded = nowGrounded;
       if (this.grounded && this.verticalSpeed < 0) this.verticalSpeed = 0;
-      if (dt > 1e-5 && !this.dashing) {
+      // 含衝刺時亦裁剪被牆面阻擋的水平速度分量，防止衝刺貼牆連續頂入
+      if (dt > 1e-5) {
         const ax = mv.x / dt;
         const az = mv.z / dt;
         if (Math.abs(ax) < Math.abs(this.velocity.x)) this.velocity.x = ax;
         if (Math.abs(az) < Math.abs(this.velocity.z)) this.velocity.z = az;
       }
-      // 貼地修正：於主浮空島地表站立時確保腳底不因碰撞網格誤差陷入渲染地面
-      if (this.grounded) {
-        const r = Math.hypot(nx, nz);
-        if (r < islandEdgeRadius(Math.atan2(nz, nx)) - 1.8) {
-          const surfaceY = sampleIslandHeight(nx, nz);
-          if (ny < surfaceY && surfaceY - ny < 0.35) ny = surfaceY;
-        }
+      // 貼地修正：於主浮空島地表站立時對齊視覺地面（含石板路表層），避免粗碰撞網格導致腳部下陷
+      if (this.grounded && isInsideMainIslandSurface(nx, nz, 1.8)) {
+        const visualY = sampleVisualGroundY(nx, nz);
+        if (ny < visualY && visualY - ny < 0.28) ny = visualY;
       }
       this._altitude = this.grounded ? 0 : this.sampleAltitudeAt(nx, ny, nz);
     }

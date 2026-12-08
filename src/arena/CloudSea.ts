@@ -8,9 +8,9 @@ const DEFAULT_CLOUD_HEIGHT = -11;
 
 /**
  * 3D 實心夕陽雲海與積雲系統（共 3 個不透明 draw calls，徹底淘汰貼圖卡片與半透明排序）：
- * 1) 3D 實體雲海波枕群（InstancedMesh 細分球＋脊狀雜訊頂點位移＋三階夕陽色帶）
- * 2) 3D 實體雲海深底層（極座標起伏雲海＋抖色融入地平線）
- * 3) 3D 實體積雲叢集（InstancedMesh 細分球叢集＋不透明雜訊侵蝕 discard＋暖金逆光邊）
+ * 1) 3D 實體翻湧雲海波枕叢集（InstancedMesh 細分球叢集＋雙層脊狀位移＋四階夕陽色盤＋假閉塞）
+ * 2) 3D 實體雲海深底層（極座標起伏雲浪＋片元斜率微雕＋僅極遠邊界抖色融入地平線）
+ * 3) 3D 實體積雲塔與平底雲堤（InstancedMesh 大基座小頂冠分瓣＋深紫藍底縫＋太陽掠過細亮邊）
  */
 export class CloudSea {
   readonly group = new Group();

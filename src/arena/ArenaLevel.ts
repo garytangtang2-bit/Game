@@ -5,6 +5,7 @@ import { ArenaTerrain, BUILDING_SLOTS, type BuildingSlot } from './ArenaTerrain'
 import { CloudSea } from './CloudSea';
 import { applyDistantIslandsQuality } from './DistantIslands';
 import { DestructionSystem } from './destruction/DestructionSystem';
+import { ArenaGround } from './ground/ArenaGround';
 import { sampleIslandHeight } from './islandGeo';
 import type { ArenaTuning } from './tuning';
 
@@ -13,6 +14,7 @@ import type { ArenaTuning } from './tuning';
  */
 export class ArenaLevel {
   readonly terrain: ArenaTerrain;
+  readonly ground: ArenaGround;
   readonly cloudSea: CloudSea;
   readonly destruction: DestructionSystem;
   readonly playerStart: Vector3;
@@ -37,15 +39,19 @@ export class ArenaLevel {
       -(this.opponentStart.z - this.playerStart.z),
     );
     this.terrain = new ArenaTerrain(physics, sunDir);
+    this.ground = new ArenaGround(this.terrain.group);
     this.cloudSea = new CloudSea(tuning.clouds, sunDir);
     this.destruction = new DestructionSystem(physics, tuning.destruction);
     scene.add(this.terrain.group);
+    scene.add(this.ground.group);
     scene.add(this.destruction.group);
     scene.add(this.cloudSea.group);
   }
 
   applyQuality(level: QualityLevel): void {
     this.terrain.applyQuality(level);
+    this.ground.applyQuality(level);
+    this.destruction.setQuality(level);
     this.cloudSea.applyQuality(level);
     applyDistantIslandsQuality(level);
   }
@@ -60,6 +66,7 @@ export class ArenaLevel {
   update(dt: number, elapsed: number): void {
     this.cloudSea.update(dt);
     this.terrain.update(dt, elapsed);
+    this.ground.update(dt);
     this.destruction.update(dt);
   }
 
@@ -69,6 +76,7 @@ export class ArenaLevel {
 
   dispose(): void {
     this.destruction.dispose();
+    this.ground.dispose();
     this.cloudSea.dispose();
     this.terrain.dispose();
   }
