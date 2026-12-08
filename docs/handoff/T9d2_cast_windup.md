@@ -29,6 +29,7 @@ You are a senior gameplay VFX artist-programmer (three.js r187, GLSL, TypeScript
 5. Performance: full ultimate charge ≤ 25 draw calls and ≤ 4 ms GPU on M1 medium; quick charges ≤ 10 draw calls.
 
 ## Ownership
+- Another agent (T9h, terrain deformation) is editing src/arena/** in parallel; do not touch it.
 - You own: src/skills/**, src/vfx/** (except src/vfx/lib/**, vendor code — never edit it), skill tuning JSON in src/data/. Small wiring in src/Game.ts.
 - Do NOT edit: src/gameplay/**, src/arena/**, src/ui/**, src/render/**, assets-src/**.
 - Ignore tsc errors only in files you do not own; your files must compile.

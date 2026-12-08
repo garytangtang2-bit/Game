@@ -15,12 +15,12 @@ You are a senior engine / technical-art programmer (three.js r187, GLSL, Rapier 
    - `scorch` — shallow 0.3 m dent and burn (fire skill explosion);
    - `trench` — along a path (wind cyclone: shallow 0.4 m furrow; Boss sweep later);
    - `fissure` — cracked line with molten glow (for the Boss smash later).
-   Wire the player's earth meteor, F ultimate, fire explosion and wind cyclone to call it at their impact time (light edits in src/skills/** — keep their gameplay logic).
-6. Limits: max total depth 5 m, keep the island edge intact (no hole through the island), clamp to the island radius. `reset()` restores the island on match restart. Add `window.__game.debugCrater(x, z, kind)` under ?debug.
+   Do NOT edit src/skills/** (another agent, T9d2, is editing it right now). Trigger stamps from inside the arena instead: the big spells already call `DestructionSystem.explode(center, radius, force, upward)` at their impact time (meteor and ultimate use the large presets, fire explosion medium, the wind cyclone calls small explodes along its path). Hook there (you own src/arena/destruction/**): map explode radius/force to stamp kind and size (large → crater, medium → scorch, repeated small along a path → trench). Check each skill file (read-only) to confirm which explode parameters each spell uses.
+6. Limits: max total depth 5 m, keep the island edge intact (no hole through the island), clamp to the island radius. `reset()` restores the island on match restart. Add a debug crater command under ?debug (see ownership for where to attach it).
 7. Performance on M1 medium: a crater stamp ≤ 4 ms total CPU in its frame; no extra draw calls beyond +6.
 
 ## Ownership
-- You own: src/arena/islandGeo.ts, src/arena/ArenaTerrain.ts, new src/arena/terrain/**, small integration edits in src/arena/ground/**, src/arena/IslandProps.ts and src/arena/destruction/** needed for the crater interaction, light wiring edits in src/skills/** at impact points, src/Game.ts wiring.
+- You own: src/arena/islandGeo.ts, src/arena/ArenaTerrain.ts, new src/arena/terrain/**, small integration edits in src/arena/ground/**, src/arena/IslandProps.ts and src/arena/destruction/** needed for the crater interaction, wiring through src/arena/ArenaLevel.ts. Do NOT edit src/skills/**, src/vfx/** or src/Game.ts (T9d2 is editing them); expose `debugCrater` by attaching it from ArenaLevel to `window.__game` only if that object already exists, otherwise via a `window.__arenaDebug` object.
 - Do NOT edit: src/vfx/lib/**, src/gameplay/player/**, src/gameplay/character/**, src/ui/**, src/render/**, assets-src/**.
 
 ## Commands
