@@ -3,6 +3,7 @@
 2026-12-08 定案。武俠寫實主角路線封存喺 commit eb21a1c。
 
 ## 目標
+- **最終成品目標圖：[docs/concept/magic-duel-keyart.png](../concept/magic-duel-keyart.png)（Gary 定）。**所有任務都要對住呢張圖做，審查時並排比較。
 - 自由度高嘅 3D 魔法格鬥。
 - 技能華麗，而且可以轟塌建築。
 - three.js 網頁版，MacBook Air M1 8GB 中畫質流暢。

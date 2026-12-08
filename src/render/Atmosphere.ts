@@ -1,8 +1,8 @@
 import {
-  Color, FogExp2, MathUtils, Mesh, MeshLambertMaterial, MeshPhongMaterial, MeshStandardMaterial, PMREMGenerator, Scene,
-  Vector3, type Material, type Object3D, type PerspectiveCamera, type Texture, type WebGLRenderer,
+  Color, DirectionalLight, FogExp2, HemisphereLight, MathUtils, Mesh, MeshLambertMaterial, MeshPhongMaterial,
+  MeshStandardMaterial, PMREMGenerator, Scene, Vector3,
+  type Material, type Object3D, type PerspectiveCamera, type Texture, type WebGLRenderer,
 } from 'three';
-import { CSM } from 'three/examples/jsm/csm/CSM.js';
 import { LAYER_PROP, LAYER_SHADOW, LAYER_SHARED } from './Layers';
 import data from '../data/atmosphere.json';
 import sky from '../data/sky.json';
@@ -47,30 +47,50 @@ export function installAtmosphereShaders(): void {
 }
 
 /**
- * 黃昏大氣：HDRI 背景天空、由同一張天空生成的 PMREM 環境光、太陽（CSM 陰影）、霧。
- *
- * 光照比例：環境光只來自天空（不另加半球光），陰影區 ≈ 天空亮度 × 反照率，
- * 受光面再加上太陽，明暗比約 1:4，陰影才看得出來。
- * 只有一個平行光投影；CSM 兩層級聯，每層一張 shadow map。
+ * 夕陽大氣系統：程序化夕陽天空、PMREM 環境光、單一太陽 DirectionalLight、HemisphereLight 補光與霧。
  */
 export class Atmosphere {
   readonly sunDirection = computeSunDirection();
   readonly sunColor = sunColor();
-  csm: CSM | null = null;
+  /** 唯一太陽平行光（仰角 25–35°，由鏡頭側後方照向主浮空島） */
+  readonly sunLight: DirectionalLight;
+  /** 半球補光（天空暖粉紫、地面暗綠，防止陰影死黑） */
+  readonly hemiLight: HemisphereLight;
   sky: Mesh | null = null;
   private envMap: Texture | null = null;
   private proceduralSkyMat: ReturnType<typeof createSunsetSkyMaterial> | null = null;
-  /** 需要 CSM shader 修補的材質（品質切換重建 CSM 時要重新套用） */
-  private readonly csmMaterials = new Set<Material>();
+  /** 已套用 shader 修補的受光材質 */
+  private readonly patchedMaterials = new Set<Material>();
 
   constructor(
     private readonly scene: Scene,
-    private readonly camera: PerspectiveCamera,
+    _camera: PerspectiveCamera,
     private readonly renderer: WebGLRenderer,
   ) {
-    // fogColor 不再使用（霧色取自天空方位表），但 FogExp2 仍提供 density 並啟用 USE_FOG
-    scene.fog = new FogExp2(this.horizonColor(), data.fog.density);
-    renderer.toneMappingExposure = data.exposure;
+    scene.fog = new FogExp2(new Color('#d9a4bc'), 0.0014);
+    renderer.toneMappingExposure = 1.05;
+
+    // 單一太陽平行光：覆蓋整個主浮空島（直徑 120 m）
+    this.sunLight = new DirectionalLight('#ffd29d', 3.2);
+    this.sunLight.castShadow = true;
+    const sc = this.sunLight.shadow.camera;
+    sc.left = -74;
+    sc.right = 74;
+    sc.top = 74;
+    sc.bottom = -74;
+    sc.near = 10;
+    sc.far = 260;
+    this.sunLight.shadow.bias = -0.0003;
+    this.sunLight.shadow.normalBias = 0.04;
+    sc.layers.set(LAYER_SHARED);
+    sc.layers.enable(LAYER_SHADOW);
+    sc.layers.enable(LAYER_PROP);
+    this.sunLight.target.position.set(0, 0, 0);
+    scene.add(this.sunLight, this.sunLight.target);
+
+    // 半球補光：天空暖粉紫 + 地面暗綠
+    this.hemiLight = new HemisphereLight('#e8a8d4', '#3d5634', 1.0);
+    scene.add(this.hemiLight);
   }
 
   /** 背光方向的地平線色（低畫質水面以此代替反射） */
@@ -154,61 +174,34 @@ export class Atmosphere {
       (u['uSunDir']?.value as Vector3 | undefined)?.copy(this.sunDirection);
       (u['uSunColor']?.value as Color | undefined)?.copy(this.sunColor);
     }
-    if (this.csm) {
-      this.csm.lightDirection.copy(this.sunDirection).negate();
-      for (const l of this.csm.lights) {
-        l.intensity = light.sunIntensity;
-        l.color.copy(this.sunColor);
-      }
-      this.csm.updateFrustums();
-    }
+    // 太陽平行光置於 sunDirection * 120 處，永遠高於地平線並照向島中心
+    this.sunLight.position.copy(this.sunDirection).multiplyScalar(120);
+    this.sunLight.intensity = light.sunIntensity;
+    this.sunLight.color.copy(this.sunColor);
+    this.sunLight.target.updateMatrixWorld();
+
+    // 半球補光：天空暖粉紫 + 地面暗綠
+    this.hemiLight.color.set(light.hemiSkyColor);
+    this.hemiLight.groundColor.set(light.hemiGroundColor);
+    this.hemiLight.intensity = light.hemiIntensity;
   }
 
-  /** 依畫質建立（或重建）CSM */
+  /** 依畫質調整陰影貼圖解析度 */
   applyQuality(q: QualityPreset): void {
-    if (this.csm) {
-      this.csm.remove();
-      this.csm.dispose();
-      for (const light of this.csm.lights) light.shadow.map?.dispose();
+    const size = q.shadowMapSize;
+    if (this.sunLight.shadow.mapSize.width !== size) {
+      this.sunLight.shadow.mapSize.set(size, size);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
     }
-    const dir = this.sunDirection.clone().negate();
-    const csm = new CSM({
-      camera: this.camera,
-      parent: this.scene,
-      cascades: q.shadowCascades,
-      maxFar: q.shadowFar,
-      mode: 'practical',
-      shadowMapSize: q.shadowMapSize,
-      lightDirection: dir,
-      lightIntensity: data.sun.intensity,
-      lightNear: 1,
-      lightFar: 400,
-      lightMargin: 80,
-      shadowBias: -0.0002,
-    });
-    for (const light of csm.lights) {
-      light.color.copy(this.sunColor);
-      light.shadow.normalBias = 0.03;
-      // 陰影相機看共用圖層（角色、柳樹、船）+ 合併投影體 + 道具；不看精細建築
-      light.shadow.camera.layers.set(LAYER_SHARED);
-      light.shadow.camera.layers.enable(LAYER_SHADOW);
-      light.shadow.camera.layers.enable(LAYER_PROP);
-    }
-    this.csm = csm;
-    for (const m of this.csmMaterials) {
-      this.setupMaterial(m);
-      m.needsUpdate = true;
-    }
+    this.sunLight.shadow.camera.updateProjectionMatrix();
   }
 
-  /**
-   * 登記一個受光材質。所有受光材質都必須登記：
-   * CSM 以多個平行光實作級聯，未經 setupMaterial 的材質會把每層都當成獨立光源而重複受光。
-   */
+  /** 登記受光材質並串接額外 shader 修補（如風動、Fresnel 邊緣光） */
   registerMaterial(m: Material): void {
-    if (this.csmMaterials.has(m)) return;
-    this.csmMaterials.add(m);
-    this.setupMaterial(m);
+    if (this.patchedMaterials.has(m)) return;
+    this.patchedMaterials.add(m);
+    chainPatches(m);
   }
 
   /** 走訪場景，登記所有受光材質 */
@@ -220,19 +213,13 @@ export class Atmosphere {
     });
   }
 
-  private setupMaterial(m: Material): void {
-    this.csm?.setupMaterial(m);
-    // CSM 會覆寫 onBeforeCompile，之後再串接其他修補（風動、程序化細節等）
-    chainPatches(m);
-  }
-
-  /** 相機投影改變（resize）時呼叫 */
+  /** 相機投影改變（resize）時呼叫（單一太陽正交陰影無需跟隨視錐重建） */
   updateFrustums(): void {
-    this.csm?.updateFrustums();
+    // 保留介面相容性
   }
 
   update(): void {
-    this.csm?.update();
+    // 單一太陽平行光固定照向主島，無需每幀重算 CSM 視錐
   }
 
   get environment(): Texture | null {

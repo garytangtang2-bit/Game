@@ -1,9 +1,11 @@
-import {
-  BoxGeometry, ConeGeometry, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Vector3,
-} from 'three';
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, type Vector3 } from 'three';
 import { CollisionGroups } from '../physics/Groups';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import type { QualityLevel } from '../render/Quality';
+import { DistantIslands } from './DistantIslands';
+import { GrassField } from './GrassField';
 import { buildMainIslandGeometries, sampleIslandHeight } from './islandGeo';
+import { buildIslandProps, type PropExclusion } from './IslandProps';
 
 /** T2 建築位置預留規格（塔／城牆） */
 export interface BuildingSlot {
@@ -24,45 +26,24 @@ export const BUILDING_SLOTS: readonly BuildingSlot[] = [
   { id: 'sw-tower', kind: 'tower', x: -24, z: 25, size: [6, 8.5, 6], yaw: -0.4 },
 ];
 
-interface DistantIslandSpec {
-  x: number;
-  y: number;
-  z: number;
-  sx: number;
-  sy: number;
-  phase: number;
-}
-
-const DISTANT_ISLANDS: readonly DistantIslandSpec[] = [
-  { x: -175, y: 18, z: -135, sx: 22, sy: 16, phase: 0.0 },
-  { x: 190, y: 26, z: -150, sx: 26, sy: 20, phase: 1.2 },
-  { x: -220, y: -4, z: 95, sx: 18, sy: 14, phase: 2.3 },
-  { x: 210, y: 8, z: 120, sx: 20, sy: 15, phase: 3.1 },
-  { x: 35, y: 34, z: -260, sx: 30, sy: 22, phase: 4.0 },
-  { x: -95, y: 12, z: 235, sx: 24, sy: 17, phase: 5.1 },
-  { x: 145, y: -6, z: -25, sx: 14, sy: 11, phase: 0.7 },
-];
-
 /**
- * 浮空島競技場地形、建築位置佔位與遠景小浮空島。
+ * 浮空島競技場地形、環境道具、風吹草叢、中性灰石建築佔位與遠景浮空島（含瀑布）。
  */
 export class ArenaTerrain {
   readonly group = new Group();
-  private readonly distantRocks: InstancedMesh;
-  private readonly distantCaps: InstancedMesh;
-  private readonly dummy = new Matrix4();
-  private readonly posVec = new Vector3();
+  private readonly distant: DistantIslands;
+  private readonly grass: GrassField;
 
-  constructor(physics: PhysicsWorld) {
+  constructor(physics: PhysicsWorld, sunDir: Vector3) {
     this.group.name = 'arenaTerrain';
 
-    // 1) 主浮空島（頂面 + 岩底，低多邊形 flat shading）
-    const { topGeometry, undersideGeometry } = buildMainIslandGeometries();
+    // 1) 主浮空島（高細節頂面 + 多層懸崖岩底）
+    const { topGeometry, collisionGeometry, undersideGeometry } = buildMainIslandGeometries();
     const islandMat = new MeshStandardMaterial({
       vertexColors: true,
       flatShading: true,
       roughness: 0.9,
-      metalness: 0.04,
+      metalness: 0.03,
     });
     const topMesh = new Mesh(topGeometry, islandMat);
     topMesh.receiveShadow = true;
@@ -75,9 +56,9 @@ export class ArenaTerrain {
     underMesh.name = 'islandUnderside';
     this.group.add(topMesh, underMesh);
 
-    // 2) Rapier 靜態三角網格碰撞（使用頂面幾何）
-    const posAttr = topGeometry.getAttribute('position');
-    const idxAttr = topGeometry.getIndex();
+    // 2) Rapier 靜態三角網格碰撞（使用輕量頂面幾何，兼顧精度與效能）
+    const posAttr = collisionGeometry.getAttribute('position');
+    const idxAttr = collisionGeometry.getIndex();
     if (posAttr && idxAttr) {
       const vertices = new Float32Array(posAttr.array as ArrayLike<number>);
       const indices = new Uint32Array(idxAttr.array as ArrayLike<number>);
@@ -87,35 +68,33 @@ export class ArenaTerrain {
         body,
       );
     }
+    collisionGeometry.dispose();
 
-    // 3) 建築位置佔位方塊（含靜態碰撞，供 T2 替換）
+    // 3) 建築位置佔位（改為低調中性灰石色，避免搶眼）
     this.buildPlaceholderSlots(physics);
 
-    // 4) 遠景 7 座細浮空島（2 個 InstancedMesh）
-    const rockGeo = new ConeGeometry(1, 1.5, 7);
-    rockGeo.rotateX(Math.PI);
-    rockGeo.translate(0, -0.75, 0);
-    const rockMat = new MeshStandardMaterial({ color: '#584b54', flatShading: true, roughness: 0.94, metalness: 0.02 });
-    this.distantRocks = new InstancedMesh(rockGeo, rockMat, DISTANT_ISLANDS.length);
+    // 4) 島上環境道具（石板路、石頭、樹、灌木、花叢）與風吹草叢
+    const exclusions: PropExclusion[] = [
+      { x: 0, z: 0, radius: 13.5 },
+      ...BUILDING_SLOTS.map((s) => ({
+        x: s.x,
+        z: s.z,
+        radius: Math.max(s.size[0], s.size[2]) * 0.65 + 1.5,
+      })),
+    ];
+    this.group.add(buildIslandProps(exclusions));
+    this.grass = new GrassField(exclusions, sunDir);
+    this.group.add(this.grass.mesh);
 
-    const capGeo = new CylinderGeometry(0.95, 1.02, 0.28, 7);
-    capGeo.translate(0, 0.1, 0);
-    const capMat = new MeshStandardMaterial({ color: '#6b8e52', flatShading: true, roughness: 0.92, metalness: 0.02 });
-    this.distantCaps = new InstancedMesh(capGeo, capMat, DISTANT_ISLANDS.length);
-
-    this.updateDistantIslands(0);
-    this.group.add(this.distantRocks, this.distantCaps);
+    // 5) 遠景浮空島群與流動瀑布
+    this.distant = new DistantIslands(sunDir);
+    this.group.add(this.distant.group);
   }
 
   private buildPlaceholderSlots(physics: PhysicsWorld): void {
-    const towerMat = new MeshStandardMaterial({ color: '#9f948b', flatShading: true, roughness: 0.85, metalness: 0.08 });
-    const wallMat = new MeshStandardMaterial({ color: '#8a827d', flatShading: true, roughness: 0.88, metalness: 0.06 });
-    const trimMat = new MeshStandardMaterial({
-      color: '#f2c16b',
-      emissive: '#e89b3c',
-      emissiveIntensity: 0.55,
-      roughness: 0.4,
-    });
+    const towerMat = new MeshStandardMaterial({ color: '#8d8994', flatShading: true, roughness: 0.88, metalness: 0.04 });
+    const wallMat = new MeshStandardMaterial({ color: '#7f7b87', flatShading: true, roughness: 0.9, metalness: 0.04 });
+    const capMat = new MeshStandardMaterial({ color: '#6b6773', flatShading: true, roughness: 0.86, metalness: 0.05 });
 
     for (const slot of BUILDING_SLOTS) {
       const [w, h, d] = slot.size;
@@ -127,13 +106,13 @@ export class ArenaTerrain {
       mesh.receiveShadow = true;
       mesh.name = `slot_${slot.id}`;
 
-      // 頂部淡淡金邊提示此處為日後可破壞建築位置
-      const cap = new Mesh(new BoxGeometry(w + 0.25, 0.35, d + 0.25), trimMat);
-      cap.position.y = h * 0.5 + 0.15;
+      const cap = new Mesh(new BoxGeometry(w + 0.3, 0.45, d + 0.3), capMat);
+      cap.position.y = h * 0.5 + 0.18;
+      cap.castShadow = true;
+      cap.receiveShadow = true;
       mesh.add(cap);
       this.group.add(mesh);
 
-      // 靜態碰撞體，方便鏡頭避讓與角色碰撞
       const body = physics.world.createRigidBody(
         physics.R.RigidBodyDesc.fixed()
           .setTranslation(slot.x, groundY + h * 0.5 - 0.5, slot.z)
@@ -146,18 +125,22 @@ export class ArenaTerrain {
     }
   }
 
-  /** 遠景小浮空島輕微上下浮動 */
-  updateDistantIslands(elapsed: number): void {
-    for (let i = 0; i < DISTANT_ISLANDS.length; i++) {
-      const d = DISTANT_ISLANDS[i]!;
-      const bob = Math.sin(elapsed * 0.35 + d.phase) * 1.1;
-      this.posVec.set(d.x, d.y + bob, d.z);
-      this.dummy.makeScale(d.sx, d.sy, d.sx);
-      this.dummy.setPosition(this.posVec);
-      this.distantRocks.setMatrixAt(i, this.dummy);
-      this.distantCaps.setMatrixAt(i, this.dummy);
-    }
-    this.distantRocks.instanceMatrix.needsUpdate = true;
-    this.distantCaps.instanceMatrix.needsUpdate = true;
+  applyQuality(level: QualityLevel): void {
+    this.grass.applyQuality(level);
+  }
+
+  setAtmosphere(sunDir: Vector3, fogColor: string, fogDensity: number): void {
+    this.grass.setAtmosphere(sunDir, fogColor, fogDensity);
+    this.distant.setAtmosphere(sunDir, fogColor, fogDensity);
+  }
+
+  update(dt: number, elapsed: number): void {
+    this.grass.update(dt);
+    this.distant.update(dt, elapsed);
+  }
+
+  dispose(): void {
+    this.grass.dispose();
+    this.distant.dispose();
   }
 }

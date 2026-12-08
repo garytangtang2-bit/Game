@@ -205,6 +205,8 @@ export class Game {
     this.pipeline.applyBloomTuning(this.tuning.bloom);
     this.atmosphere.applyQuality(this.pipeline.preset);
     this.atmosphere.applyLightAndFog(this.tuning.light, this.tuning.fog);
+    this.level.applyQuality(this.settings.quality);
+    this.level.applyTuning(this.tuning, this.atmosphere.sunDirection);
     this.bus.emit('quality:applied', { level: this.settings.quality });
   }
 

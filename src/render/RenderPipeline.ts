@@ -1,4 +1,4 @@
-import { HalfFloatType, NoToneMapping, PCFShadowMap, SRGBColorSpace, WebGLRenderer, type PerspectiveCamera, type Scene } from 'three';
+import { ACESFilmicToneMapping, HalfFloatType, PCFShadowMap, SRGBColorSpace, WebGLRenderer, type PerspectiveCamera, type Scene } from 'three';
 import {
   BloomEffect, EffectComposer, EffectPass, FXAAEffect, LUT3DEffect, RenderPass, SMAAEffect, SMAAPreset,
   ToneMappingEffect, ToneMappingMode, VignetteEffect, type Effect, type LookupTexture,
@@ -66,7 +66,8 @@ export class RenderPipeline {
       alpha: false,
     });
     this.renderer.outputColorSpace = SRGBColorSpace;
-    this.renderer.toneMapping = NoToneMapping;
+    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     // 一幀內可能有多次 render（陰影、後處理），手動重置統計才能得到整幀總數
@@ -112,11 +113,11 @@ export class RenderPipeline {
     if (q.ssao !== 'off') {
       const ao = new N8AOPostPass(this.scene, this.camera, 1, 1);
       const c = ao.configuration;
-      c.aoRadius = 1.6; // 公尺：約半層樓高的接觸陰影
-      c.distanceFalloff = 1;
-      c.intensity = 2.6;
-      // 黃昏的反彈光偏暗紫藍（天頂色），比純黑自然
-      c.color = new Color(0.06, 0.05, 0.09);
+      c.aoRadius = 1.4; // 公尺：柔和接觸陰影
+      c.distanceFalloff = 1.2;
+      c.intensity = 1.35;
+      // 夕陽反彈光偏暖紫灰，避免陰影死黑
+      c.color = new Color(0.16, 0.12, 0.2);
       c.gammaCorrection = false;
       c.halfRes = q.ssao === 'half';
       ao.setQualityMode(q.ssao === 'half' ? 'Medium' : 'High');
@@ -144,7 +145,7 @@ export class RenderPipeline {
       this.lut ??= createDuskLUT(32);
       grade.push(new LUT3DEffect(this.lut, { tetrahedralInterpolation: false }));
     }
-    if (q.vignette) grade.push(new VignetteEffect({ offset: 0.32, darkness: 0.55 }));
+    if (q.vignette) grade.push(new VignetteEffect({ offset: 0.36, darkness: 0.32 }));
     this.composer.addPass(new EffectPass(this.camera, ...grade));
 
     // 抗鋸齒屬卷積效果，須在色調映射後的獨立 pass

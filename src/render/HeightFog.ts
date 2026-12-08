@@ -100,6 +100,6 @@ export function installHeightFog(p: HeightFogParams): void {
   float fogInt = abs(fogDy) > 1e-3 ? (1.0 - exp(-HF_B * fogDy)) / (HF_B * fogDy) : 1.0;
   fogOptical += fogH * fogInt * fogD;
   float fogFactor = 1.0 - exp(-fogOptical);
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogHorizon(fogDir), fogFactor);
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(fogColor, fogHorizon(fogDir), 0.25), fogFactor);
 #endif`;
 }

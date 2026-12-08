@@ -1,7 +1,32 @@
 import {
-  ConeGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  Color, ConeGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial,
   OctahedronGeometry, RingGeometry, SphereGeometry, TorusGeometry, type Vector3,
 } from 'three';
+import { addShaderPatch } from '../../render/ShaderPatches';
+
+/** 為法師佔位材質加上視角 Fresnel 邊緣光，確保背光時輪廓仍清楚可見 */
+function attachFresnelRim(mat: MeshStandardMaterial, hex: string, strength: number, power = 2.6): void {
+  const rimCol = new Color(hex);
+  addShaderPatch(
+    mat,
+    (shader) => {
+      shader.uniforms['uRimColor'] = { value: rimCol };
+      shader.uniforms['uRimStrength'] = { value: strength };
+      shader.uniforms['uRimPower'] = { value: power };
+      shader.fragmentShader =
+        `uniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uRimPower;\n` +
+        shader.fragmentShader.replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+          vec3 rimN = normalize(normal);
+          vec3 rimV = normalize(vViewPosition);
+          float rimF = pow(1.0 - clamp(abs(dot(rimN, rimV)), 0.0, 1.0), uRimPower);
+          totalEmissiveRadiance += uRimColor * rimF * uRimStrength;`,
+        );
+    },
+    `fresnel_${hex}_${strength}`,
+  );
+}
 
 export interface MageMotionState {
   velocity: Vector3;
@@ -29,10 +54,13 @@ export class MageAvatar {
     this.root.name = 'mageAvatar';
     this.root.add(this.body);
 
-    const robeMat = new MeshStandardMaterial({ color: '#2d3266', flatShading: true, roughness: 0.78, metalness: 0.08 });
-    const cloakMat = new MeshStandardMaterial({ color: '#453473', flatShading: true, roughness: 0.72, metalness: 0.1 });
-    const trimMat = new MeshStandardMaterial({ color: '#eab95c', roughness: 0.35, metalness: 0.45 });
-    const shadowMat = new MeshStandardMaterial({ color: '#14111f', roughness: 0.95 });
+    const robeMat = new MeshStandardMaterial({ color: '#6b2f4f', flatShading: true, roughness: 0.72, metalness: 0.08 });
+    const cloakMat = new MeshStandardMaterial({ color: '#8f3448', flatShading: true, roughness: 0.68, metalness: 0.1 });
+    const trimMat = new MeshStandardMaterial({ color: '#f2c464', roughness: 0.35, metalness: 0.45 });
+    const shadowMat = new MeshStandardMaterial({ color: '#241c33', roughness: 0.9 });
+    attachFresnelRim(robeMat, '#ffd4a6', 0.95, 2.4);
+    attachFresnelRim(cloakMat, '#ffe0b8', 1.1, 2.3);
+    attachFresnelRim(shadowMat, '#d8b4ff', 0.65, 2.8);
     const eyeMat = new MeshStandardMaterial({ color: '#ffe58a', emissive: '#ffbe44', emissiveIntensity: 2.2, roughness: 0.2 });
     const woodMat = new MeshStandardMaterial({ color: '#6b472e', flatShading: true, roughness: 0.85 });
     this.crystalMat = new MeshStandardMaterial({

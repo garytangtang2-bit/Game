@@ -47,6 +47,9 @@ export interface LightTuning {
   sunAzimuthDeg: number;
   sunIntensity: number;
   sunColor: string;
+  hemiSkyColor: string;
+  hemiGroundColor: string;
+  hemiIntensity: number;
   envIntensity: number;
   exposure: number;
 }
@@ -102,28 +105,31 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
     staminaRegenDelay: 0.35,
   },
   light: {
-    sunElevationDeg: 14,
-    sunAzimuthDeg: 285,
-    sunIntensity: 18,
-    sunColor: '#ffad70',
-    envIntensity: 0.95,
-    exposure: 0.95,
+    sunElevationDeg: 30,
+    sunAzimuthDeg: 38,
+    sunIntensity: 3.2,
+    sunColor: '#ffd29d',
+    hemiSkyColor: '#e8a8d4',
+    hemiGroundColor: '#3d5634',
+    hemiIntensity: 1.0,
+    envIntensity: 0.65,
+    exposure: 1.05,
   },
   fog: {
-    density: 0.0022,
-    color: '#c9886e',
+    density: 0.0014,
+    color: '#d9a4bc',
   },
   bloom: {
-    intensity: 0.78,
-    threshold: 0.88,
-    radius: 0.68,
+    intensity: 0.55,
+    threshold: 0.92,
+    radius: 0.62,
   },
   clouds: {
-    colorHigh: '#ffb074',
-    colorLow: '#443568',
-    opacity: 0.84,
-    speed: 0.55,
-    height: -16,
+    colorHigh: '#ffc4ae',
+    colorLow: '#725992',
+    opacity: 0.78,
+    speed: 0.45,
+    height: -18,
   },
 };
 

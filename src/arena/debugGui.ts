@@ -58,11 +58,14 @@ export function setupArenaDebugGui(
   // ── 光線 ──
   const lt = gui.addFolder('光線');
   const l = tuning.light;
-  lt.add(l, 'sunElevationDeg', 2, 75, 0.5).name('太陽仰角').onChange(cb.onLightOrFogChange);
+  lt.add(l, 'sunElevationDeg', 5, 75, 0.5).name('太陽仰角').onChange(cb.onLightOrFogChange);
   lt.add(l, 'sunAzimuthDeg', 0, 360, 1).name('太陽方位').onChange(cb.onLightOrFogChange);
-  lt.add(l, 'sunIntensity', 0, 40, 0.5).name('陽光強度').onChange(cb.onLightOrFogChange);
+  lt.add(l, 'sunIntensity', 0, 8, 0.1).name('陽光強度').onChange(cb.onLightOrFogChange);
   lt.addColor(l, 'sunColor').name('陽光顏色').onChange(cb.onLightOrFogChange);
-  lt.add(l, 'envIntensity', 0, 2.5, 0.05).name('環境光強度').onChange(cb.onLightOrFogChange);
+  lt.add(l, 'hemiIntensity', 0, 2.5, 0.05).name('半球光強度').onChange(cb.onLightOrFogChange);
+  lt.addColor(l, 'hemiSkyColor').name('半球天空色').onChange(cb.onLightOrFogChange);
+  lt.addColor(l, 'hemiGroundColor').name('半球地面色').onChange(cb.onLightOrFogChange);
+  lt.add(l, 'envIntensity', 0, 2.0, 0.05).name('環境光強度').onChange(cb.onLightOrFogChange);
   lt.add(l, 'exposure', 0.3, 2.0, 0.02).name('曝光').onChange(cb.onLightOrFogChange);
   lt.close();
 

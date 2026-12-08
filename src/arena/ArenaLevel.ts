@@ -1,5 +1,6 @@
 import { Vector3, type Scene } from 'three';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import type { QualityLevel } from '../render/Quality';
 import { ArenaTerrain, BUILDING_SLOTS, type BuildingSlot } from './ArenaTerrain';
 import { CloudSea } from './CloudSea';
 import { sampleIslandHeight } from './islandGeo';
@@ -24,20 +25,25 @@ export class ArenaLevel {
     sunDir: Vector3,
   ) {
     this.playerStart = new Vector3(0, sampleIslandHeight(0, 0) + 0.15, 6);
-    this.terrain = new ArenaTerrain(physics);
+    this.terrain = new ArenaTerrain(physics, sunDir);
     this.cloudSea = new CloudSea(tuning.clouds, sunDir);
     scene.add(this.terrain.group);
     scene.add(this.cloudSea.group);
   }
 
+  applyQuality(level: QualityLevel): void {
+    this.terrain.applyQuality(level);
+  }
+
   applyTuning(tuning: ArenaTuning, sunDir: Vector3): void {
     this.cloudSea.applyTuning(tuning.clouds);
     this.cloudSea.setSunDirection(sunDir);
+    this.terrain.setAtmosphere(sunDir, tuning.fog.color, tuning.fog.density);
   }
 
   update(dt: number, elapsed: number): void {
     this.cloudSea.update(dt);
-    this.terrain.updateDistantIslands(elapsed);
+    this.terrain.update(dt, elapsed);
   }
 
   reset(): void {
@@ -46,5 +52,6 @@ export class ArenaLevel {
 
   dispose(): void {
     this.cloudSea.dispose();
+    this.terrain.dispose();
   }
 }
