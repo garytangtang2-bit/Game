@@ -76,10 +76,10 @@ void main() {
 
   float disc = smoothstep(0.9965, 0.9990, sunCos) * horizonMask;
   float discCore = smoothstep(0.9988, 0.9996, sunCos) * horizonMask;
-  // 修正 LUT 雙重 gamma 後等色補償（0.62），維持夕陽金粉紫天空色調且避免過曝
-  vec3 color = sky * 0.62 + (glow + rayCol) * 0.46
-    + vec3(1.0, 0.88, 0.64) * disc * 1.15
-    + vec3(1.0, 0.98, 0.90) * discCore * 1.45;
+  // 維持夕陽金粉紫天空色調且與 exposure 1.04 等亮補償（0.58），避免過曝
+  vec3 color = sky * 0.58 + (glow + rayCol) * 0.44
+    + vec3(1.0, 0.88, 0.64) * disc * 1.10
+    + vec3(1.0, 0.98, 0.90) * discCore * 1.38;
 
   gl_FragColor = vec4(color, 1.0);
 }`,
@@ -99,10 +99,10 @@ export function createSunsetEnvMaterial(sunDir: Vector3): ShaderMaterial {
     name: 'SunsetEnvIBL',
     uniforms: {
       uSunDir: { value: sunDir.clone().normalize() },
-      uZenith: { value: new Color('#5a68c4') },
-      uMid: { value: new Color('#8d7ac9') },
-      uHorizon: { value: new Color('#bfa2cc') },
-      uBelow: { value: new Color('#3f4a92') },
+      uZenith: { value: new Color('#4c5bb8') },
+      uMid: { value: new Color('#7664b8') },
+      uHorizon: { value: new Color('#9e88bc') },
+      uBelow: { value: new Color('#303a7c') },
     },
     vertexShader: /* glsl */ `
 varying vec3 vDir;
@@ -125,10 +125,10 @@ void main() {
   vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.25, up));
   col = mix(col, uZenith, smoothstep(0.25, 0.78, up));
   col = mix(col, uBelow, smoothstep(0.06, -0.25, h));
-  // 僅在朝太陽側加入溫和暖金，避免背光面被紅橙環境光污染
+  // 僅在朝太陽側加入溫和暖金，整體壓低泛白讓方向光主導受光面
   float sunCos = max(dot(d, normalize(uSunDir)), 0.0);
-  col += vec3(0.42, 0.26, 0.08) * pow(sunCos, 5.0) * smoothstep(-0.1, 0.15, h);
-  gl_FragColor = vec4(col * 0.85, 1.0);
+  col += vec3(0.38, 0.24, 0.07) * pow(sunCos, 5.0) * smoothstep(-0.1, 0.15, h);
+  gl_FragColor = vec4(col * 0.78, 1.0);
 }`,
     side: BackSide,
     depthWrite: false,

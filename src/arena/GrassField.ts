@@ -49,11 +49,11 @@ export class GrassField {
       uniforms: {
         uTime: { value: 0 },
         uSunDir: { value: sunDir.clone().normalize() },
-        uColorRoot: { value: new Color('#263d34') },
-        uColorMid: { value: new Color('#526e32') },
-        uColorTip: { value: new Color('#9c8d45') },
-        uFogColor: { value: new Color('#bfa0dc') },
-        uFogDensity: { value: 0.0014 },
+        uColorRoot: { value: new Color('#2f591c') },
+        uColorMid: { value: new Color('#5fa628') },
+        uColorTip: { value: new Color('#d4c438') },
+        uFogColor: { value: new Color('#b892d4') },
+        uFogDensity: { value: 0.0011 },
       },
       vertexShader: /* glsl */ `
 uniform float uTime;
@@ -89,17 +89,18 @@ varying float vTint;
 varying vec3 vWorldPos;
 
 void main() {
-  // 草根深綠 → 中段鮮綠 → 草尖夕陽暖金黃
-  vec3 col = mix(uColorRoot, uColorMid, smoothstep(0.0, 0.55, vTip));
-  col = mix(col, uColorTip, smoothstep(0.45, 1.0, vTip) * (0.55 + 0.45 * vTint));
-  // 夕陽透光感（視線朝太陽時草尖泛暖金光）
+  // 飽和橄欖草根 → 鮮翠中段 → 夕陽受光黃綠至金黃草尖
+  vec3 col = mix(uColorRoot, uColorMid, smoothstep(0.0, 0.50, vTip));
+  float tipMask = smoothstep(0.42, 1.0, vTip);
+  col = mix(col, uColorTip, tipMask * (0.58 + 0.42 * vTint));
+  // 夕陽暖金受光與逆光透射（強調暖黃綠草尖而不泛白）
   vec3 viewDir = normalize(vWorldPos - cameraPosition);
-  float sunBack = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 3.0);
-  col += vec3(0.32, 0.25, 0.09) * sunBack * vTip;
-  // 遠距柔和淡入冷粉紫夕陽霧
-  float d = max(0.0, length(vWorldPos - cameraPosition) - 45.0);
+  float sunBack = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 2.6);
+  col += vec3(0.28, 0.26, 0.04) * sunBack * vTip + vec3(0.08, 0.07, 0.01) * tipMask * vTint;
+  // 50 m 內不吃霧，確保近中景草地維持飽和綠金、不被紫霧染灰
+  float d = max(0.0, length(vWorldPos - cameraPosition) - 50.0);
   float fogF = 1.0 - exp(-uFogDensity * uFogDensity * d * d);
-  col = mix(col, uFogColor * 0.64, fogF * 0.75);
+  col = mix(col, uFogColor * 0.56, fogF * 0.45);
   gl_FragColor = vec4(col, 1.0);
 }`,
     });

@@ -12,12 +12,12 @@ const SLAB_TYPES: readonly (readonly [number, number])[] = [
   [0.37, 0.35], // 細小補縫方石
 ];
 
-/** 低飽和明亮中性灰石色盤（#c3b9c8 至 #d5ccd8）：消除過深暗啡底色，在夕陽與冷紫天光下自然呈現目標粉紫灰 */
+/** 明亮清透淡冷紫灰石色盤（#dad8ee 至 #eae6f6）：在強化方向光＋降低冷環境光後仍穩定呈目標粉紫灰，且倒角能吃出暖金高光 */
 const WARM_STONE_PALETTE = [
-  new Color('#c3b9c8'),
-  new Color('#c9bfcd'),
-  new Color('#cfc5d2'),
-  new Color('#d5ccd8'),
+  new Color('#dad8ee'),
+  new Color('#dfddf1'),
+  new Color('#e4e1f4'),
+  new Color('#eae6f6'),
 ];
 
 /**
@@ -92,7 +92,7 @@ export function buildPlazaSlabs(rand: () => number): Group {
     normalMap: tex.normal,
     normalScale: new Vector2(1.3, 1.3),
     roughnessMap: tex.roughness,
-    roughness: 0.94,
+    roughness: 0.86,
     metalness: 0.03,
   });
   const slabMesh = new InstancedMesh(slabGeo, slabMat, Math.max(1, matrices.length));
@@ -111,7 +111,7 @@ export function buildPlazaSlabs(rand: () => number): Group {
   const mossMat = new MeshStandardMaterial({ color: '#ffffff', flatShading: true, roughness: 0.92, metalness: 0.02 });
   const mossMesh = new InstancedMesh(mossGeo, mossMat, mossCount);
   mossMesh.receiveShadow = true;
-  const mossCols = [new Color('#4a6934'), new Color('#5d7b3d'), new Color('#3f5a2d'), new Color('#6e8242')];
+  const mossCols = [new Color('#447d28'), new Color('#5c9432'), new Color('#386922'), new Color('#78a638')];
   for (let i = 0; i < mossCount; i++) {
     const sp = seamSpots[Math.floor((i / mossCount) * seamSpots.length)]!;
     const y = sampleIslandHeight(sp.x, sp.z);

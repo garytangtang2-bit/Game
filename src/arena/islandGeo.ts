@@ -68,15 +68,15 @@ export function sampleIslandHeight(x: number, z: number): number {
   return ridge + centerDome + hills + cliffDrop;
 }
 
-// 淺冷紫灰石縫泥灰與自然草地基色：石縫不拉黑石板路面，暗部呼應冷紫陰影
-const COL_MORTAR_DARK = new Color('#6a6278');
-const COL_MORTAR_WARM = new Color('#847a8f');
-const COL_STONE_MOSS = new Color('#587046');
-const COL_DIRT_WARM = new Color('#8f8278');
-const COL_GRASS_DEEP = new Color('#476436');
-const COL_GRASS_FRESH = new Color('#688442');
-const COL_GRASS_GOLD = new Color('#9e9254');
-const COL_CLIFF_TOP = new Color('#988d86');
+// 冷紫灰石縫泥灰與飽和橄欖草地基色：石縫保留立體對比、草地對抗低仰角暖光仍呈飽和綠金
+const COL_MORTAR_DARK = new Color('#564c6e');
+const COL_MORTAR_WARM = new Color('#766a8e');
+const COL_STONE_MOSS = new Color('#548a34');
+const COL_DIRT_WARM = new Color('#8a7358');
+const COL_GRASS_DEEP = new Color('#3a6e22');
+const COL_GRASS_FRESH = new Color('#5eb02c');
+const COL_GRASS_GOLD = new Color('#9ab836');
+const COL_CLIFF_TOP = new Color('#96887e');
 
 /** 依石板走道、泥土碎石斑塊與草地計算頂點色（全部低飽和暖灰／自然草泥色） */
 function sampleSurfaceColor(x: number, z: number, y: number, out: Color): void {
@@ -91,9 +91,9 @@ function sampleSurfaceColor(x: number, z: number, y: number, out: Color): void {
   const sunWarm = smoothstep(-0.4, 1.6, y) * 0.5 + patch2 * 0.5;
 
   out.copy(COL_GRASS_DEEP).lerp(COL_GRASS_FRESH, patch1);
-  out.lerp(COL_GRASS_GOLD, smoothstep(0.45, 0.95, sunWarm) * 0.52);
-  // 混入乾燥泥地與碎石斑塊
-  out.lerp(COL_DIRT_WARM, smoothstep(0.56, 0.88, dirtNoise) * 0.62);
+  out.lerp(COL_GRASS_GOLD, smoothstep(0.45, 0.95, sunWarm) * 0.44);
+  // 僅少量點綴乾燥泥地與碎石斑塊，避免整片草坡被泥土洗灰
+  out.lerp(COL_DIRT_WARM, smoothstep(0.62, 0.92, dirtNoise) * 0.28);
 
   // 石板路底下為深暖灰石縫泥土＋青苔縫
   const pf = stonePathFactor(x, z);

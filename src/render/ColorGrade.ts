@@ -13,9 +13,10 @@ import { LookupTexture } from 'postprocessing';
  */
 export function createDuskLUT(size = 32): LookupTexture {
   const data = new Uint8Array(size * size * size * 4);
-  const shadowTint = [0.88, 0.92, 1.22];
-  const midTint = [1.01, 0.96, 1.06];
-  const highTint = [1.06, 0.99, 0.86];
+  // 暗部冷藍紫（僅鎖定真正陰影）、中調乾淨自然（不染紫壓綠）、高光夕陽暖金橙
+  const shadowTint = [0.88, 0.90, 1.18];
+  const midTint = [1.01, 1.00, 0.99];
+  const highTint = [1.07, 0.99, 0.85];
   let i = 0;
   for (let b = 0; b < size; b++) {
     for (let g = 0; g < size; g++) {
@@ -24,35 +25,36 @@ export function createDuskLUT(size = 32): LookupTexture {
         let G = g / (size - 1);
         let B = b / (size - 1);
         const lum = 0.2126 * R + 0.7152 * G + 0.0722 * B;
-        const ws = Math.pow(1 - lum, 2.2);
+        const ws = Math.pow(1 - lum, 2.6);
         const wm = 4 * lum * (1 - lum);
-        const wh = Math.pow(lum, 1.6);
+        const wh = Math.pow(lum, 1.45);
         const tint = (c: number, idx: 0 | 1 | 2): number => {
           const s = shadowTint[idx] ?? 1;
           const m = midTint[idx] ?? 1;
           const h = highTint[idx] ?? 1;
-          return c * (1 + (s - 1) * ws * 0.55 + (m - 1) * wm * 0.30 + (h - 1) * wh * 0.55);
+          return c * (1 + (s - 1) * ws * 0.48 + (m - 1) * wm * 0.24 + (h - 1) * wh * 0.58);
         };
         R = tint(R, 0);
         G = tint(G, 1);
         B = tint(B, 2);
-        // 暗部注入冷藍紫底韻（B > G > R），消除暗紅與死黑
-        const lift = Math.pow(1 - lum, 3.0);
-        R += 0.008 * lift;
-        G += 0.012 * lift;
-        B += 0.038 * lift;
-        // 極輕柔 S 曲線（0.06），維持立體感同時不壓暗中調石板
+        // 極輕微暗部冷藍紫托底，防死黑且消除灰紫霧膜感
+        const lift = Math.pow(1 - lum, 3.6);
+        R += 0.003 * lift;
+        G += 0.005 * lift;
+        B += 0.018 * lift;
+        // 中度 S-curve（0.18），拉開受光與陰影對比同時保持中調石板亮度
         const sCurve = (c: number): number => {
           const x = Math.min(1, Math.max(0, c));
           const sm = x * x * (3 - 2 * x);
-          return x + (sm - x) * 0.06;
+          return x + (sm - x) * 0.18;
         };
         R = sCurve(R);
         G = sCurve(G);
         B = sCurve(B);
-        // 溫和飽和度微調（1.02），避免紅色過度溢出
+        // 飽和度提升 +18%（高亮天空區柔和收斂至 +10%，防止夕陽雲海過曝爆色）
         const l2 = 0.2126 * R + 0.7152 * G + 0.0722 * B;
-        const sat = 1.02;
+        const hiGuard = Math.min(1, Math.max(0, (l2 - 0.76) / 0.22));
+        const sat = 1.18 - hiGuard * 0.08;
         R = l2 + (R - l2) * sat;
         G = l2 + (G - l2) * sat;
         B = l2 + (B - l2) * sat;

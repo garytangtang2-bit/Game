@@ -180,8 +180,8 @@ void main() {
   vec3 litCol = mix(uColorHigh, vec3(0.95, 0.72, 0.74), 0.32);
   vec3 col = mix(shadowCol, litCol, clamp(billow * 0.65 + crest * 0.45, 0.0, 1.0));
   col += vec3(1.0, 0.84, 0.66) * (sunGlow + smoothstep(0.45, 0.92, billow) * 0.16);
-  // 修正 LUT 雙重 gamma 後等色補償（0.58），避免雲海發白過曝
-  col *= 0.58;
+  // 與 exposure 1.04 等亮補償（0.55），維持夕陽雲海色調且避免泛白
+  col *= 0.55;
 
   float dist = length(vWorldPos.xz);
   float edgeFade = 1.0 - smoothstep(240.0, 470.0, dist);
@@ -262,8 +262,8 @@ void main() {
   vec3 topCol = mix(uColorHigh, vec3(0.95, 0.74, 0.78), 0.32);
   vec3 base = mix(underCol, topCol, topGrad * 0.82 + 0.12);
   vec3 goldEdge = vec3(1.0, 0.84, 0.58) * (rim * (0.48 + 0.82 * sunAlign) + topGrad * sunAlign * 0.32);
-  // 修正 LUT 雙重 gamma 後等色補償（0.58），保持蓬鬆夕陽粉金＋紫藍雲腹而不泛白
-  gl_FragColor = vec4((base + goldEdge) * 0.58, alpha * 0.84);
+  // 與 exposure 1.04 等亮補償（0.55），保持蓬鬆夕陽粉金＋紫藍雲腹而不泛白
+  gl_FragColor = vec4((base + goldEdge) * 0.55, alpha * 0.84);
 }`,
     });
   }

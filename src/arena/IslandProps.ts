@@ -61,7 +61,7 @@ export function buildIslandProps(exclusions: readonly PropExclusion[]): Group {
   });
   const curbMats: Matrix4[] = [];
   const curbCols: Color[] = [];
-  const curbBase = [new Color('#b6aeb9'), new Color('#c2bac4'), new Color('#a9a0ae')];
+  const curbBase = [new Color('#c4bed6'), new Color('#cfc9df'), new Color('#b8b0cc')];
   for (let i = 0; i < 650 && curbMats.length < 180; i++) {
     const a = rand() * Math.PI * 2;
     const edge = islandEdgeRadius(a);
@@ -157,7 +157,7 @@ function addTreesAndFlowers(group: Group, rand: () => number, exclusions: readon
   foliage.castShadow = false;
   foliage.receiveShadow = true;
 
-  const treePalette = [new Color('#c9954c'), new Color('#7fa64e'), new Color('#95b254'), new Color('#b58958')];
+  const treePalette = [new Color('#d4a238'), new Color('#6cb034'), new Color('#8cc43e'), new Color('#c4983a')];
   let ti = 0;
   let fi = 0;
   for (let tries = 0; tries < 500 && ti < treeCount; tries++) {
@@ -200,8 +200,8 @@ function addTreesAndFlowers(group: Group, rand: () => number, exclusions: readon
   trunks.count = ti;
   trunks.instanceMatrix.needsUpdate = true;
 
-  // 低矮灌木（32 叢）
-  const bushPalette = [new Color('#5e9638'), new Color('#7eb344'), new Color('#a6bd48')];
+  // 低矮灌木（32 叢，飽和橄欖綠至黃綠，對抗夕陽暖光不發灰）
+  const bushPalette = [new Color('#4ca328'), new Color('#6db832'), new Color('#a6c93a')];
   let bi = 0;
   for (let tries = 0; tries < 400 && bi < bushCount; tries++) {
     const angle = rand() * Math.PI * 2;

@@ -33,7 +33,7 @@ export function generateWallWithArch(
     lx: number, ly: number, lz: number, layer: number, isTrim: boolean, scaleX = 1, scaleY = 1, scaleZ = 1,
   ): void => {
     const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx + (rand() - 0.5) * 0.06, ly, lz + (rand() - 0.5) * 0.06);
-    const mossBias = layer < 3 ? 0.34 : layer >= layers - 2 ? 0.28 : 0.12;
+    const mossBias = layer < 3 ? 0.34 : layer >= layers - 2 ? 0.38 : 0.10;
     const look = pickBrickLook(rand, isTrim, mossBias);
     bricks.push({
       buildingId: id,
@@ -240,7 +240,7 @@ export function generateClockTower(
     lx: number, ly: number, lz: number, localYaw: number, layer: number, isTrim: boolean,
   ): void => {
     const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx + (rand() - 0.5) * 0.06, ly, lz + (rand() - 0.5) * 0.06);
-    const mossBias = layer < 4 ? 0.36 : layer >= layers - 2 ? 0.28 : 0.12;
+    const mossBias = layer < 4 ? 0.36 : layer >= layers - 2 ? 0.38 : 0.10;
     const look = pickBrickLook(rand, isTrim, mossBias);
     bricks.push({
       buildingId: id, x: wx, y: wy, z: wz, yaw: yaw + localYaw + (rand() - 0.5) * 0.06,

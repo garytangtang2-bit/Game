@@ -78,7 +78,7 @@ export class RenderPipeline {
     });
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.95;
+    this.renderer.toneMappingExposure = 1.04;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     // 一幀內可能有多次 render（陰影、後處理），手動重置統計才能得到整幀總數
@@ -126,9 +126,9 @@ export class RenderPipeline {
       const c = ao.configuration;
       c.aoRadius = 0.85; // 公尺：聚焦牆腳與石板接觸陰影，避免整片路面變黑
       c.distanceFalloff = 1.0;
-      c.intensity = 0.65;
-      // N8AO 內部會對 color 執行 convertSRGBToLinear，故傳入 sRGB 比例的冷藍紫色（轉線性後約 0.18, 0.20, 0.57）
-      c.color = new Color(0.46, 0.48, 0.78);
+      c.intensity = 0.78;
+      // N8AO 內部會執行 convertSRGBToLinear，深邃冷藍紫色（線性約 0.064, 0.055, 0.275）強化立體陰影不泛灰白
+      c.color = new Color(0.28, 0.26, 0.56);
       c.gammaCorrection = false;
       c.halfRes = q.ssao === 'half';
       ao.setQualityMode(q.ssao === 'half' ? 'Medium' : 'High');
@@ -170,7 +170,7 @@ export class RenderPipeline {
       this.lut ??= createDuskLUT(32);
       grade.push(new LUT3DEffect(this.lut, { tetrahedralInterpolation: false }));
     }
-    if (q.vignette) grade.push(new VignetteEffect({ offset: 0.38, darkness: 0.18 }));
+    if (q.vignette) grade.push(new VignetteEffect({ offset: 0.40, darkness: 0.16 }));
     this.composer.addPass(new EffectPass(this.camera, ...grade));
 
     // 抗鋸齒屬卷積效果，須在色調映射後的獨立 pass

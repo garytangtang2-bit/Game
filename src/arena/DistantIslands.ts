@@ -83,10 +83,10 @@ void main() {
   vec3 v = normalize(cameraPosition - vWorldPos);
   float ndl = max(dot(n, s), 0.0);
   float hemi = n.y * 0.5 + 0.5;
-  vec3 lit = uBaseColor * (mix(vec3(0.28, 0.28, 0.52), vec3(0.92, 0.82, 0.90), hemi) * 0.68 + vec3(1.05, 0.78, 0.52) * ndl * 0.68);
-  // 夕陽暖金邊緣光，令遠景浮空島輪廓清晰立體（乘 0.58 補償 LUT gamma 修復防過曝）
+  vec3 lit = uBaseColor * (mix(vec3(0.24, 0.24, 0.48), vec3(0.84, 0.76, 0.86), hemi) * 0.56 + vec3(1.22, 0.82, 0.44) * ndl * 0.88);
+  // 夕陽暖金邊緣光，與 exposure 1.04 等亮補償（0.58）防過曝
   float rim = pow(1.0 - max(dot(n, v), 0.0), 2.5) * (0.38 + 0.65 * max(dot(n, s), 0.0));
-  vec3 col = (lit + uSunRim * rim * 0.62) * 0.62;
+  vec3 col = (lit + uSunRim * rim * 0.62) * 0.58;
   float d = max(0.0, length(vWorldPos - cameraPosition) - 55.0);
   float fogF = 1.0 - exp(-uFogDensity * uFogDensity * d * d);
   col = mix(col, uFogColor * 0.64, fogF * 0.55);
@@ -158,7 +158,7 @@ export class DistantIslands {
 
     const capGeo = new CylinderGeometry(0.96, 1.04, 0.32, 8);
     capGeo.translate(0, 0.12, 0);
-    this.capMat = createRimIslandMaterial('#6a7e4a', sunDir);
+    this.capMat = createRimIslandMaterial('#5c9236', sunDir);
     this.caps = new InstancedMesh(capGeo, this.capMat, totalIslands);
 
     DISTANT_ISLANDS.forEach((d, idx) => {

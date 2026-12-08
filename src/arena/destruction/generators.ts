@@ -12,21 +12,21 @@ export function createSeededRng(seed: number): () => number {
 
 const tmpColor = new Color();
 
-/** 挑選磚塊材質與低飽和暖沙灰米舊石色（#b4a18a 至 #c6b298，亮度隨機 ±10%，受光出暖米、背光吃藍紫） */
+/** 挑選磚塊材質與暖沙米舊石色（#c9b7a2 至 #d4c1ab，受光面出暖米橙、背光面呈冷紫灰）與飽和青苔綠 */
 export function pickBrickLook(
   rand: () => number,
   isTrim: boolean,
   mossBias: number,
 ): { material: BrickMaterialKind; color: number } {
   if (rand() < mossBias) {
-    tmpColor.set('#78875a').offsetHSL((rand() - 0.5) * 0.025, (rand() - 0.5) * 0.05, (rand() - 0.5) * 0.14);
+    tmpColor.set('#5c9436').offsetHSL((rand() - 0.5) * 0.025, (rand() - 0.5) * 0.05, (rand() - 0.5) * 0.12);
     return { material: 'moss', color: tmpColor.getHex() };
   }
   if (isTrim) {
-    tmpColor.set('#b4a18a').offsetHSL((rand() - 0.5) * 0.015, (rand() - 0.5) * 0.03, (rand() - 0.5) * 0.14);
+    tmpColor.set('#bfac96').offsetHSL((rand() - 0.5) * 0.015, (rand() - 0.5) * 0.03, (rand() - 0.5) * 0.14);
     return { material: 'trim', color: tmpColor.getHex() };
   }
-  const baseHex = rand() < 0.5 ? '#bca890' : '#c6b298';
+  const baseHex = rand() < 0.5 ? '#c9b7a2' : '#d4c1ab';
   tmpColor.set(baseHex).offsetHSL((rand() - 0.5) * 0.018, (rand() - 0.5) * 0.035, (rand() - 0.5) * 0.16);
   return { material: 'stone', color: tmpColor.getHex() };
 }
@@ -71,8 +71,8 @@ export function generateRoundTower(
     const isCornice = ly === layers - 2;
     const r = isCornice || isTop ? radius + 0.18 : radius;
     const stagger = (ly & 1) * (Math.PI / segs);
-    // 底部潮濕與頂部雉堞邊緣皆加上青苔色，呈現古老風化感
-    const mossBias = ly < 3 ? 0.36 : isTop || isCornice ? 0.28 : 0.12;
+    // 底部潮濕與頂部雉堞邊緣皆加上明顯青苔綠，呈現古堡風化層次
+    const mossBias = ly < 3 ? 0.36 : isTop || isCornice ? 0.38 : 0.10;
 
     for (let si = 0; si < segs; si++) {
       // 雉堞頂隔一塊留空，且加上少許廢墟缺口

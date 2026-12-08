@@ -70,12 +70,12 @@ export class MageAvatar {
     model.scale.setScalar(scale);
     model.position.y = -box.min.y * scale;
 
-    styleKayKitModel(model, '#ffe0b8', 0.22);
+    styleKayKitModel(model, '#ffe0b8', 0.26);
     this.cape = new FlowingCape({
-      baseHex: '#921422',
-      darkHex: '#460812',
-      trimHex: '#e6ae3c',
-      trimLightHex: '#fff1a6',
+      baseHex: '#a81624',
+      darkHex: '#520a14',
+      trimHex: '#ebb43e',
+      trimLightHex: '#fff3ad',
       rimHex: '#ffd89e',
     });
     (model.getObjectByName('chest') ?? model).add(this.cape.mesh);

@@ -67,11 +67,11 @@ export class Atmosphere {
     _camera: PerspectiveCamera,
     private readonly renderer: WebGLRenderer,
   ) {
-    scene.fog = new FogExp2(new Color('#bfa0dc'), 0.0022);
-    renderer.toneMappingExposure = 0.95;
+    scene.fog = new FogExp2(new Color('#b892d4'), 0.0017);
+    renderer.toneMappingExposure = 1.04;
 
-    // 單一太陽平行光：覆蓋主浮空島與 3 座拱橋衛星浮空島
-    this.sunLight = new DirectionalLight('#ffb454', 3.1);
+    // 單一太陽平行光：主導受光面暖金橙光影，覆蓋主浮空島與 3 座拱橋衛星浮空島
+    this.sunLight = new DirectionalLight('#ffb24e', 4.3);
     this.sunLight.castShadow = true;
     const sc = this.sunLight.shadow.camera;
     sc.left = -88;
@@ -88,8 +88,8 @@ export class Atmosphere {
     this.sunLight.target.position.set(0, 0, -14);
     scene.add(this.sunLight, this.sunLight.target);
 
-    // 半球補光：冷粉紫天光 + 深藍紫地面反彈光（確保背光陰影面 B >= R，呈冷紫而非暗紅）
-    this.hemiLight = new HemisphereLight('#baa0f0', '#3f4896', 1.45);
+    // 半球補光：壓低強度僅撐起背光面與陰影的冷紫藍層次，不蓋過太陽暖光
+    this.hemiLight = new HemisphereLight('#9d84e8', '#31387a', 0.72);
     scene.add(this.hemiLight);
   }
 
