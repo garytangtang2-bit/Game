@@ -1,5 +1,5 @@
 import { Color } from 'three';
-import type { MeshBuilder } from './MeshBuilder';
+import type { ObjectAssembler } from './ObjectAssembler';
 
 export interface IslandGeoParams {
   /** 島頂水平半徑（公尺） */
@@ -8,21 +8,22 @@ export interface IslandGeoParams {
   readonly depth: number;
   /** 確定性隨機種子（確保每座島形狀獨一無二） */
   readonly seed: number;
-  /** 細節階數（遠景層可用較少分段省三角形） */
+  /** 細節階數（遠景層使用較精簡分段控制三角形預算） */
   readonly detail: 'high' | 'medium' | 'low';
-  /** 是否為近景可踏衛星島（保持 y = 0 頂面平整以密合可破壞建築與碰撞體） */
+  /** 是否為近景可踏衛星島（維持 y = 0 頂面平整密合可破壞建築與 Rapier 碰撞圓柱） */
   readonly isSatellite?: boolean;
 }
 
-const COL_GRASS_TOP = new Color('#5da236');
-const COL_GRASS_SUN = new Color('#84b83e');
+const COL_GRASS_TOP = new Color('#62a838');
+const COL_GRASS_SUN = new Color('#8ec242');
 const COL_GRASS_RIM = new Color('#3f7228');
-const COL_STRATA_WARM = new Color('#8f7d74');
-const COL_STRATA_MID = new Color('#736976');
-const COL_STRATA_COOL = new Color('#5a5368');
-const COL_STRATA_DEEP = new Color('#413b56');
-const COL_ROOT = new Color('#5a433c');
-const COL_VINE = new Color('#3d6630');
+const COL_STRATA_WARM = new Color('#968276');
+const COL_STRATA_MID = new Color('#776c7a');
+const COL_STRATA_COOL = new Color('#5c546c');
+const COL_STRATA_DEEP = new Color('#423c58');
+const COL_ROCK_OUTCROP = new Color('#847472');
+const COL_ROOT = new Color('#5e453b');
+const COL_VINE = new Color('#3c6830');
 
 function makeRng(seed: number): () => number {
   let s = (seed * 2654435761) >>> 0;
@@ -34,7 +35,7 @@ function makeRng(seed: number): () => number {
 
 /** 計算角度處不規則自然岩緣半徑倍率（避免圓盤與單調正多邊形） */
 function sampleRimNoise(angle: number, seed: number, isSatellite: boolean): number {
-  const amp = isSatellite ? 0.08 : 0.20;
+  const amp = isSatellite ? 0.08 : 0.21;
   const p1 = seed * 1.73;
   const p2 = seed * 3.19;
   const p3 = seed * 5.41;
@@ -48,17 +49,17 @@ function sampleRimNoise(angle: number, seed: number, isSatellite: boolean): numb
 }
 
 /**
- * 將具水平岩層節理、垂掛草緣、懸吊岩刺與垂根的寫實風格化浮空島寫入 MeshBuilder。
- * 島頂中心位於 (0, 0, 0)，向下延伸至約 -depth。
+ * 承襲 angular-rock.js 與 assembleObject 的多零件浮空岩島建構器：
+ * 合併水平階梯岩層、外突稜角岩架（rock()）、外懸草帽、懸吊岩刺、曲線垂根（curve()）與飄浮碎岩，
+ * 依材質角色（rock / grass / accent）各自輸出，每零件皆具獨立頂點明暗 tone。
  */
-export function appendFloatingIsland(mb: MeshBuilder, params: IslandGeoParams): void {
+export function appendFloatingIsland(asm: ObjectAssembler, params: IslandGeoParams): void {
   const { radius, depth, seed, detail } = params;
   const isSat = Boolean(params.isSatellite);
   const rand = makeRng(seed);
-  const segs = detail === 'high' ? 22 : detail === 'medium' ? 18 : 14;
+  const segs = detail === 'high' ? 22 : detail === 'medium' ? 16 : 12;
   const tmpCol = new Color();
 
-  // 水平岩層階梯規格：[深度比例, 半徑收縮, 凸出節理量, 岩色]
   const strata: readonly {
     tDepth: number;
     rScale: number;
@@ -66,16 +67,16 @@ export function appendFloatingIsland(mb: MeshBuilder, params: IslandGeoParams): 
     color: Color;
   }[] = [
     { tDepth: 0.00, rScale: 0.96, ledgeBoost: 0.00, color: COL_STRATA_WARM },
-    { tDepth: 0.08, rScale: 0.92, ledgeBoost: -0.05, color: COL_STRATA_MID },
-    { tDepth: 0.17, rScale: 0.97, ledgeBoost: 0.07, color: COL_STRATA_WARM },
-    { tDepth: 0.28, rScale: 0.84, ledgeBoost: -0.07, color: COL_STRATA_MID },
-    { tDepth: 0.40, rScale: 0.86, ledgeBoost: 0.06, color: COL_STRATA_COOL },
-    { tDepth: 0.54, rScale: 0.68, ledgeBoost: -0.06, color: COL_STRATA_COOL },
-    { tDepth: 0.70, rScale: 0.52, ledgeBoost: 0.05, color: COL_STRATA_DEEP },
-    { tDepth: 0.86, rScale: 0.28, ledgeBoost: -0.04, color: COL_STRATA_DEEP },
+    { tDepth: 0.09, rScale: 0.91, ledgeBoost: -0.05, color: COL_STRATA_MID },
+    { tDepth: 0.18, rScale: 0.98, ledgeBoost: 0.08, color: COL_STRATA_WARM },
+    { tDepth: 0.30, rScale: 0.83, ledgeBoost: -0.07, color: COL_STRATA_MID },
+    { tDepth: 0.43, rScale: 0.86, ledgeBoost: 0.06, color: COL_STRATA_COOL },
+    { tDepth: 0.57, rScale: 0.67, ledgeBoost: -0.06, color: COL_STRATA_COOL },
+    { tDepth: 0.73, rScale: 0.50, ledgeBoost: 0.05, color: COL_STRATA_DEEP },
+    { tDepth: 0.88, rScale: 0.26, ledgeBoost: -0.04, color: COL_STRATA_DEEP },
   ];
 
-  // 底部岩尖故意偏心，徹底打破「倒立圓錐」對稱呆板感
+  // 底部岩尖刻意偏心，打破對稱倒圓錐感
   const tipOffX = (rand() - 0.5) * radius * (isSat ? 0.16 : 0.34);
   const tipOffZ = (rand() - 0.5) * radius * (isSat ? 0.16 : 0.34);
 
@@ -87,7 +88,6 @@ export function appendFloatingIsland(mb: MeshBuilder, params: IslandGeoParams): 
     for (let si = 0; si < segs; si++) {
       const a = (si / segs) * Math.PI * 2;
       const baseRim = sampleRimNoise(a, seed, isSat);
-      // 每個岩層有獨立的水平節理凹凸與角向裂隙
       const strataJitter =
         1.0 +
         st.ledgeBoost +
@@ -104,7 +104,7 @@ export function appendFloatingIsland(mb: MeshBuilder, params: IslandGeoParams): 
     rings.push(ring);
   }
 
-  // 繪製多層階梯岩壁與底部不規則尖岩收尾
+  // 1) 多層階梯懸崖岩壁與偏心底部岩尖（rock 角色）
   for (let li = 0; li < rings.length - 1; li++) {
     const r0 = rings[li]!;
     const r1 = rings[li + 1]!;
@@ -113,25 +113,46 @@ export function appendFloatingIsland(mb: MeshBuilder, params: IslandGeoParams): 
     const isUnderLedge = nextSt.rScale < st.rScale * 0.94;
     for (let si = 0; si < segs; si++) {
       const nxt = (si + 1) % segs;
-      const shade = (isUnderLedge ? 0.86 : 1.02) + 0.08 * Math.sin(si * 1.7 + li);
+      const shade = (isUnderLedge ? 0.85 : 1.03) + 0.08 * Math.sin(si * 1.7 + li);
       tmpCol.copy(st.color).lerp(nextSt.color, 0.35);
-      // 外向逆時針驗證：(r0[nxt]-r0[si]) × (r1[nxt]-r0[si]) 嚴格朝外 (+X, +Z)
-      mb.addQuad(...r0[si]!, ...r0[nxt]!, ...r1[nxt]!, ...r1[si]!, tmpCol, 0, shade);
+      asm.addQuad(...r0[si]!, ...r0[nxt]!, ...r1[nxt]!, ...r1[si]!, 'rock', tmpCol, shade);
     }
   }
   const lastRing = rings[rings.length - 1]!;
-  const tip: [number, number, number] = [tipOffX, -depth * (1.03 + rand() * 0.12), tipOffZ];
+  const tip: [number, number, number] = [tipOffX, -depth * (1.04 + rand() * 0.12), tipOffZ];
   for (let si = 0; si < segs; si++) {
     const nxt = (si + 1) % segs;
-    mb.addTri(...lastRing[si]!, ...lastRing[nxt]!, ...tip, COL_STRATA_DEEP, 0, 0.82);
+    asm.addTri(...lastRing[si]!, ...lastRing[nxt]!, ...tip, 'rock', COL_STRATA_DEEP, 0.82);
   }
 
-  appendGrassCapAndDetails(mb, params, segs, rings, rand);
+  // 2) 懸崖外突稜角岩塊與岩棚（承襲 angular-rock.js rock() 拼砌立體山岩節理）
+  const shelfCount = detail === 'high' ? 12 : detail === 'medium' ? 8 : 5;
+  const rockDetail = detail === 'high' ? 1 : 0;
+  for (let i = 0; i < shelfCount; i++) {
+    const a = (i / shelfCount) * Math.PI * 2 + (rand() - 0.5) * 0.35;
+    const rim = sampleRimNoise(a, seed, isSat);
+    const tierFrac = 0.12 + rand() * 0.42;
+    const rOut = radius * rim * (0.96 - tierFrac * 0.45);
+    const sx = radius * (0.14 + rand() * 0.14);
+    const sy = depth * (0.08 + rand() * 0.11);
+    const sz = radius * (0.13 + rand() * 0.12);
+    asm.rock(
+      [sx, sy, sz],
+      [Math.cos(a) * rOut, -tierFrac * depth, Math.sin(a) * rOut],
+      'rock',
+      i % 2 === 0 ? COL_ROCK_OUTCROP : COL_STRATA_MID,
+      seed + i * 17,
+      rockDetail,
+      [(rand() - 0.5) * 0.3, a, (rand() - 0.5) * 0.35],
+    );
+  }
+
+  appendGrassCapAndUnderDetails(asm, params, segs, rings, rand);
 }
 
-/** 建立柔邊外懸草帽、下垂苔唇、懸吊岩刺、垂掛根蔓與底側碎浮石 */
-function appendGrassCapAndDetails(
-  mb: MeshBuilder,
+/** 建立外懸草帽、苔緣草墊、懸吊岩刺、Catmull-Rom 曲線垂根／藤蔓與飄浮稜角碎岩 */
+function appendGrassCapAndUnderDetails(
+  asm: ObjectAssembler,
   params: IslandGeoParams,
   segs: number,
   rings: readonly [number, number, number][][],
@@ -141,7 +162,7 @@ function appendGrassCapAndDetails(
   const isSat = Boolean(params.isSatellite);
   const tmpCol = new Color();
 
-  // 1) 外懸草帽：由中心高台 → 內坡 → 外懸唇緣 → 垂掛下擺（自然覆蓋上層岩壁）
+  // 1) 外懸草帽：中心高台 → 內坡 → 外懸唇緣 → 垂掛苔唇（grass 角色）
   const centerY = isSat ? 0.0 : Math.min(1.6, radius * 0.065);
   const innerRing: [number, number, number][] = [];
   const outerRing: [number, number, number][] = [];
@@ -155,9 +176,9 @@ function appendGrassCapAndDetails(
     const sa = Math.sin(a);
     const rIn = radius * rim * 0.56;
     const rOut = radius * rim * 0.96;
-    const rOver = radius * rim * (1.045 + 0.04 * Math.sin(a * 5 + seed));
+    const rOver = radius * rim * (1.05 + 0.045 * Math.sin(a * 5 + seed));
     const hill = isSat ? 0.0 : Math.sin(a * 3 + seed) * radius * 0.028;
-    const lipDrop = -(0.55 + 0.45 * (0.5 + 0.5 * Math.sin(a * 7 + seed * 1.4))) * Math.min(1.5, depth * 0.085);
+    const lipDrop = -(0.6 + 0.48 * (0.5 + 0.5 * Math.sin(a * 7 + seed * 1.4))) * Math.min(1.6, depth * 0.09);
 
     innerRing.push([ca * rIn, isSat ? 0.0 : centerY * 0.55 + hill, sa * rIn]);
     outerRing.push([ca * rOut, isSat ? 0.0 : 0.14 + hill * 0.4, sa * rOut]);
@@ -169,60 +190,75 @@ function appendGrassCapAndDetails(
     const nxt = (si + 1) % segs;
     const sunPatch = 0.5 + 0.5 * Math.sin(si * 1.3 + seed);
     tmpCol.copy(COL_GRASS_TOP).lerp(COL_GRASS_SUN, sunPatch * 0.48);
-    // 頂面向上法線驗證：(inner[nxt]-center) × (inner[si]-center) 朝 +Y
-    mb.addTri(0, centerY, 0, ...innerRing[nxt]!, ...innerRing[si]!, tmpCol, 0, 1.04);
-    mb.addQuad(...innerRing[si]!, ...innerRing[nxt]!, ...outerRing[nxt]!, ...outerRing[si]!, tmpCol, 0, 1.0);
-    // 外懸草緣柔圓弧垂邊
+    asm.addTri(0, centerY, 0, ...innerRing[nxt]!, ...innerRing[si]!, 'grass', tmpCol, 1.04);
+    asm.addQuad(...innerRing[si]!, ...innerRing[nxt]!, ...outerRing[nxt]!, ...outerRing[si]!, 'grass', tmpCol, 1.0);
     tmpCol.copy(COL_GRASS_TOP).lerp(COL_GRASS_RIM, 0.45);
-    mb.addQuad(...outerRing[si]!, ...outerRing[nxt]!, ...overhangRing[nxt]!, ...overhangRing[si]!, tmpCol, 0, 0.96);
-    mb.addQuad(...overhangRing[si]!, ...overhangRing[nxt]!, ...lipBottomRing[nxt]!, ...lipBottomRing[si]!, COL_GRASS_RIM, 0, 0.84);
+    asm.addQuad(...outerRing[si]!, ...outerRing[nxt]!, ...overhangRing[nxt]!, ...overhangRing[si]!, 'grass', tmpCol, 0.96);
+    asm.addQuad(...overhangRing[si]!, ...overhangRing[nxt]!, ...lipBottomRing[nxt]!, ...lipBottomRing[si]!, 'grass', COL_GRASS_RIM, 0.84);
   }
 
-  // 2) 底部懸吊岩刺與石筍（於中下層岩階向下突出，強化浮空山岩輪廓）
+  // 2) 底部懸吊岩刺與石筍（rock 角色）
   const spikeCount = detail === 'high' ? 8 : detail === 'medium' ? 6 : 4;
   for (let i = 0; i < spikeCount; i++) {
     const a = (i / spikeCount) * Math.PI * 2 + rand() * 0.45;
-    const r = radius * (0.28 + rand() * 0.44);
+    const r = radius * (0.26 + rand() * 0.45);
     const sx = Math.cos(a) * r;
     const sz = Math.sin(a) * r;
     const startY = -depth * (0.24 + rand() * 0.34);
     const spikeLen = depth * (0.26 + rand() * 0.34);
     const spikeRad = radius * (0.09 + rand() * 0.08);
-    const leanX = Math.cos(a) * spikeRad * 0.5;
-    const leanZ = Math.sin(a) * spikeRad * 0.5;
-    // 倒立棱柱（底尖 rBot = 0，頂粗 rTop = spikeRad），法線朝外向下
-    mb.addPrism(sx + leanX, startY - spikeLen, sz + leanZ, 0, spikeRad, spikeLen, 6, rand() * 3, COL_STRATA_COOL, true, false, -leanX, -leanZ);
+    asm.cylinder(
+      sx, startY - spikeLen, sz,
+      0.04, spikeRad, spikeLen, 6, rand() * 3,
+      'rock', COL_STRATA_COOL,
+      (rand() - 0.5) * 0.16, (rand() - 0.5) * 0.16,
+    );
   }
 
-  // 3) 懸崖外緣與底部垂掛樹根／藤蔓（僅高中細節繪製）
+  // 3) 懸崖外緣 Catmull-Rom 曲線垂掛老根與隨風輕晃藤蔓（承襲 angular-rock.js curve()）
   if (detail !== 'low') {
-    const rootCount = detail === 'high' ? 8 : 5;
+    const rootCount = detail === 'high' ? 9 : 5;
     const rimRing = rings[1] ?? rings[0]!;
     for (let i = 0; i < rootCount; i++) {
       const idx = Math.floor(rand() * segs);
       const pt = rimRing[idx]!;
       const isVine = rand() > 0.45;
-      const len = depth * (0.22 + rand() * 0.32);
-      const rad = Math.max(0.18, radius * (0.018 + rand() * 0.016));
-      const rootCol = isVine ? COL_VINE : COL_ROOT;
-      const midOffX = (rand() - 0.5) * rad * 3.5;
-      const midOffZ = (rand() - 0.5) * rad * 3.5;
-      // 兩段微彎垂根：上段貼岩壁、下段向尖端收細
-      mb.addPrism(pt[0] + midOffX, pt[1] - len * 0.55, pt[2] + midOffZ, rad * 0.55, rad, len * 0.55, 5, i, rootCol, false, false, -midOffX, -midOffZ);
-      mb.addPrism(pt[0] + midOffX * 1.4, pt[1] - len, pt[2] + midOffZ * 1.4, 0, rad * 0.55, len * 0.45, 5, i + 1, rootCol, false, false, -midOffX * 0.4, -midOffZ * 0.4);
+      const len = depth * (0.24 + rand() * 0.36);
+      const rad = Math.max(0.16, radius * (0.015 + rand() * 0.014));
+      const swayX = (rand() - 0.5) * radius * 0.14;
+      const swayZ = (rand() - 0.5) * radius * 0.14;
+      asm.curve(
+        [
+          [pt[0], pt[1] + 0.3, pt[2]],
+          [pt[0] + swayX * 0.55, pt[1] - len * 0.34, pt[2] + swayZ * 0.55],
+          [pt[0] - swayX * 0.35, pt[1] - len * 0.68, pt[2] + swayZ * 0.85],
+          [pt[0] + swayX * 0.45, pt[1] - len, pt[2] - swayZ * 0.25],
+        ],
+        rad,
+        isVine ? 'grass' : 'accent',
+        isVine ? COL_VINE : COL_ROOT,
+        detail === 'high' ? 8 : 5,
+        4,
+        isVine ? 0.55 : 0.18,
+      );
     }
   }
 
-  // 4) 島底周邊微懸浮碎岩塊（呼應目標圖浮空島下方的飄浮礫岩）
-  const shardCount = detail === 'high' ? 4 : detail === 'medium' ? 2 : 0;
+  // 4) 島底周邊飄浮稜角碎岩塊（承襲 angular-rock.js rock()，呼應概念圖浮空碎礫）
+  const shardCount = detail === 'high' ? 6 : detail === 'medium' ? 3 : 1;
   for (let i = 0; i < shardCount; i++) {
-    const a = rand() * Math.PI * 2;
-    const dist = radius * (0.55 + rand() * 0.52);
-    const sy = -depth * (0.52 + rand() * 0.52);
-    const sz = radius * (0.07 + rand() * 0.06);
-    const sx = Math.cos(a) * dist;
-    const szPos = Math.sin(a) * dist;
-    mb.addPrism(sx, sy, szPos, sz * 0.85, sz * 0.45, sz * 0.9, 5, rand() * 3, COL_STRATA_MID, true, false);
-    mb.addPrism(sx, sy - sz * 1.25, szPos, 0, sz * 0.85, sz * 1.25, 5, rand() * 3, COL_STRATA_DEEP, false, false);
+    const a = (i / Math.max(1, shardCount)) * Math.PI * 2 + rand() * 0.8;
+    const dist = radius * (0.58 + rand() * 0.55);
+    const sy = -depth * (0.48 + rand() * 0.56);
+    const sz = radius * (0.075 + rand() * 0.07);
+    asm.rock(
+      [sz * 0.95, sz * 1.35, sz * 0.88],
+      [Math.cos(a) * dist, sy, Math.sin(a) * dist],
+      'rock',
+      i % 2 === 0 ? COL_STRATA_MID : COL_STRATA_DEEP,
+      seed + 300 + i * 29,
+      detail === 'high' ? 1 : 0,
+      [rand() * 1.4, rand() * 3.1, rand() * 1.4],
+    );
   }
 }

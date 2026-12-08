@@ -115,27 +115,33 @@ void main() {
   float rays = 0.5 + 0.5 * sin(ang * 5.0 + 0.5) * cos(ang * 9.0 - 0.8);
   vec3 rayCol = vec3(1.0, 0.86, 0.66) * pow(sunCos, 5.5) * (0.10 + 0.14 * rays) * horizonMask;
 
-  // 高空細膩夕陽卷雲／薄層雲（於曲面穹頂投影，近地平線柔化以杜絕高頻閃爍）
-  float wispFade = smoothstep(0.035, 0.19, up) * (1.0 - smoothstep(0.58, 0.94, up));
+  // 高空細膩夕陽卷雲／薄層雲（於曲面穹頂投影，與 3D 實體積雲共用夕陽薰衣草／杏金色階）
+  float wispFade = smoothstep(0.03, 0.17, up) * (1.0 - smoothstep(0.60, 0.94, up));
   vec2 domeUv = d.xz / (up + 0.22);
-  vec2 stretchUv = vec2(domeUv.x * 1.35 + domeUv.y * 0.35, domeUv.y * 2.25 - domeUv.x * 0.25);
+  vec2 stretchUv = vec2(domeUv.x * 1.38 + domeUv.y * 0.34, domeUv.y * 2.28 - domeUv.x * 0.24);
   float warp = skyFbm(stretchUv * 0.85 + vec2(3.2, -1.7));
   float wisps = skyFbm(stretchUv * 1.55 + vec2(warp * 1.15, -warp * 0.65));
   float fine = skyFbm(stretchUv * 3.10 + vec2(-warp * 0.7, warp * 0.9));
-  float wispMask = smoothstep(0.46, 0.80, wisps * 0.76 + fine * 0.24) * wispFade;
-  // 卷雲受夕陽由下方映照：向陽側暖金蜜桃、背陽側柔粉薰衣草
-  vec3 wispShadow = mix(vec3(0.54, 0.42, 0.76), vec3(0.84, 0.54, 0.72), smoothstep(0.08, 0.42, up));
-  vec3 wispLit = mix(vec3(1.0, 0.76, 0.68), vec3(1.0, 0.91, 0.70), pow(sunCos, 2.4));
-  float wispSun = clamp(0.28 + 0.72 * pow(sunCos, 1.8) + (1.0 - fine) * 0.22, 0.0, 1.0);
-  vec3 wispCol = mix(wispShadow, wispLit, wispSun);
+  float wispField = wisps * 0.74 + fine * 0.26;
+  // 柔和分層卷雲輪廓：外薄霧層 ＋ 較紮實的核心雲絲，呼應 3D 實體雲的風格化色階
+  float wispMask = smoothstep(0.45, 0.78, wispField) * wispFade;
+  float wispCore = smoothstep(0.58, 0.74, wispField) * wispFade;
+  // 卷雲受夕陽由下方映照：背陽側冷薰衣草紫、中段柔粉桃、向陽邊緣暖杏金
+  vec3 wispShadow = mix(vec3(0.46, 0.36, 0.72), vec3(0.82, 0.52, 0.72), smoothstep(0.06, 0.38, up));
+  vec3 wispMid = mix(vec3(0.95, 0.64, 0.70), vec3(1.0, 0.78, 0.66), pow(sunCos, 1.6));
+  vec3 wispLit = mix(vec3(1.0, 0.82, 0.66), vec3(1.0, 0.93, 0.74), pow(sunCos, 2.2));
+  float wispSun = clamp(0.24 + 0.68 * pow(sunCos, 1.7) + (1.0 - fine) * 0.24, 0.0, 1.0);
+  vec3 wispCol = mix(wispShadow, wispMid, smoothstep(0.24, 0.56, wispSun));
+  wispCol = mix(wispCol, wispLit, smoothstep(0.52, 0.86, wispSun) * (0.55 + 0.45 * wispCore));
 
   float disc = smoothstep(0.9964, 0.9990, sunCos) * horizonMask;
   float discCore = smoothstep(0.9988, 0.9996, sunCos) * horizonMask;
-  // 與 exposure 1.04 等亮補償（0.58），保持夕陽金粉紫層次而不泛白
-  vec3 baseSky = mix(sky, wispCol, wispMask * 0.58);
-  vec3 color = baseSky * 0.58 + (halo + rayCol) * 0.42
-    + vec3(1.0, 0.88, 0.64) * disc * 1.08
-    + vec3(1.0, 0.98, 0.90) * discCore * 1.36;
+  // 柔和壓縮大範圍散射防過曝（1 - exp(-x)），保持太陽圓盤清晰與夕陽層次飽和
+  vec3 baseSky = mix(sky, wispCol, clamp(wispMask * 0.62 + wispCore * 0.14, 0.0, 0.82));
+  vec3 compressedHalo = (vec3(1.0) - exp(-(halo + rayCol) * 0.82)) * 0.56;
+  vec3 color = baseSky * 0.58 + compressedHalo
+    + vec3(1.0, 0.88, 0.64) * disc * 1.06
+    + vec3(1.0, 0.98, 0.90) * discCore * 1.34;
 
   // 雷龍施放時壓暗天空並染上深紫雷暴氛圍
   vec3 stormZenith = vec3(0.06, 0.018, 0.17);

@@ -61,13 +61,13 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth,
     outputColor = inputColor;
     return;
   }
-  vec2 px = texelSize * (1.2 + coc * 2.8);
+  vec2 px = texelSize * (1.1 + coc * 2.2);
   vec4 acc = inputColor * 0.36;
   acc += texture2D(inputBuffer, uv + vec2(px.x, px.y)) * 0.16;
   acc += texture2D(inputBuffer, uv + vec2(-px.x, px.y)) * 0.16;
   acc += texture2D(inputBuffer, uv + vec2(px.x, -px.y)) * 0.16;
   acc += texture2D(inputBuffer, uv + vec2(-px.x, -px.y)) * 0.16;
-  outputColor = mix(inputColor, acc, clamp(coc, 0.0, 0.72));
+  outputColor = mix(inputColor, acc, clamp(coc, 0.0, 0.52));
 }
 `;
 
@@ -119,8 +119,9 @@ export class FarSoftDofEffect extends Effect {
       attributes: EffectAttribute.DEPTH,
       uniforms: new Map<string, Uniform<unknown>>([
         ['uStrength', new Uniform(strength)],
-        ['uFocusStart', new Uniform(46.0)],
-        ['uFocusEnd', new Uniform(165.0)],
+        // 僅柔化遠於 82 m 的極遠地平線景物，確保衛星島與主角中景古堡清晰銳利
+        ['uFocusStart', new Uniform(82.0)],
+        ['uFocusEnd', new Uniform(245.0)],
       ]),
     });
   }

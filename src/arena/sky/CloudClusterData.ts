@@ -1,111 +1,151 @@
 import type { QualityLevel } from '../../render/Quality';
-import { CLOUD_ATLAS_COLS, CLOUD_ATLAS_ROWS } from './CloudTextureAtlas';
 
-export interface CloudPuffSpec {
+/** 單顆 3D 實體雲球實例參數（全數為開局靜態種子，絕不隨移動位置重算） */
+export interface CloudLobeSpec {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  readonly rx: number;
+  readonly ry: number;
+  readonly rz: number;
   readonly sx: number;
   readonly sy: number;
-  readonly uOff: number;
-  readonly vOff: number;
-  readonly flipX: number;
-  readonly rotRad: number;
+  readonly sz: number;
+  /** 夕陽暖度（0 = 冷薰衣草側、1 = 朝陽杏金側） */
   readonly warmth: number;
-  readonly opacity: number;
-  readonly phase: number;
+  /** 邊緣雜訊侵蝕門檻（越高越蓬鬆縷空） */
+  readonly erosion: number;
+  /** 靜態雜訊種子 */
+  readonly seed: number;
+  /** 連續微風飄移振幅（公尺） */
   readonly driftAmp: number;
-}
-
-export interface CloudClusterSpec {
-  readonly cx: number;
-  readonly cy: number;
-  readonly cz: number;
-  /** 最低畫質是否保留（用於低畫質平滑降級） */
+  /** 飄移初始相位 */
+  readonly phase: number;
+  /** 頂點法向脊狀位移振幅 */
+  readonly dispAmp: number;
+  /** 雲層高度階層（0 = 雲海、0.5 = 中景積雲、1 = 高空霞雲） */
+  readonly tier: number;
+  /** 遠距抖色淡出極限距離（公尺） */
+  readonly maxFadeDist: number;
   readonly minQuality: QualityLevel;
-  readonly puffs: readonly CloudPuffSpec[];
 }
 
-function createRng(seed: number): () => number {
-  let s = seed >>> 0;
+export interface TieredLobeSet {
+  /** 已依 low → medium → high 排序之全部實例，切換畫質只需調整 InstancedMesh.count */
+  readonly lobes: readonly CloudLobeSpec[];
+  readonly counts: Readonly<Record<QualityLevel, number>>;
+}
+
+/** 參考 meteor-strike.js 的 createMulberry32 確定性隨機種子產生器 */
+function createMulberry32(seed: number): () => number {
+  let a = seed >>> 0;
   return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-/** 依畫質篩選啟用的雲團叢集 */
-export function filterClustersForQuality(
-  clusters: readonly CloudClusterSpec[],
-  level: QualityLevel,
-): CloudClusterSpec[] {
-  if (level === 'high') return [...clusters];
-  if (level === 'medium') return clusters.filter((c) => c.minQuality !== 'high');
-  return clusters.filter((c) => c.minQuality === 'low');
+/** 將實例依低／中／高畫質階層排列，方便零重建調整 instanceCount */
+function sortByQualityTier(raw: readonly CloudLobeSpec[]): TieredLobeSet {
+  const low: CloudLobeSpec[] = [];
+  const med: CloudLobeSpec[] = [];
+  const high: CloudLobeSpec[] = [];
+  for (const item of raw) {
+    if (item.minQuality === 'low') low.push(item);
+    else if (item.minQuality === 'medium') med.push(item);
+    else high.push(item);
+  }
+  const lobes = [...low, ...med, ...high];
+  return {
+    lobes,
+    counts: {
+      low: low.length,
+      medium: low.length + med.length,
+      high: lobes.length,
+    },
+  };
 }
 
-/** 建立單組多瓣體積積雲叢集（底部厚重陰影瓣 → 上層蓬鬆受光冠，預排序防內部閃爍） */
-function makeCluster(
+/** 生成一朵多瓣 3D 實心積雲（厚重平底主核＋兩翼雲肩＋拱起受光雲冠） */
+function pushCumulusCluster(
+  out: CloudLobeSpec[],
   rand: () => number,
   cx: number,
   cy: number,
   cz: number,
   baseScale: number,
-  puffCount: number,
+  lobeCount: number,
   warmth: number,
-  opacity: number,
+  erosion: number,
   driftAmp: number,
+  tier: number,
+  maxFadeDist: number,
   minQuality: QualityLevel,
-): CloudClusterSpec {
-  const puffs: CloudPuffSpec[] = [];
-  const uStep = 1 / CLOUD_ATLAS_COLS;
-  const vStep = 1 / CLOUD_ATLAS_ROWS;
+): void {
+  const clusterPhase = rand() * Math.PI * 2;
+  const clusterYaw = rand() * Math.PI * 2;
+  const cosY = Math.cos(clusterYaw);
+  const sinY = Math.sin(clusterYaw);
 
-  for (let i = 0; i < puffCount; i++) {
-    const frac = puffCount > 1 ? i / (puffCount - 1) : 0.5;
-    const isCore = i === Math.floor(puffCount * 0.5);
-    const spreadX = isCore ? (rand() - 0.5) * 0.18 : (frac - 0.5) * 1.45 + (rand() - 0.5) * 0.25;
-    const spreadZ = (rand() - 0.5) * 0.72;
-    // 中央略拱、兩翼略伏，呈現自然積雲山丘輪廓
-    const archY = (1 - Math.abs(spreadX) * 0.72) * 0.34 + (rand() - 0.35) * 0.16;
-    const scaleMul = (0.72 + (1 - Math.abs(spreadX) * 0.55) * 0.48) * (0.88 + rand() * 0.24);
+  for (let i = 0; i < lobeCount; i++) {
+    const isCore = i === 0;
+    const frac = lobeCount > 1 ? (i - 1) / Math.max(1, lobeCount - 2) : 0.5;
+    const localX = isCore ? 0 : (frac - 0.5) * 1.65 + (rand() - 0.5) * 0.34;
+    const localZ = isCore ? 0 : (rand() - 0.5) * 0.88;
+    // 中心雲冠高聳、兩翼漸低，還原動畫風雕塑積雲輪廓
+    const archY = isCore
+      ? 0.24 + rand() * 0.14
+      : (1 - Math.min(1, Math.abs(localX) * 0.78)) * 0.30 + (rand() - 0.38) * 0.18;
+    const sizeK = isCore
+      ? 0.92 + rand() * 0.22
+      : (0.56 + (1 - Math.min(1, Math.abs(localX) * 0.65)) * 0.44) * (0.84 + rand() * 0.28);
 
-    const tile = Math.floor(rand() * (CLOUD_ATLAS_COLS * CLOUD_ATLAS_ROWS));
-    const col = tile % CLOUD_ATLAS_COLS;
-    const row = Math.floor(tile / CLOUD_ATLAS_COLS);
+    const wx = cx + (localX * cosY - localZ * sinY) * baseScale * 0.88;
+    const wz = cz + (localX * sinY + localZ * cosY) * baseScale * 0.88;
+    const wy = cy + archY * baseScale * 0.52;
+    const rH = baseScale * sizeK * (0.86 + rand() * 0.28);
+    const rV = baseScale * sizeK * (0.54 + rand() * 0.20);
 
-    puffs.push({
-      x: cx + spreadX * baseScale * 1.05,
-      y: cy + archY * baseScale * 0.55,
-      z: cz + spreadZ * baseScale * 0.85,
-      sx: baseScale * scaleMul * (1.28 + rand() * 0.24),
-      sy: baseScale * scaleMul * (0.72 + rand() * 0.18),
-      uOff: col * uStep,
-      vOff: row * vStep,
-      flipX: rand() > 0.5 ? 1 : -1,
-      rotRad: (rand() - 0.5) * 0.24,
-      warmth: Math.max(0, Math.min(1, warmth + (rand() - 0.5) * 0.16)),
-      opacity: opacity * (0.86 + rand() * 0.20),
-      phase: rand() * Math.PI * 2,
+    // 同一叢集核心瓣保留於目前品質、外圍裝飾小瓣僅於更高品質顯示
+    const lobeQuality: QualityLevel =
+      isCore || i <= 2 ? minQuality : minQuality === 'low' ? 'medium' : 'high';
+
+    out.push({
+      x: wx,
+      y: wy,
+      z: wz,
+      rx: (rand() - 0.5) * 0.35,
+      ry: rand() * Math.PI * 2,
+      rz: (rand() - 0.5) * 0.35,
+      sx: rH * (1.05 + rand() * 0.22),
+      sy: rV,
+      sz: rH * (0.88 + rand() * 0.22),
+      warmth: Math.max(0, Math.min(1, warmth + (isCore ? 0.08 : (rand() - 0.5) * 0.18))),
+      erosion: Math.max(0.04, Math.min(0.55, erosion + (isCore ? -0.05 : rand() * 0.10))),
+      seed: rand() * 80 + 1.5,
       driftAmp,
+      phase: clusterPhase + (rand() - 0.5) * 0.22,
+      dispAmp: 0.36 + rand() * 0.16,
+      tier,
+      maxFadeDist,
+      minQuality: lobeQuality,
     });
   }
-
-  // 叢集內部預先由低到高排列，讓明亮雲冠自然蓋在陰影雲腹之前
-  puffs.sort((a, b) => a.y - b.y);
-  return { cx, cy, cz, minQuality, puffs };
 }
 
 /**
- * 生成 4 層立體夕陽積雲叢集：
- * 1) 主島懸崖與拱橋底雲帶（緊裹主島基座，呼應目標圖右下與左側湧動雲海）
- * 2) 中景浮空島間翻湧積雲帶
- * 3) 地平線夕陽霞雲厚層（襯托遠景城堡與太陽走廊）
- * 4) 高空柔和薄積雲（暖桃／薰衣草層次，不遮擋主視線）
+ * 生成 4 層 3D 實心積雲叢集（共約 210 顆 3D 球瓣；低畫質 ~76 顆、中畫質 ~146 顆、高畫質全部）：
+ * 1) 懸崖與拱橋底近景翻湧積雲帶（緊抱主島與 3 座衛星島基座）
+ * 2) 中景浮空古堡島間厚實雕塑積雲群
+ * 3) 地平線夕陽雄偉高積雲壁（襯托遠景古堡與落日走廊）
+ * 4) 高空暖桃薄雲團（輕度雜訊侵蝕，銜接天空高層卷雲）
  */
-export function buildCloudClusters(): readonly CloudClusterSpec[] {
-  const rand = createRng(20261209);
-  const clusters: CloudClusterSpec[] = [];
+export function buildCumulusLobes(): TieredLobeSet {
+  const rand = createMulberry32(7720261);
+  const out: CloudLobeSpec[] = [];
 
   const rings: readonly {
     count: number;
@@ -115,20 +155,38 @@ export function buildCloudClusters(): readonly CloudClusterSpec[] {
     yMax: number;
     scaleMin: number;
     scaleMax: number;
-    puffsPer: number;
+    lobesPer: number;
     warmth: number;
-    opacity: number;
+    erosion: number;
     driftAmp: number;
+    tier: number;
+    maxFadeDist: number;
   }[] = [
-    // 1) 包圍主島底部與石拱橋下方的蓬鬆雲帶（半徑 42..72 m，高度 -13.5..-6.2 m）
-    { count: 18, rMin: 42, rMax: 72, yMin: -13.5, yMax: -6.2, scaleMin: 13, scaleMax: 20, puffsPer: 6, warmth: 0.46, opacity: 0.86, driftAmp: 2.2 },
-    // 2) 中景浮空島群之間的厚實雲海積雲（半徑 86..162 m，高度 -12..+4 m）
-    { count: 20, rMin: 86, rMax: 162, yMin: -12.0, yMax: 4.0, scaleMin: 21, scaleMax: 33, puffsPer: 7, warmth: 0.58, opacity: 0.84, driftAmp: 3.4 },
-    // 3) 地平線暖金夕陽雲壁（半徑 185..310 m，高度 4..34 m，豐富背景雲層深度）
-    { count: 16, rMin: 185, rMax: 310, yMin: 4.0, yMax: 34.0, scaleMin: 34, scaleMax: 52, puffsPer: 7, warmth: 0.78, opacity: 0.80, driftAmp: 4.5 },
-    // 4) 高空散落柔和霞雲（半徑 175..295 m，高度 42..74 m）
-    { count: 10, rMin: 175, rMax: 295, yMin: 42.0, yMax: 74.0, scaleMin: 32, scaleMax: 46, puffsPer: 5, warmth: 0.72, opacity: 0.56, driftAmp: 4.0 },
+    {
+      count: 14, rMin: 44, rMax: 74, yMin: -11.5, yMax: -4.8,
+      scaleMin: 7.5, scaleMax: 12.2, lobesPer: 5, warmth: 0.48, erosion: 0.16,
+      driftAmp: 1.8, tier: 0.25, maxFadeDist: 280,
+    },
+    {
+      count: 14, rMin: 92, rMax: 168, yMin: -8.5, yMax: 9.0,
+      scaleMin: 12.5, scaleMax: 19.5, lobesPer: 5, warmth: 0.62, erosion: 0.18,
+      driftAmp: 2.8, tier: 0.55, maxFadeDist: 380,
+    },
+    {
+      count: 11, rMin: 195, rMax: 315, yMin: 8.0, yMax: 34.0,
+      scaleMin: 19.5, scaleMax: 30.0, lobesPer: 5, warmth: 0.82, erosion: 0.20,
+      driftAmp: 3.6, tier: 0.80, maxFadeDist: 490,
+    },
+    {
+      count: 7, rMin: 185, rMax: 300, yMin: 44.0, yMax: 72.0,
+      scaleMin: 18.0, scaleMax: 26.0, lobesPer: 4, warmth: 0.78, erosion: 0.34,
+      driftAmp: 3.4, tier: 1.0, maxFadeDist: 480,
+    },
   ];
+
+  // 太陽方向單位 XZ（azimuth 214° → 負 X、負 Z 象限）
+  const sunX = -0.559;
+  const sunZ = -0.829;
 
   for (const ring of rings) {
     for (let i = 0; i < ring.count; i++) {
@@ -136,14 +194,94 @@ export function buildCloudClusters(): readonly CloudClusterSpec[] {
       const r = ring.rMin + rand() * (ring.rMax - ring.rMin);
       const cx = Math.cos(angle) * r;
       const cz = Math.sin(angle) * r;
-      const cy = ring.yMin + rand() * (ring.yMax - ring.yMin);
+      const sunAlign = Math.max(0, (cx / r) * sunX + (cz / r) * sunZ);
+      // 太陽正前方保留清晰日盤視線走廊（略壓低正中雲高，兩側雲冠更高）
+      let cy = ring.yMin + rand() * (ring.yMax - ring.yMin);
+      if (ring.tier >= 0.75 && sunAlign > 0.92) {
+        cy -= 14.0;
+      }
       const scale = ring.scaleMin + rand() * (ring.scaleMax - ring.scaleMin);
-      // 決定畫質階層：約 32% 為 low，72% 為 medium，100% 為 high
-      const minQuality: QualityLevel = i % 3 === 0 ? 'low' : i % 4 === 3 ? 'high' : 'medium';
-      clusters.push(
-        makeCluster(rand, cx, cy, cz, scale, ring.puffsPer, ring.warmth, ring.opacity, ring.driftAmp, minQuality),
+      const localWarmth = Math.min(1, ring.warmth + sunAlign * 0.28);
+      const minQuality: QualityLevel = i % 2 === 0 ? 'low' : 'medium';
+
+      pushCumulusCluster(
+        out, rand, cx, cy, cz, scale, ring.lobesPer, localWarmth,
+        ring.erosion, ring.driftAmp, ring.tier, ring.maxFadeDist, minQuality,
       );
     }
   }
-  return clusters;
+  return sortByQualityTier(out);
+}
+
+/**
+ * 生成 3D 實心翻湧雲海波枕群（平展寬厚重疊雲丘，取代舊版透明貼圖卡片雲海）：
+ * - 低畫質 ~96 顆、中畫質 ~178 顆、高畫質 ~240 顆（detail = 2，單顆 320 三角形）
+ * - 完全不透明寫深度，在主島、拱橋與衛星島腳下滾滾翻湧至遠方地平線。
+ */
+export function buildCloudSeaBillows(): TieredLobeSet {
+  const rand = createMulberry32(9910421);
+  const out: CloudLobeSpec[] = [];
+  const sunX = -0.559;
+  const sunZ = -0.829;
+
+  const belts: readonly {
+    count: number;
+    rMin: number;
+    rMax: number;
+    yBase: number;
+    yJitter: number;
+    sxMin: number;
+    sxMax: number;
+    syMin: number;
+    syMax: number;
+    driftAmp: number;
+  }[] = [
+    // 主島正下方深層厚雲墊（避開可踏區，墊在 -18..-22 m）
+    { count: 16, rMin: 12, rMax: 44, yBase: -19.5, yJitter: 3.5, sxMin: 16, sxMax: 24, syMin: 5.5, syMax: 8.5, driftAmp: 1.5 },
+    // 內圈緊環主島與拱橋下方的飽滿立體雲枕（46..98 m）
+    { count: 44, rMin: 46, rMax: 98, yBase: -13.5, yJitter: 4.5, sxMin: 18, sxMax: 29, syMin: 6.5, syMax: 11.0, driftAmp: 2.0 },
+    // 中圈包夾浮空城堡島群的綿延雲浪（102..195 m）
+    { count: 72, rMin: 102, rMax: 195, yBase: -14.0, yJitter: 6.0, sxMin: 26, sxMax: 42, syMin: 9.0, syMax: 15.0, driftAmp: 2.8 },
+    // 外圈遠景地平線巨型雲海波丘（200..365 m）
+    { count: 108, rMin: 200, rMax: 365, yBase: -15.5, yJitter: 8.0, sxMin: 38, sxMax: 64, syMin: 12.0, syMax: 21.0, driftAmp: 3.6 },
+  ];
+
+  for (const belt of belts) {
+    for (let i = 0; i < belt.count; i++) {
+      const a = (i / belt.count) * Math.PI * 2 + (rand() - 0.5) * (Math.PI / belt.count) * 1.4;
+      const r = belt.rMin + rand() * (belt.rMax - belt.rMin);
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      const sunAlign = Math.max(0, (x / Math.max(1, r)) * sunX + (z / Math.max(1, r)) * sunZ);
+      const sx = belt.sxMin + rand() * (belt.sxMax - belt.sxMin);
+      const sz = sx * (0.78 + rand() * 0.36);
+      const sy = belt.syMin + rand() * (belt.syMax - belt.syMin);
+
+      // 約 40% 低畫質、74% 中畫質、100% 高畫質
+      const mod = i % 10;
+      const minQuality: QualityLevel = mod < 4 ? 'low' : mod < 7 || mod === 8 ? 'medium' : 'high';
+
+      out.push({
+        x,
+        y: belt.yBase + (rand() - 0.5) * belt.yJitter,
+        z,
+        rx: (rand() - 0.5) * 0.22,
+        ry: rand() * Math.PI * 2,
+        rz: (rand() - 0.5) * 0.22,
+        sx,
+        sy,
+        sz,
+        warmth: Math.min(1, 0.38 + sunAlign * 0.52 + (rand() - 0.5) * 0.14),
+        erosion: 0.08 + rand() * 0.08,
+        seed: rand() * 120 + 2.0,
+        driftAmp: belt.driftAmp,
+        phase: rand() * Math.PI * 2,
+        dispAmp: 0.32 + rand() * 0.14,
+        tier: 0.0,
+        maxFadeDist: 520,
+        minQuality,
+      });
+    }
+  }
+  return sortByQualityTier(out);
 }

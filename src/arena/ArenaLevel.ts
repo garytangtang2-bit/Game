@@ -3,6 +3,7 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { QualityLevel } from '../render/Quality';
 import { ArenaTerrain, BUILDING_SLOTS, type BuildingSlot } from './ArenaTerrain';
 import { CloudSea } from './CloudSea';
+import { applyDistantIslandsQuality } from './DistantIslands';
 import { DestructionSystem } from './destruction/DestructionSystem';
 import { sampleIslandHeight } from './islandGeo';
 import type { ArenaTuning } from './tuning';
@@ -46,6 +47,7 @@ export class ArenaLevel {
   applyQuality(level: QualityLevel): void {
     this.terrain.applyQuality(level);
     this.cloudSea.applyQuality(level);
+    applyDistantIslandsQuality(level);
   }
 
   applyTuning(tuning: ArenaTuning, sunDir: Vector3): void {
