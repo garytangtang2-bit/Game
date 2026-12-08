@@ -18,6 +18,8 @@ Gary 2026-12-08：「遊戲裏面每一個物件全部都要重新整過，要�
 | 對手 | `src/gameplay/opponent/Opponent.ts` | T9e | 進行中 |
 | 法杖、手光、施法符文 | `src/gameplay/character/**` | T9e | 進行中 |
 | 全部魔法特效（普攻、5 招、大招） | `src/skills/**`、`src/vfx/**` | T9d | 進行中 |
+| 大招前搖儲能（魔法陣、內吸粒子、元素蓄力、環境變暗、目標鎖定陣） | `src/vfx/CastCharge.ts`、`src/skills/**` | T9d2 | 等 T9d |
+| 地形真實受破壞（隕石大窿、焦痕、溝、熔岩裂縫；地磚跌落、碰撞跟住變） | `src/arena/terrain/**`、`islandGeo.ts` | T9h | 等 T9f、T9b2r |
 | Boss（古岩守衛）同 Boss 招式 | `src/gameplay/boss/**`（新） | T9c | 等 T9d |
 | 敵人標記、頭頂血條、畫面外箭頭、準星變色 | `src/ui/**` | T9g | 等 T9d、T9e |
 | HUD、技能欄、準星、命中標記、傷害數字、選單、標題 | `src/ui/**` | T9a2 | 等 T9e |
