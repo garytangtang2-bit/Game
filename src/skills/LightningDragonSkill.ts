@@ -168,45 +168,49 @@ export class LightningDragonSkill implements SkillEffect {
     // 出手瞬間壓暗天空變紫（全畫面亮度降 35–40%，持續 0.35 秒）
     ctx.onSkyDarken?.(0.35);
 
-    const range = Math.max(8, ctx.tuning.lightningRange);
-    this.tmpCastDir.set(ctx.aim.point.x - ctx.casterPos.x, 0, ctx.aim.point.z - ctx.casterPos.z);
+    // 取消射程上限：雷龍由手掌出發短暫盤旋，隨即沿 3D 準星射線直衝精準命中點（最遠 400 m）
+    const h = ctx.handPos;
+    const tx = ctx.aim.point.x;
+    const ty = ctx.aim.hit ? ctx.aim.point.y : sampleIslandHeight(tx, ctx.aim.point.z);
+    const tz = ctx.aim.point.z;
+    this.tmpCastDir.set(tx - h.x, ty - h.y, tz - h.z);
     let dist = this.tmpCastDir.length();
-    if (dist < 4.0) {
-      this.tmpCastDir.copy(ctx.aim.flatDirection);
-      dist = Math.min(range, 15);
+    if (dist < 1.5) {
+      this.tmpCastDir.copy(ctx.aim.direction);
+      dist = 18;
     } else {
       this.tmpCastDir.divideScalar(dist);
-      dist = Math.min(range, dist);
     }
-    const tx = ctx.casterPos.x + this.tmpCastDir.x * dist;
-    const tz = ctx.casterPos.z + this.tmpCastDir.z * dist;
-    const ty = ctx.aim.hit && dist < range - 0.2
-      ? Math.max(sampleIslandHeight(tx, tz), ctx.aim.point.y)
-      : sampleIslandHeight(tx, tz);
 
     inst.active = true;
     inst.impacted = false;
     inst.age = 0;
-    inst.flightDur = FLIGHT_SEC;
+    inst.flightDur = Math.max(0.72, Math.min(1.9, 0.64 + dist / 78));
     inst.sideSign = ctx.hand === 'left' ? -1 : 1;
     inst.impactPos.set(tx, ty, tz);
     inst.diveDir.copy(this.tmpCastDir);
     inst.sparkTimer = 0;
     inst.ctx = ctx;
 
-    // 由施法手掌衝出 → 掠過過肩視錐中上空盤旋半圈（精算視錐高度免飛出畫面外）→ 猛然俯衝落點
-    this.tmpCastSide.set(-this.tmpCastDir.z * inst.sideSign, 0, this.tmpCastDir.x * inst.sideSign);
+    // 建構 3D 盤旋基底（垂直於射線之側向與法向上軸）
+    const ref = Math.abs(this.tmpCastDir.y) > 0.9 ? ALT_UP : UP;
+    this.tmpCastSide.crossVectors(this.tmpCastDir, ref).normalize().multiplyScalar(inst.sideSign);
+    this.tmpSideB.crossVectors(this.tmpCastSide, this.tmpCastDir).normalize();
     const pts = inst.curve.points;
-    const h = ctx.handPos;
     const d = this.tmpCastDir;
     const s = this.tmpCastSide;
-    const hPeak = 5.4 + Math.min(2.2, dist * 0.11);
+    const u = this.tmpSideB;
+    const coilR = Math.min(3.2, Math.max(1.8, dist * 0.14));
+    const dashStart = Math.min(dist * 0.35, 7.5);
+    // 0→1→2 於施法者前方短暫盤旋半圈，3→4→5 沿準星射線筆直高速貫穿命中點
     pts[0]!.set(h.x, h.y + 0.12, h.z);
-    pts[1]!.set(h.x + d.x * 2.8 + s.x * 2.2, h.y + hPeak * 0.44, h.z + d.z * 2.8 + s.z * 2.2);
-    pts[2]!.set(h.x + d.x * dist * 0.34 + s.x * 3.8, ty + hPeak * 0.86, h.z + d.z * dist * 0.34 + s.z * 3.8);
-    pts[3]!.set(h.x + d.x * dist * 0.68 - s.x * 2.2, ty + hPeak, h.z + d.z * dist * 0.68 - s.z * 2.2);
-    pts[4]!.set(tx - d.x * 2.0 - s.x * 0.6, ty + 3.8, tz - d.z * 2.0 - s.z * 0.6);
-    pts[5]!.set(tx, ty + 0.35, tz);
+    pts[1]!.set(h.x + d.x * 1.8 + s.x * coilR + u.x * (coilR * 0.65), h.y + d.y * 1.8 + s.y * coilR + u.y * (coilR * 0.65), h.z + d.z * 1.8 + s.z * coilR + u.z * (coilR * 0.65));
+    pts[2]!.set(h.x + d.x * dashStart - s.x * (coilR * 0.55) + u.x * (coilR * 0.45), h.y + d.y * dashStart - s.y * (coilR * 0.55) + u.y * (coilR * 0.45), h.z + d.z * dashStart - s.z * (coilR * 0.55) + u.z * (coilR * 0.45));
+    const mid1 = dashStart + (dist - dashStart) * 0.38;
+    const mid2 = dashStart + (dist - dashStart) * 0.76;
+    pts[3]!.set(h.x + d.x * mid1, h.y + d.y * mid1, h.z + d.z * mid1);
+    pts[4]!.set(h.x + d.x * mid2, h.y + d.y * mid2, h.z + d.z * mid2);
+    pts[5]!.set(tx, ty, tz);
 
     inst.root.visible = true;
     inst.headGroup.visible = true;
@@ -457,6 +461,7 @@ export class LightningDragonSkill implements SkillEffect {
     }
 
     this.emitElectricBurst(hit, 72);
+    if (totalBroken > 0) ctx.onWorldHit?.(hit, true);
     ctx.onImpact(totalBroken, 0.70, 0.34);
   }
 

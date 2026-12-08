@@ -15,9 +15,13 @@ const ALL = 0xffff;
 export const CollisionGroups = {
   env: groups(Group.ENV, ALL),
   structure: groups(Group.STRUCTURE, ALL),
-  player: groups(Group.PLAYER, Group.ENV | Group.STRUCTURE | Group.BOSS),
+  player: groups(Group.PLAYER, Group.ENV | Group.STRUCTURE | Group.BOSS | Group.DEBRIS),
   boss: groups(Group.BOSS, Group.ENV | Group.STRUCTURE | Group.PLAYER | Group.DEBRIS),
-  debris: groups(Group.DEBRIS, Group.ENV | Group.STRUCTURE | Group.DEBRIS | Group.BOSS),
+  debris: groups(Group.DEBRIS, Group.ENV | Group.STRUCTURE | Group.DEBRIS | Group.BOSS | Group.PLAYER),
   /** 鏡頭碰撞查詢：只被環境與建築擋住，不被角色、Boss、碎片擋住 */
   cameraQuery: groups(0xffff, Group.ENV | Group.STRUCTURE),
+  /** 準星與投射物射線查詢：地形、建築磚塊、敵人碰撞體（不含主角與碎片） */
+  aimQuery: groups(0xffff, Group.ENV | Group.STRUCTURE | Group.BOSS),
+  /** 離地高度查詢：地形、靜止建築與動態碎磚 */
+  groundQuery: groups(0xffff, Group.ENV | Group.STRUCTURE | Group.DEBRIS),
 } as const;

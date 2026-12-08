@@ -49,49 +49,104 @@ uniform vec3 uBelow;
 uniform float uDarken;
 varying vec3 vDir;
 
+// 三角波＋螢幕空間交錯梯度噪聲，消除 8-bit 天空漸層色帶（banding）
+float ignDither(vec2 fragCoord) {
+  vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
+  return fract(magic.z * fract(dot(fragCoord, magic.xy))) - 0.5;
+}
+
+float skyHash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float skyNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(skyHash(i), skyHash(i + vec2(1.0, 0.0)), u.x),
+    mix(skyHash(i + vec2(0.0, 1.0)), skyHash(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
+// 旋轉八度 FBM，避免高空卷雲出現軸向重複格紋
+float skyFbm(vec2 p) {
+  const mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+  float v = 0.0;
+  float a = 0.50;
+  for (int i = 0; i < 4; i++) {
+    v += a * skyNoise(p);
+    p = rot * p * 2.06 + vec2(11.3, 7.7);
+    a *= 0.50;
+  }
+  return v;
+}
+
 void main() {
   vec3 d = normalize(vDir);
   float h = clamp(d.y, -1.0, 1.0);
   float up = max(h, 0.0);
 
-  // 四段夕陽漸層：地平線金黃 → 粉桃 → 夢幻紫 → 淡藍天頂
-  vec3 sky = mix(uHorizon, uLowerMid, smoothstep(0.0, 0.14, up));
-  sky = mix(sky, uUpperMid, smoothstep(0.11, 0.36, up));
-  sky = mix(sky, uZenith, smoothstep(0.32, 0.78, up));
+  // 四段夕陽漸層：地平線暖金 → 粉桃 → 夢幻薰衣草紫 → 深藍紫天頂
+  vec3 sky = mix(uHorizon, uLowerMid, smoothstep(0.0, 0.15, up));
+  sky = mix(sky, uUpperMid, smoothstep(0.11, 0.38, up));
+  sky = mix(sky, uZenith, smoothstep(0.32, 0.82, up));
   sky = mix(sky, uBelow, smoothstep(0.04, -0.26, h));
 
-  // 太陽方向大氣散射光暈、放射光束與明亮太陽圓盤
+  // 太陽方向大氣散射、柔和大光暈與明亮太陽圓盤
   vec3 sDir = normalize(uSunDir);
   float sunCos = max(dot(d, sDir), 0.0);
   float horizonMask = smoothstep(-0.14, 0.05, h);
-  vec3 warmGlow = mix(vec3(1.0, 0.68, 0.72), uSunColor, 0.62);
-  // 寬域粉金夕陽霞光＋中域暖金光暈＋近太陽強光環
-  vec3 glow = warmGlow * (
-    pow(sunCos, 3.0) * 0.42 +
-    pow(sunCos, 16.0) * 0.68 +
-    pow(sunCos, 72.0) * 1.15
+  vec3 warmGlow = mix(vec3(1.0, 0.68, 0.74), uSunColor, 0.64);
+  vec3 halo = warmGlow * (
+    pow(sunCos, 2.6) * 0.36 +
+    pow(sunCos, 10.0) * 0.52 +
+    pow(sunCos, 42.0) * 0.92 +
+    pow(sunCos, 160.0) * 1.10
   ) * horizonMask;
-  // 太陽方向柔和雲隙放射光束（輕量角向波紋，營造體積光感）
+
+  // 輕量角向微光束（低對比避免生硬放射條紋）
   vec3 sRight = normalize(cross(vec3(0.0, 1.0, 0.0), sDir));
   vec3 sUp = cross(sDir, sRight);
   float ang = atan(dot(d, sUp), dot(d, sRight));
-  float rays = 0.5 + 0.5 * sin(ang * 7.0 + 0.6) * cos(ang * 13.0 - 0.9);
-  vec3 rayCol = vec3(1.0, 0.86, 0.68) * pow(sunCos, 6.0) * (0.14 + 0.22 * rays) * horizonMask;
+  float rays = 0.5 + 0.5 * sin(ang * 5.0 + 0.5) * cos(ang * 9.0 - 0.8);
+  vec3 rayCol = vec3(1.0, 0.86, 0.66) * pow(sunCos, 5.5) * (0.10 + 0.14 * rays) * horizonMask;
 
-  float disc = smoothstep(0.9965, 0.9990, sunCos) * horizonMask;
+  // 高空細膩夕陽卷雲／薄層雲（於曲面穹頂投影，近地平線柔化以杜絕高頻閃爍）
+  float wispFade = smoothstep(0.035, 0.19, up) * (1.0 - smoothstep(0.58, 0.94, up));
+  vec2 domeUv = d.xz / (up + 0.22);
+  vec2 stretchUv = vec2(domeUv.x * 1.35 + domeUv.y * 0.35, domeUv.y * 2.25 - domeUv.x * 0.25);
+  float warp = skyFbm(stretchUv * 0.85 + vec2(3.2, -1.7));
+  float wisps = skyFbm(stretchUv * 1.55 + vec2(warp * 1.15, -warp * 0.65));
+  float fine = skyFbm(stretchUv * 3.10 + vec2(-warp * 0.7, warp * 0.9));
+  float wispMask = smoothstep(0.46, 0.80, wisps * 0.76 + fine * 0.24) * wispFade;
+  // 卷雲受夕陽由下方映照：向陽側暖金蜜桃、背陽側柔粉薰衣草
+  vec3 wispShadow = mix(vec3(0.54, 0.42, 0.76), vec3(0.84, 0.54, 0.72), smoothstep(0.08, 0.42, up));
+  vec3 wispLit = mix(vec3(1.0, 0.76, 0.68), vec3(1.0, 0.91, 0.70), pow(sunCos, 2.4));
+  float wispSun = clamp(0.28 + 0.72 * pow(sunCos, 1.8) + (1.0 - fine) * 0.22, 0.0, 1.0);
+  vec3 wispCol = mix(wispShadow, wispLit, wispSun);
+
+  float disc = smoothstep(0.9964, 0.9990, sunCos) * horizonMask;
   float discCore = smoothstep(0.9988, 0.9996, sunCos) * horizonMask;
-  // 維持夕陽金粉紫天空色調且與 exposure 1.04 等亮補償（0.58），避免過曝
-  vec3 color = sky * 0.58 + (glow + rayCol) * 0.44
-    + vec3(1.0, 0.88, 0.64) * disc * 1.10
-    + vec3(1.0, 0.98, 0.90) * discCore * 1.38;
-  // 雷龍出手瞬間明顯壓暗天空並染上濃烈深紫雷暴色調（配合全畫面亮度降 30–40%）
+  // 與 exposure 1.04 等亮補償（0.58），保持夕陽金粉紫層次而不泛白
+  vec3 baseSky = mix(sky, wispCol, wispMask * 0.58);
+  vec3 color = baseSky * 0.58 + (halo + rayCol) * 0.42
+    + vec3(1.0, 0.88, 0.64) * disc * 1.08
+    + vec3(1.0, 0.98, 0.90) * discCore * 1.36;
+
+  // 雷龍施放時壓暗天空並染上深紫雷暴氛圍
   vec3 stormZenith = vec3(0.06, 0.018, 0.17);
   vec3 stormHorizon = vec3(0.16, 0.055, 0.30);
   vec3 stormTint = mix(stormHorizon, stormZenith, smoothstep(0.0, 0.55, up));
   float dk = clamp(uDarken, 0.0, 1.0);
   color = mix(color, color * 0.16 + stormTint * 0.62, dk);
 
-  gl_FragColor = vec4(color, 1.0);
+  // 微量抖動消除漸層色帶
+  color += ignDither(gl_FragCoord.xy) * (1.2 / 255.0);
+  gl_FragColor = vec4(max(color, vec3(0.0)), 1.0);
 }`,
     side: BackSide,
     depthWrite: false,

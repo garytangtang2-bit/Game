@@ -140,7 +140,7 @@ export class Hud {
     this.updateOrb(this.rightOrb, sk.right.element, sk.right.cooldown, sk.right.cooldownMax);
 
     for (const [id, card] of this.skillSlots) {
-      card.classList.toggle('equipped', id === sk.left.element || id === sk.right.element);
+      card.classList.toggle('equipped', id === sk.selectedElement);
     }
 
     const filled = (sk.energy / Math.max(1, sk.energyMax)) * ENERGY_SEGMENTS;

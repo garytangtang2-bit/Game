@@ -96,8 +96,11 @@ export class WindCycloneSkill implements SkillEffect {
   cast(ctx: SkillCastContext): void {
     const inst = this.pool[this.cursor]!;
     this.cursor = (this.cursor + 1) % MAX_ACTIVE;
-    const range = Math.max(8, ctx.tuning.windRange);
-    const speed = Math.max(8, ctx.tuning.windSpeed);
+    // 旋風沿準星射線水平分量長距離貫穿前進（不再被短射程截斷），沿路破拆建築
+    const speed = Math.max(20, ctx.tuning.windSpeed);
+    const range = ctx.casterId === 'player'
+      ? Math.max(90, Math.min(240, ctx.aim.distance + 24))
+      : Math.max(24, ctx.tuning.windRange);
 
     inst.active = true;
     inst.age = 0;
@@ -112,7 +115,7 @@ export class WindCycloneSkill implements SkillEffect {
     inst.ctx = ctx;
 
     inst.dir.set(ctx.aim.point.x - ctx.handPos.x, 0, ctx.aim.point.z - ctx.handPos.z);
-    if (inst.dir.lengthSq() < 3.0 * 3.0) inst.dir.copy(ctx.aim.flatDirection);
+    if (inst.dir.lengthSq() < 2.0 * 2.0) inst.dir.copy(ctx.aim.flatDirection);
     else inst.dir.normalize();
     inst.yaw = Math.atan2(inst.dir.x, inst.dir.z);
 
@@ -178,6 +181,7 @@ export class WindCycloneSkill implements SkillEffect {
           const broken = inst.ctx.destruction.explode(this.tmpHitCenter, med.radius, med.force, med.upward);
           inst.ctx.destruction.pushDebris(this.tmpHitCenter, med.radius + 1.4, inst.dir, 10.5, 3.6);
           if (broken > 0) {
+            inst.ctx.onWorldHit?.(this.tmpHitCenter, true);
             inst.ctx.onImpact(broken, Math.min(0.48, 0.20 + broken * 0.015), 0.24);
           }
         }

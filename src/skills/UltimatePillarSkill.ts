@@ -150,7 +150,7 @@ export class UltimatePillarSkill {
 
     const tx = ctx.aim.point.x;
     const tz = ctx.aim.point.z;
-    const ty = sampleIslandHeight(tx, tz);
+    const ty = ctx.aim.hit ? ctx.aim.point.y : sampleIslandHeight(tx, tz);
 
     inst.active = true;
     inst.age = 0;
@@ -351,6 +351,7 @@ export class UltimatePillarSkill {
         broken += ctx.destruction.explode(this.tmpBlast, ult.radius * 0.85, ult.force, ult.upward);
       }
     }
+    if (broken > 0) ctx.onWorldHit?.(hit, true);
     ctx.onImpact(broken, 0.55, 0.28);
   }
 

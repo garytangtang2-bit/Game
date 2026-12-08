@@ -12,6 +12,10 @@ import type { PhysicsWorld } from '../../physics/PhysicsWorld';
  *          拉近要快（不可穿牆），恢復要慢（避免來回抽動）
  *  - 震動：trauma 模型，強度 = trauma²，可在設定中調整或關閉
  */
+/** 鏡頭俯仰角上下限（-60° 仰視至 +70° 俯視） */
+const PITCH_MIN = (-60 * Math.PI) / 180;
+const PITCH_MAX = (70 * Math.PI) / 180;
+
 export class ThirdPersonCamera {
   readonly camera: PerspectiveCamera;
   yaw = 0;
@@ -36,6 +40,8 @@ export class ThirdPersonCamera {
   private trauma = 0;
   private shakeTime = 0;
   private readonly dir = new Vector3();
+  private readonly rightVec = new Vector3();
+  private readonly lookTarget = new Vector3();
   private initialized = false;
   private readonly ball;
 
@@ -56,11 +62,23 @@ export class ThirdPersonCamera {
   /** 直接設定朝向（重新開始、過場用） */
   reset(yaw: number, pitch = data.defaultPitch): void {
     this.yaw = yaw;
-    this.pitch = pitch;
+    this.pitch = clamp(pitch, PITCH_MIN, PITCH_MAX);
     this.initialized = false;
     this.trauma = 0;
     this.ultWeight = 0;
     this.ultTargetWeight = 0;
+  }
+
+  /** 除錯直接設定鏡頭 yaw／pitch（弧度）並套用 -60° 至 +70° 限制 */
+  setAim(yawRad: number, pitchRad: number): void {
+    this.yaw = yawRad;
+    this.pitch = clamp(pitchRad, PITCH_MIN, PITCH_MAX);
+  }
+
+  /** 取得鏡頭目前瞄準方向（單位向量，不含震屏；供 3D 飛行「望邊飛邊」使用） */
+  getLookDirection(out: Vector3): Vector3 {
+    const cp = Math.cos(this.pitch);
+    return out.set(-Math.sin(this.yaw) * cp, -Math.sin(this.pitch), -Math.cos(this.yaw) * cp).normalize();
   }
 
   /**
@@ -71,7 +89,7 @@ export class ThirdPersonCamera {
     const sens = data.sensitivity * this.sensitivity;
     this.yaw -= lookDelta.x * sens;
     this.pitch += lookDelta.y * sens * (this.invertY ? -1 : 1);
-    this.pitch = clamp(this.pitch, data.pitchMin, data.pitchMax);
+    this.pitch = clamp(this.pitch, PITCH_MIN, PITCH_MAX);
 
     this.pivotTarget.set(target.x, target.y + this.pivotHeight, target.z);
     if (!this.initialized) {
@@ -86,46 +104,46 @@ export class ThirdPersonCamera {
       this.pivot.y += (this.pivotTarget.y - this.pivot.y) * ky;
     }
 
-    // 過肩斜側偏移：鏡頭比視線目標更偏右少許，令主角位於畫面左下 1/3 且呈現 3/4 側面與施法手臂
+    // 第一段球體掃掠：由角色頭頂向右偏出過肩樞軸，確保側偏點本身不會插進牆體或磚塊
     this.shoulderPivot.copy(this.pivot);
     const rx = Math.cos(this.yaw);
     const rz = -Math.sin(this.yaw);
-    if (this.shoulderOffset !== 0) {
-      this.shoulderPivot.x += rx * this.shoulderOffset * 0.62;
-      this.shoulderPivot.z += rz * this.shoulderOffset * 0.62;
+    if (Math.abs(this.shoulderOffset) > 1e-3) {
+      const sign = this.shoulderOffset >= 0 ? 1 : -1;
+      this.rightVec.set(rx * sign, 0, rz * sign);
+      const safeShoulder = this.probeSegment(this.pivot, this.rightVec, Math.abs(this.shoulderOffset), 0);
+      this.shoulderPivot.addScaledVector(this.rightVec, safeShoulder);
     }
 
     // 大招演出平滑拉遠 +4.2 m、略微仰角以同時收錄浮空主角與 20 m 天空法陣
     this.ultWeight += (this.ultTargetWeight - this.ultWeight) * damp(5.5, realDt);
-    const effPitch = clamp(this.pitch - this.ultWeight * 0.24, data.pitchMin, data.pitchMax);
+    const effPitch = clamp(this.pitch - this.ultWeight * 0.24, PITCH_MIN, PITCH_MAX);
     const cp = Math.cos(effPitch);
-    this.dir.set(Math.sin(this.yaw) * cp, Math.sin(effPitch), Math.cos(this.yaw) * cp);
-    if (this.shoulderOffset !== 0) {
-      // 額外微側偏讓角色露出側面輪廓與伸出施法的手
-      this.dir.x += rx * (this.shoulderOffset * 0.13);
-      this.dir.z += rz * (this.shoulderOffset * 0.13);
-      this.dir.normalize();
-    }
+    // 視線嚴格沿 (yaw, effPitch) 對齊螢幕正中準星，令角色自然落於畫面左下 1/3
+    this.dir.set(Math.sin(this.yaw) * cp, Math.sin(effPitch), Math.cos(this.yaw) * cp).normalize();
+
     const desired = this.distance + this.extraDistance + this.ultWeight * 4.2;
-    const allowed = this.probe(desired);
+    const allowed = this.probeSegment(this.shoulderPivot, this.dir, desired, data.minDistance);
     const k = allowed < this.currentDistance ? damp(data.collisionPullIn, realDt) : damp(data.collisionEaseOut, realDt);
     this.currentDistance += (allowed - this.currentDistance) * k;
-    // 拉近時絕不超過允許距離（避免平滑造成短暫穿牆）
+    // 拉近時絕不超過允許距離，防止穿牆或陷入地面
     this.currentDistance = Math.min(this.currentDistance, allowed);
 
     const cam = this.camera;
     cam.position.copy(this.shoulderPivot).addScaledVector(this.dir, this.currentDistance);
-    const lookY = this.shoulderPivot.y + this.ultWeight * 2.1;
-    cam.lookAt(this.shoulderPivot.x, lookY, this.shoulderPivot.z);
+    this.lookTarget.copy(this.shoulderPivot).addScaledVector(this.dir, -24);
+    this.lookTarget.y += this.ultWeight * 2.1;
+    cam.lookAt(this.lookTarget);
     this.applyShake(realDt);
   }
 
-  /** 球體掃掠：回傳鏡頭可到達的最遠距離 */
-  private probe(maxDist: number): number {
+  /** 球體掃掠（spherecast）：由 origin 沿單位方向 unitDir 探測牆、磚與地面，回傳安全距離 */
+  private probeSegment(origin: Vector3, unitDir: Vector3, maxDist: number, minDist: number): number {
+    if (maxDist <= 0.001) return 0;
     const hit = this.physics.world.castShape(
-      { x: this.shoulderPivot.x, y: this.shoulderPivot.y, z: this.shoulderPivot.z },
+      { x: origin.x, y: origin.y, z: origin.z },
       { x: 0, y: 0, z: 0, w: 1 },
-      { x: this.dir.x, y: this.dir.y, z: this.dir.z },
+      { x: unitDir.x, y: unitDir.y, z: unitDir.z },
       this.ball,
       0,
       maxDist,
@@ -134,7 +152,7 @@ export class ThirdPersonCamera {
       CollisionGroups.cameraQuery,
     );
     if (!hit) return maxDist;
-    return Math.max(data.minDistance, hit.time_of_impact - 0.05);
+    return Math.max(minDist, hit.time_of_impact - 0.08);
   }
 
   private applyShake(realDt: number): void {

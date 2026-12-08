@@ -9,6 +9,10 @@ export interface StoneTextureSet {
 }
 
 let cachedStone: StoneTextureSet | null = null;
+let cachedFractureAtlas: StoneTextureSet | null = null;
+let cachedSlateRoof: StoneTextureSet | null = null;
+let cachedWoodGate: StoneTextureSet | null = null;
+let cachedBeveledBrickGeo: BufferGeometry | null = null;
 
 function hash2(x: number, y: number): number {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
@@ -168,5 +172,329 @@ export function buildBeveledSlabGeo(): BufferGeometry {
   geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
   geo.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
   geo.computeVertexNormals();
+  return geo;
+}
+
+
+/** 由高度圖計算立體 Normal Map 與 Roughness Map（共用程序化工具） */
+function buildNormalAndRough(
+  heightMap: Float32Array,
+  width: number,
+  height: number,
+  strength: number,
+  roughBase: number,
+  roughSpan: number,
+  customRough?: Float32Array,
+): { normal: DataTexture; roughness: DataTexture } {
+  const normData = new Uint8Array(width * height * 4);
+  const roughData = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const ym = (y - 1 + height) % height;
+    const yp = (y + 1) % height;
+    for (let x = 0; x < width; x++) {
+      const xm = (x - 1 + width) % width;
+      const xp = (x + 1) % width;
+      const hL = heightMap[y * width + xm]!;
+      const hR = heightMap[y * width + xp]!;
+      const hD = heightMap[ym * width + x]!;
+      const hU = heightMap[yp * width + x]!;
+      let nx = (hL - hR) * strength;
+      let ny = (hD - hU) * strength;
+      let nz = 1.0;
+      const inv = 1 / Math.hypot(nx, ny, nz);
+      nx *= inv; ny *= inv; nz *= inv;
+      const idx = (y * width + x) * 4;
+      normData[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      normData[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      normData[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      normData[idx + 3] = 255;
+
+      const r = customRough
+        ? customRough[y * width + x]!
+        : Math.min(1, Math.max(0.15, roughBase + (1 - heightMap[y * width + x]!) * roughSpan));
+      const rVal = Math.round(r * 255);
+      roughData[idx] = rVal; roughData[idx + 1] = rVal; roughData[idx + 2] = rVal; roughData[idx + 3] = 255;
+    }
+  }
+  const normal = new DataTexture(normData, width, height, RGBAFormat);
+  normal.wrapS = RepeatWrapping; normal.wrapT = RepeatWrapping; normal.needsUpdate = true;
+  const roughness = new DataTexture(roughData, width, height, RGBAFormat);
+  roughness.wrapS = RepeatWrapping; roughness.wrapT = RepeatWrapping; roughness.needsUpdate = true;
+  return { normal, roughness };
+}
+
+/** 稜角脊狀噪聲，用於模擬新鮮石材斷面的晶體劈裂凹凸 */
+function ridgedFbm(x: number, y: number): number {
+  const n1 = 1 - Math.abs(vNoise(x, y) * 2 - 1);
+  const n2 = 1 - Math.abs(vNoise(x * 2.1 + 7.3, y * 2.1 + 13.9) * 2 - 1);
+  const n3 = 1 - Math.abs(vNoise(x * 4.3 + 19.1, y * 4.3 + 5.4) * 2 - 1);
+  return n1 * n1 * 0.55 + n2 * n2 * 0.30 + n3 * n3 * 0.15;
+}
+
+/**
+ * 預切割碎片雙半區貼圖（512×256）：
+ * - 左半區 u∈[0, 0.5]：風化外牆粗石
+ * - 右半區 u∈[0.5, 1.0]：淺色高粗糙新鮮劈裂內部斷面（單一材質即可同時表現外牆與斷面）
+ */
+export function getFractureAtlasTextures(): StoneTextureSet {
+  if (cachedFractureAtlas) return cachedFractureAtlas;
+  const w = 512;
+  const h = 256;
+  const heightMap = new Float32Array(w * h);
+  const roughMap = new Float32Array(w * h);
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  const img = ctx?.createImageData(w, h);
+
+  for (let y = 0; y < h; y++) {
+    const v = y / (h - 1);
+    for (let x = 0; x < w; x++) {
+      const isInner = x >= w * 0.5;
+      const u = isInner ? (x - w * 0.5) / (w * 0.5 - 1) : x / (w * 0.5 - 1);
+      const idx = (y * w + x) * 4;
+      if (!isInner) {
+        const grain = fbm(u * 10.0, v * 10.0);
+        const micro = vNoise(u * 28.0 + 4.1, v * 28.0 + 9.2);
+        const c1 = Math.abs(Math.sin((u * 3.4 + v * 2.1 + grain * 1.4) * Math.PI));
+        const crack = c1 < 0.05 ? (1 - c1 / 0.05) * 0.45 : 0;
+        const hv = Math.max(0, Math.min(1, 0.65 + grain * 0.28 + (micro - 0.5) * 0.1 - crack));
+        heightMap[y * w + x] = hv;
+        roughMap[y * w + x] = 0.80 + (1 - hv) * 0.18;
+        if (img) {
+          const val = Math.max(125, Math.min(255, Math.round(230 + (grain - 0.5) * 36 - crack * 65)));
+          img.data[idx] = val; img.data[idx + 1] = val; img.data[idx + 2] = val; img.data[idx + 3] = 255;
+        }
+      } else {
+        // 內部斷面：偏淺暖白石灰岩，強稜角凹凸與極高粗糙度（0.93–0.99）
+        const ridge = ridgedFbm(u * 9.5 + 3.2, v * 9.5 + 6.7);
+        const chip = fbm(u * 22.0 + 11.1, v * 22.0 + 2.4);
+        const hv = Math.max(0, Math.min(1, 0.30 + ridge * 0.52 + (chip - 0.5) * 0.22));
+        heightMap[y * w + x] = hv;
+        roughMap[y * w + x] = 0.93 + (1 - hv) * 0.06;
+        if (img) {
+          const base = 242 + (ridge - 0.5) * 28 + (chip - 0.5) * 18;
+          const r = Math.max(195, Math.min(255, Math.round(base + 3)));
+          const g = Math.max(190, Math.min(255, Math.round(base)));
+          const b = Math.max(182, Math.min(255, Math.round(base - 6)));
+          img.data[idx] = r; img.data[idx + 1] = g; img.data[idx + 2] = b; img.data[idx + 3] = 255;
+        }
+      }
+    }
+  }
+  if (ctx && img) ctx.putImageData(img, 0, 0);
+  const albedo = new CanvasTexture(canvas);
+  albedo.colorSpace = SRGBColorSpace;
+  albedo.wrapS = RepeatWrapping; albedo.wrapT = RepeatWrapping; albedo.needsUpdate = true;
+  const { normal, roughness } = buildNormalAndRough(heightMap, w, h, 7.2, 0.85, 0.14, roughMap);
+  cachedFractureAtlas = { albedo, normal, roughness };
+  return cachedFractureAtlas;
+}
+
+/**
+ * 程序化生成古堡尖頂深石板藍瓦片貼圖（鱗狀交錯石板瓦＋風化邊緣高光）。
+ */
+export function getSlateRoofTextures(): StoneTextureSet {
+  if (cachedSlateRoof) return cachedSlateRoof;
+  const size = 256;
+  const heightMap = new Float32Array(size * size);
+  const roughMap = new Float32Array(size * size);
+  const canvas = document.createElement('canvas');
+  canvas.width = size; canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const img = ctx?.createImageData(size, size);
+
+  const rows = 10;
+  const cols = 8;
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const rowF = v * rows;
+    const rowIdx = Math.floor(rowF);
+    const localV = rowF - rowIdx;
+    const rowShift = (rowIdx & 1) * 0.5;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const colF = u * cols + rowShift;
+      const colIdx = Math.floor(colF);
+      const localU = colF - colIdx;
+
+      // 每片石板瓦獨立微小色差與下緣圓弧疊片陰影
+      const tileSeed = hash2(colIdx % cols, rowIdx);
+      const seamX = Math.min(localU, 1 - localU);
+      const seamGap = seamX < 0.055 ? (1 - seamX / 0.055) : 0;
+      const underLip = localV < 0.14 ? (1 - localV / 0.14) : 0;
+      const grain = fbm(u * 16 + tileSeed * 5, v * 16 + rowIdx * 2.1);
+
+      const hv = Math.max(0, Math.min(1, 0.45 + localV * 0.42 + (grain - 0.5) * 0.16 - seamGap * 0.45 - underLip * 0.35));
+      heightMap[y * size + x] = hv;
+      roughMap[y * size + x] = 0.68 + (1 - hv) * 0.24;
+
+      if (img) {
+        // 深石板藍基底 (#2a3a54 ~ #445875)，疊緣暗影與邊角磨白
+        const tone = 0.84 + tileSeed * 0.30 + (grain - 0.5) * 0.14 - underLip * 0.28 - seamGap * 0.26;
+        const rim = localV > 0.88 && seamGap < 0.1 ? 14 : 0;
+        const r = Math.max(24, Math.min(140, Math.round(52 * tone + rim)));
+        const g = Math.max(36, Math.min(165, Math.round(69 * tone + rim)));
+        const b = Math.max(58, Math.min(205, Math.round(98 * tone + rim * 1.1)));
+        const idx = (y * size + x) * 4;
+        img.data[idx] = r; img.data[idx + 1] = g; img.data[idx + 2] = b; img.data[idx + 3] = 255;
+      }
+    }
+  }
+  if (ctx && img) ctx.putImageData(img, 0, 0);
+  const albedo = new CanvasTexture(canvas);
+  albedo.colorSpace = SRGBColorSpace;
+  albedo.wrapS = RepeatWrapping; albedo.wrapT = RepeatWrapping; albedo.needsUpdate = true;
+  const { normal, roughness } = buildNormalAndRough(heightMap, size, size, 6.0, 0.72, 0.22, roughMap);
+  cachedSlateRoof = { albedo, normal, roughness };
+  return cachedSlateRoof;
+}
+
+/**
+ * 程序化生成城門重橡木門板貼圖（直向厚木板縫、細密木紋、橫向鍛鐵加固條與圓頭鐵釘）。
+ */
+export function getWoodGateTextures(): StoneTextureSet {
+  if (cachedWoodGate) return cachedWoodGate;
+  const size = 256;
+  const heightMap = new Float32Array(size * size);
+  const roughMap = new Float32Array(size * size);
+  const canvas = document.createElement('canvas');
+  canvas.width = size; canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const img = ctx?.createImageData(size, size);
+
+  const planks = 6;
+  const bandYs = [0.18, 0.52, 0.84];
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    // 檢查是否位於三條橫向鍛鐵加固條內
+    let ironBand = 0;
+    let bandDistMin = 1;
+    for (const by of bandYs) {
+      const d = Math.abs(v - by);
+      if (d < bandDistMin) bandDistMin = d;
+      if (d < 0.048) ironBand = Math.max(ironBand, 1 - Math.max(0, (d - 0.036) / 0.012));
+    }
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const pF = u * planks;
+      const pIdx = Math.floor(pF);
+      const localU = pF - pIdx;
+      const pSeed = hash2(pIdx, 3.7);
+      const seam = Math.min(localU, 1 - localU) < 0.045 ? 1 : 0;
+
+      // 沿鐵條每隔半塊木板有一顆凸起圓頭鐵釘
+      let rivet = 0;
+      if (bandDistMin < 0.034) {
+        const dRivet = Math.hypot((localU - 0.5) / planks, bandDistMin);
+        if (dRivet < 0.022) rivet = 1 - dRivet / 0.022;
+      }
+
+      // 木板直向纖維噪聲
+      const fiber = fbm(u * 38.0 + pSeed * 7.0, v * 5.2 + pSeed * 13.0);
+      const grain = Math.sin((u * 26.0 + fiber * 3.8 + pSeed * 9.0) * Math.PI) * 0.5 + 0.5;
+      const woodH = Math.max(0.05, 0.48 + grain * 0.18 + (fiber - 0.5) * 0.14 - seam * 0.42);
+      const hv = Math.min(1, woodH * (1 - ironBand) + (0.78 + rivet * 0.22) * ironBand);
+      heightMap[y * size + x] = hv;
+      roughMap[y * size + x] = ironBand > 0.4 ? (0.44 - rivet * 0.12) : (0.82 + seam * 0.14);
+
+      if (img) {
+        const idx = (y * size + x) * 4;
+        if (ironBand > 0.45) {
+          const m = 44 + rivet * 52 + (fiber - 0.5) * 14;
+          img.data[idx] = Math.round(m * 0.96);
+          img.data[idx + 1] = Math.round(m * 0.98);
+          img.data[idx + 2] = Math.round(m * 1.08);
+        } else {
+          const wTone = (0.82 + pSeed * 0.26 + grain * 0.14) * (1 - seam * 0.55);
+          img.data[idx] = Math.max(22, Math.min(185, Math.round(112 * wTone)));
+          img.data[idx + 1] = Math.max(16, Math.min(145, Math.round(78 * wTone)));
+          img.data[idx + 2] = Math.max(12, Math.min(110, Math.round(52 * wTone)));
+        }
+        img.data[idx + 3] = 255;
+      }
+    }
+  }
+  if (ctx && img) ctx.putImageData(img, 0, 0);
+  const albedo = new CanvasTexture(canvas);
+  albedo.colorSpace = SRGBColorSpace;
+  albedo.wrapS = RepeatWrapping; albedo.wrapT = RepeatWrapping; albedo.needsUpdate = true;
+  const { normal, roughness } = buildNormalAndRough(heightMap, size, size, 6.2, 0.8, 0.16, roughMap);
+  cachedWoodGate = { albedo, normal, roughness };
+  return cachedWoodGate;
+}
+
+/**
+ * 建立輕量八面倒角石磚幾何（單位 [-0.5, 0.5]^3，共 44 個三角形）：
+ * 6 個主面＋12 條 45° 倒角邊＋8 個三角切角，搭配主軸投影 UV 與精準向外法線，
+ * 徹底取代尖銳正方塊並於夕陽下產生自然石塊邊角高光。
+ */
+export function buildBeveledBrickGeo(): BufferGeometry {
+  if (cachedBeveledBrickGeo) return cachedBeveledBrickGeo;
+  const b = 0.5;
+  const a = 0.435;
+  type V3 = readonly [number, number, number];
+  const pos: number[] = [];
+  const uv: number[] = [];
+
+  const pushTri = (p0: V3, p1: V3, p2: V3): void => {
+    const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
+    const vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2];
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const cx = p0[0] + p1[0] + p2[0];
+    const cy = p0[1] + p1[1] + p2[1];
+    const cz = p0[2] + p1[2] + p2[2];
+    let a0 = p0, a1 = p1, a2 = p2;
+    if (nx * cx + ny * cy + nz * cz < 0) {
+      a1 = p2; a2 = p1;
+      nx = -nx; ny = -ny; nz = -nz;
+    }
+    const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+    const tri: readonly V3[] = [a0, a1, a2];
+    for (const p of tri) {
+      pos.push(p[0], p[1], p[2]);
+      if (ax >= ay && ax >= az) uv.push(p[2] + 0.5, p[1] + 0.5);
+      else if (ay >= ax && ay >= az) uv.push(p[0] + 0.5, p[2] + 0.5);
+      else uv.push(p[0] + 0.5, p[1] + 0.5);
+    }
+  };
+  const pushQuad = (p0: V3, p1: V3, p2: V3, p3: V3): void => {
+    pushTri(p0, p1, p2);
+    pushTri(p0, p2, p3);
+  };
+
+  // 6 個主面
+  for (const s of [-1, 1] as const) {
+    pushQuad([s * b, -a, -a], [s * b, a, -a], [s * b, a, a], [s * b, -a, a]);
+    pushQuad([-a, s * b, -a], [a, s * b, -a], [a, s * b, a], [-a, s * b, a]);
+    pushQuad([-a, -a, s * b], [a, -a, s * b], [a, a, s * b], [-a, a, s * b]);
+  }
+  // 12 條倒角邊（每對正交軸各 4 條）
+  for (const s1 of [-1, 1] as const) {
+    for (const s2 of [-1, 1] as const) {
+      // 沿 X 軸：Y 面與 Z 面交界
+      pushQuad([-a, s1 * b, s2 * a], [a, s1 * b, s2 * a], [a, s1 * a, s2 * b], [-a, s1 * a, s2 * b]);
+      // 沿 Y 軸：X 面與 Z 面交界
+      pushQuad([s1 * b, -a, s2 * a], [s1 * b, a, s2 * a], [s1 * a, a, s2 * b], [s1 * a, -a, s2 * b]);
+      // 沿 Z 軸：X 面與 Y 面交界
+      pushQuad([s1 * b, s2 * a, -a], [s1 * b, s2 * a, a], [s1 * a, s2 * b, a], [s1 * a, s2 * b, -a]);
+    }
+  }
+  // 8 個角切面
+  for (const sx of [-1, 1] as const) {
+    for (const sy of [-1, 1] as const) {
+      for (const sz of [-1, 1] as const) {
+        pushTri([sx * b, sy * a, sz * a], [sx * a, sy * b, sz * a], [sx * a, sy * a, sz * b]);
+      }
+    }
+  }
+
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  geo.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
+  geo.computeVertexNormals();
+  cachedBeveledBrickGeo = geo;
   return geo;
 }

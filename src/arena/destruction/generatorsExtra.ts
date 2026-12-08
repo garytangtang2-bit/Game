@@ -1,8 +1,12 @@
-import { createSeededRng, pickBrickLook, toWorld } from './generators';
-import type { BannerSpec, BrickSpec, BuildingData, StaticBoxSpec, TowerWaterfallSpec } from './types';
+import {
+  buildCourseHeights, createSeededRng, normalToWorldXZ, pickMasonryLook, toWorld, type MasonryRole,
+} from './generators';
+import type {
+  ArchPartSpec, BannerSpec, BrickSpec, BuildingData, StaticBoxSpec, TowerWaterfallSpec,
+} from './types';
 
 /**
- * 城牆（含拱門與頂部城牆走道、雉堞、紅旗，約 260–340 塊磚）。
+ * 城牆生成器（含半圓石拱城門、雙扇重型木門、齒狀雉堞、扶壁、基石與轉角石）：
  * 局部座標：沿 X 軸延伸長度 length，厚度為 Z 軸。
  */
 export function generateWallWithArch(
@@ -20,98 +24,159 @@ export function generateWallWithArch(
   const bricks: BrickSpec[] = [];
   const colliders: StaticBoxSpec[] = [];
   const banners: BannerSpec[] = [];
+  const parts: ArchPartSpec[] = [];
 
-  const brickW = 0.88;
-  const brickH = 0.72;
-  const brickD = 0.72;
-  const cols = Math.round(length / brickW);
-  const layers = Math.round(height / brickH);
-  const archHalfW = 1.9;
-  const archH = 3.6;
+  const { heights, yCenters, totalH } = buildCourseHeights(height, 0.72, rand);
+  const layers = heights.length;
+  const archHalfW = 1.85;
+  const archSpringY = 1.95;
+  const archTopY = archSpringY + archHalfW;
 
-  const pushWallBrick = (
-    lx: number, ly: number, lz: number, layer: number, isTrim: boolean, scaleX = 1, scaleY = 1, scaleZ = 1,
+  const pushBrick = (
+    lx: number, ly: number, lz: number, sx: number, sy: number, sz: number,
+    layer: number, role: MasonryRole, lnx: number, lnz: number, localYaw = 0,
   ): void => {
-    const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx + (rand() - 0.5) * 0.06, ly, lz + (rand() - 0.5) * 0.06);
-    const mossBias = layer < 3 ? 0.34 : layer >= layers - 2 ? 0.38 : 0.10;
-    const look = pickBrickLook(rand, isTrim, mossBias);
+    const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx, ly, lz);
+    const [wnx, wnz] = normalToWorldXZ(yaw, lnx, lnz);
+    const look = pickMasonryLook(rand, role, layer, layers, wnx, wnz);
     bricks.push({
-      buildingId: id,
-      x: wx, y: wy, z: wz, yaw: yaw + (rand() - 0.5) * 0.06,
-      sx: brickW * scaleX * (0.88 + rand() * 0.22),
-      sy: brickH * scaleY * (0.90 + rand() * 0.16),
-      sz: brickD * scaleZ * (0.88 + rand() * 0.22),
-      material: look.material,
-      color: look.color,
-      layer,
+      buildingId: id, x: wx, y: wy, z: wz, yaw: yaw + localYaw + (rand() - 0.5) * 0.025,
+      sx, sy, sz, material: look.material, color: look.color, layer,
     });
   };
 
   for (let ly = 0; ly < layers; ly++) {
+    const ch = heights[ly]!;
+    const yPos = yCenters[ly]!;
+    const isPlinth = ly <= 1;
     const isTop = ly === layers - 1;
     const isWalk = ly === layers - 2;
-    const yPos = (ly + 0.5) * brickH;
-    const rowShift = (ly & 1) * (brickW * 0.45);
+    const zOff = isPlinth ? thickness * 0.36 : thickness * 0.34;
+    const brickD = isPlinth ? 0.86 : 0.72;
 
-    for (let ci = 0; ci < cols; ci++) {
-      const lx = (ci - (cols - 1) * 0.5) * brickW + rowShift * 0.5;
-      if (Math.abs(lx) < archHalfW && yPos < archH) {
-        const dy = Math.max(0, yPos - (archH - archHalfW));
-        if (Math.hypot(lx, dy) < archHalfW) continue;
+    // 左右牆端交錯轉角石（大少少、淺少少）
+    if (!isTop) {
+      const qLong = (ly & 1) === 0 ? 1.12 : 0.84;
+      for (const sideSign of [-1, 1]) {
+        const qx = sideSign * (length * 0.5 - qLong * 0.45);
+        pushBrick(qx, yPos, 0, qLong, ch * 1.02, thickness * 1.06, ly, 'quoin', sideSign, 0);
       }
+    }
+
+    // 沿牆長以錯縫隨機長度排砌（避開兩端轉角石與中央拱門洞）
+    const halfSpan = length * 0.5 - 0.96;
+    const shift = (ly & 1) * 0.42;
+    let xCur = -halfSpan + (isTop ? 0 : shift * 0.5);
+    let idx = 0;
+    while (xCur < halfSpan - 0.25) {
+      const w = isTop ? 0.92 : Math.min(0.68 + rand() * 0.52, halfSpan - xCur);
+      const lx = xCur + w * 0.5;
+      xCur += w;
+      idx++;
+
+      // 拱門開口剔除
+      if (Math.abs(lx) < archHalfW && yPos < archTopY) {
+        const dy = Math.max(0, yPos - archSpringY);
+        if (Math.hypot(lx, dy) < archHalfW - 0.05) continue;
+      }
+
       if (isTop) {
-        // 前側雉堞垛口與後側石欄杆矮柱（帶少許風化殘缺）
-        if ((ci & 1) === 0 && rand() > 0.14) {
-          pushWallBrick(lx, yPos, thickness * 0.38, ly, true, 0.92, 1.15, 0.72);
-          pushWallBrick(lx, yPos, -thickness * 0.38, ly, true, 0.92, 1.15, 0.72);
-        } else if (rand() > 0.25) {
-          // 垛口之間的矮石欄杆
-          pushWallBrick(lx, yPos - brickH * 0.28, thickness * 0.38, ly, true, 0.85, 0.48, 0.42);
-          pushWallBrick(lx, yPos - brickH * 0.28, -thickness * 0.38, ly, true, 0.85, 0.48, 0.42);
+        // 清晰齒狀雉堞垛口（偶數塊為高垛口＋壓頂石，奇數塊為低矮胸牆）
+        for (const zSign of [-1, 1]) {
+          const zPos = zSign * (thickness * 0.40);
+          if ((idx & 1) === 0) {
+            pushBrick(lx, yPos + ch * 0.08, zPos, w * 0.92, ch * 1.12, 0.54, ly, 'trim', 0, zSign);
+            pushBrick(lx, yPos + ch * 0.72, zPos, w * 1.02, 0.20, 0.64, ly, 'trim', 0, zSign);
+          } else {
+            pushBrick(lx, yPos - ch * 0.24, zPos, w * 0.94, ch * 0.46, 0.42, ly, 'trim', 0, zSign);
+          }
         }
       } else if (isWalk) {
-        // 城牆頂部石板走道與凸出簷口邊石
-        pushWallBrick(lx, yPos, -thickness * 0.38, ly, true, 1.0, 0.95, 0.95);
-        if (rand() > 0.06) pushWallBrick(lx, yPos, 0, ly, false);
-        pushWallBrick(lx, yPos, thickness * 0.38, ly, true, 1.0, 0.95, 0.95);
+        // 頂層突出簷口壓頂石＋中央走道石板
+        pushBrick(lx, yPos, thickness * 0.44, w * 0.99, ch * 0.96, 0.76, ly, 'trim', 0, 1);
+        pushBrick(lx, yPos, 0, w * 0.98, ch * 0.88, 0.78, ly, 'wall', 0, 0.3);
+        pushBrick(lx, yPos, -thickness * 0.44, w * 0.99, ch * 0.96, 0.76, ly, 'trim', 0, -1);
       } else {
-        if (ly >= layers - 3 && rand() < 0.06) continue;
-        pushWallBrick(lx, yPos, thickness * 0.32, ly, false);
-        pushWallBrick(lx, yPos, -thickness * 0.32, ly, false);
+        const nearGateJamb = Math.abs(Math.abs(lx) - archHalfW) < 0.72 && yPos < archSpringY + 0.3;
+        const role: MasonryRole = isPlinth ? 'plinth' : nearGateJamb ? 'quoin' : 'wall';
+        pushBrick(lx, yPos, zOff, w * 0.99, ch * (0.97 + rand() * 0.05), brickD, ly, role, 0, 1);
+        pushBrick(lx, yPos, -zOff, w * 0.99, ch * (0.97 + rand() * 0.05), brickD, ly, role, 0, -1);
       }
     }
   }
 
-  // 簡化靜態碰撞體：拱門左段、右段、上方過樑（保留拱門可通行）
+  // 半圓拱門立體拱券石環（9 塊楔形門框石，頂部鎖石略大）
+  const archLayer = Math.min(layers - 2, Math.floor(archTopY / 0.72));
+  for (let i = 0; i < 9; i++) {
+    const ang = Math.PI * (1 - (i + 0.5) / 9);
+    const isKey = i === 4;
+    const ax = Math.cos(ang) * (archHalfW + 0.14);
+    const ay = archSpringY + Math.sin(ang) * (archHalfW + 0.14);
+    for (const zSign of [-1, 1]) {
+      pushBrick(
+        ax, ay, zSign * (thickness * 0.40),
+        isKey ? 0.56 : 0.48, isKey ? 0.62 : 0.46, 0.62,
+        archLayer, 'quoin', 0, zSign,
+      );
+    }
+  }
+
+  // 牆腳斜坡扶壁（拱門兩側與牆尾外側，強化古堡穩重基座）
+  const butXs = [-length * 0.36, -archHalfW - 0.65, archHalfW + 0.65, length * 0.36];
+  const butMaxL = Math.min(3, layers - 3);
+  for (const bx of butXs) {
+    for (const zSign of [-1, 1]) {
+      for (let ly = 0; ly <= butMaxL; ly++) {
+        const t = ly / Math.max(1, butMaxL);
+        const depth = 0.76 * (1 - t * 0.62);
+        pushBrick(bx, yCenters[ly]!, zSign * (thickness * 0.5 + depth * 0.42), 0.96 - t * 0.24, heights[ly]!, depth + 0.34, ly, 'buttress', 0, zSign);
+      }
+    }
+  }
+
+  // 城門雙扇重型木門（橡木板紋＋橫鍛鐵條＋鐵釘，微向內半掩約 22°，可炸碎並隨門框倒塌）
+  const gateH = archSpringY + archHalfW * 0.78;
+  const leafW = archHalfW * 0.94;
+  for (const sideSign of [-1, 1]) {
+    const swing = sideSign * 0.38;
+    const pivotX = sideSign * (archHalfW - 0.08);
+    const gx = pivotX - sideSign * Math.cos(swing) * (leafW * 0.5);
+    const gz = -Math.sin(Math.abs(swing)) * (leafW * 0.5);
+    const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, gx, gateH * 0.5, gz);
+    parts.push({
+      buildingId: id, kind: 'woodGate', x: wx, y: wy, z: wz, yaw: yaw + swing,
+      sx: leafW, sy: gateH, sz: 0.24, color: 0xe6d6c2, supportLayer: 1,
+    });
+  }
+
+  // 簡化靜態碰撞盒：左右城牆段＋拱門上方過樑（保持拱門洞通行順暢）
   const sideLen = (length - archHalfW * 2) * 0.5;
   const sideOffset = archHalfW + sideLen * 0.5;
   for (const sign of [-1, 1]) {
-    const [sx, sy, sz] = toWorld(cx, baseY, cz, yaw, sign * sideOffset, height * 0.5, 0);
+    const [sx, sy, sz] = toWorld(cx, baseY, cz, yaw, sign * sideOffset, totalH * 0.5, 0);
     colliders.push({
       buildingId: id, x: sx, y: sy, z: sz,
-      hx: sideLen * 0.5, hy: height * 0.5, hz: thickness * 0.5,
+      hx: sideLen * 0.5, hy: totalH * 0.5, hz: thickness * 0.54,
       yaw, minLayer: 0, maxLayer: layers - 1,
     });
   }
-  const topH = Math.max(1.2, height - archH);
-  const [tx, ty, tz] = toWorld(cx, baseY, cz, yaw, 0, archH + topH * 0.5, 0);
+  const topH = Math.max(1.2, totalH - archTopY);
+  const [tx, ty, tz] = toWorld(cx, baseY, cz, yaw, 0, archTopY + topH * 0.5, 0);
   colliders.push({
     buildingId: id, x: tx, y: ty, z: tz,
-    hx: archHalfW, hy: topH * 0.5, hz: thickness * 0.5,
-    yaw, minLayer: Math.floor(archH / brickH), maxLayer: layers - 1,
+    hx: archHalfW, hy: topH * 0.5, hz: thickness * 0.54,
+    yaw, minLayer: archLayer, maxLayer: layers - 1,
   });
 
-  // 拱門兩側各掛一面紅色旗幡
   for (const sign of [-1, 1]) {
-    const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, sign * (archHalfW + 1.5), height * 0.72, thickness * 0.58);
+    const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, sign * (archHalfW + 1.5), totalH * 0.72, thickness * 0.62);
     banners.push({ buildingId: id, x: bx, y: by, z: bz, yaw, width: 1.05, height: 2.6 });
   }
-  return { id, name, bricks, colliders, banners, waterfalls: [] };
+  return { id, name, bricks, colliders, banners, waterfalls: [], parts };
 }
 
 /**
- * 石拱橋生成器：橋墩、拱券、橋面石板與矮護欄（約 220–280 塊磚）。
- * 局部座標：橋身沿 X 軸延伸 length，寬度沿 Z 軸。
+ * 石拱橋生成器：厚重橋墩基石與斜坡扶壁、高圓拱券石、錯縫橋面石板與雉堞石柱護欄。
  */
 export function generateStoneBridge(
   id: number,
@@ -134,84 +199,96 @@ export function generateStoneBridge(
   const brickD = 0.86;
   const cols = Math.round(length / brickW);
   const rows = Math.max(4, Math.round(width / brickD));
-  // 加寬並提高清晰圓拱跨度，令拱橋底部拱形一目了然（對照目標圖）
   const archSpan = length * 0.41;
   const archRise = Math.max(2.4, deckY - 0.55);
   const deckLayer = Math.round(deckY / brickH);
 
   const addBrick = (
-    lx: number, ly: number, lz: number, layer: number, isTrim: boolean, scaleY = 1, scaleZ = 1,
+    lx: number, ly: number, lz: number, sx: number, sy: number, sz: number,
+    layer: number, role: MasonryRole, lnx: number, lnz: number,
   ): void => {
-    const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx + (rand() - 0.5) * 0.05, ly, lz + (rand() - 0.5) * 0.05);
-    const mossBias = layer < 2 ? 0.38 : layer >= deckLayer ? 0.25 : 0.12;
-    const look = pickBrickLook(rand, isTrim, mossBias);
+    const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx, ly, lz);
+    const [wnx, wnz] = normalToWorldXZ(yaw, lnx, lnz);
+    const look = pickMasonryLook(rand, role, layer, deckLayer + 3, wnx, wnz);
     bricks.push({
-      buildingId: id, x: wx, y: wy, z: wz, yaw: yaw + (rand() - 0.5) * 0.05,
-      sx: brickW * (0.88 + rand() * 0.20),
-      sy: brickH * scaleY * (0.90 + rand() * 0.16),
-      sz: brickD * scaleZ * (0.88 + rand() * 0.20),
-      material: look.material, color: look.color, layer,
+      buildingId: id, x: wx, y: wy, z: wz, yaw: yaw + (rand() - 0.5) * 0.03,
+      sx, sy, sz, material: look.material, color: look.color, layer,
     });
   };
 
-  // 橋墩與明顯弧形拱腹（底部拱圈空透，讓下方雲海穿過拱洞可見）
+  // 橋墩與弧形拱腹（牆腳與拱下背光面自然集結青苔，拱內緣勾出淺亮拱券石）
   for (let ly = 0; ly < deckLayer; ly++) {
+    const ch = ly === 0 ? brickH * 1.18 : brickH * (0.90 + rand() * 0.16);
     const yPos = (ly + 0.5) * brickH;
+    const shift = (ly & 1) * (brickW * 0.38);
     for (let ci = 0; ci < cols; ci++) {
-      const lx = (ci - (cols - 1) * 0.5) * brickW;
+      const lx = (ci - (cols - 1) * 0.5) * brickW + shift * 0.4;
       const nx = lx / archSpan;
       const archCurve = Math.abs(nx) < 1 ? Math.sqrt(Math.max(0, 1 - nx * nx)) * archRise : 0;
       if (Math.abs(lx) < archSpan && yPos < archCurve) continue;
-      // 拱圈內緣以深一階拱券石勾出明顯拱形輪廓
       const isArchRim = Math.abs(lx) < archSpan && yPos < archCurve + brickH * 1.15;
-      for (const zSide of [-width * 0.4, width * 0.4]) {
-        addBrick(lx, yPos, zSide, ly, isArchRim, 1.0, isArchRim ? 1.12 : 0.96);
+      const isCorner = ci === 0 || ci === cols - 1;
+      const role: MasonryRole = ly === 0 ? 'plinth' : isArchRim || isCorner ? 'quoin' : 'wall';
+      for (const zSign of [-1, 1]) {
+        const zSide = zSign * width * 0.40;
+        addBrick(lx, yPos, zSide, brickW * (0.94 + rand() * 0.12), ch, isArchRim ? 0.98 : 0.84, ly, role, 0, zSign);
       }
     }
   }
 
-  // 橋面石板與兩側石欄杆＋每隔 3 格石欄墩
+  // 橋墩兩端斜坡扶壁（強化石拱橋厚實感）
+  for (const xSign of [-1, 1]) {
+    const px = xSign * (archSpan + 1.05);
+    for (const zSign of [-1, 1]) {
+      for (let ly = 0; ly < Math.min(3, deckLayer); ly++) {
+        const t = ly / 3;
+        addBrick(px, (ly + 0.5) * brickH, zSign * (width * 0.5 + 0.38 * (1 - t * 0.5)), 1.05 - t * 0.2, brickH * 1.05, 0.72 * (1 - t * 0.35), ly, 'buttress', 0, zSign);
+      }
+    }
+  }
+
+  // 橋面錯縫石板＋兩側護欄＋帶壓頂石柱
   for (let ci = 0; ci < cols; ci++) {
     const lx = (ci - (cols - 1) * 0.5) * brickW;
     for (let ri = 0; ri < rows; ri++) {
       const lz = (ri - (rows - 1) * 0.5) * brickD;
-      addBrick(lx, (deckLayer + 0.5) * brickH, lz, deckLayer, ri === 0 || ri === rows - 1);
+      const edge = ri === 0 || ri === rows - 1;
+      addBrick(lx, (deckLayer + 0.5) * brickH, lz, brickW * 0.98, brickH * 0.92, brickD * 0.98, deckLayer, edge ? 'trim' : 'wall', 0, ri === 0 ? -1 : 1);
     }
-    if (rand() > 0.10) {
-      // 矮石欄杆
-      addBrick(lx, (deckLayer + 1.25) * brickH, -width * 0.44, deckLayer + 1, true, 0.72, 0.45);
-      addBrick(lx, (deckLayer + 1.25) * brickH, width * 0.44, deckLayer + 1, true, 0.72, 0.45);
-      // 每隔 3 格立高石欄柱，呼應目標圖拱橋石墩與雉堞感
+    for (const zSign of [-1, 1]) {
+      const zPos = zSign * width * 0.45;
+      addBrick(lx, (deckLayer + 1.24) * brickH, zPos, brickW * 0.95, brickH * 0.68, 0.42, deckLayer + 1, 'trim', 0, zSign);
       if (ci % 3 === 0) {
-        addBrick(lx, (deckLayer + 2.0) * brickH, -width * 0.44, deckLayer + 2, true, 0.95, 0.62);
-        addBrick(lx, (deckLayer + 2.0) * brickH, width * 0.44, deckLayer + 2, true, 0.95, 0.62);
+        addBrick(lx, (deckLayer + 1.98) * brickH, zPos, 0.68, brickH * 0.94, 0.56, deckLayer + 2, 'quoin', 0, zSign);
+        addBrick(lx, (deckLayer + 2.52) * brickH, zPos, 0.80, 0.18, 0.68, deckLayer + 2, 'trim', 0, zSign);
       }
     }
   }
 
-  // 簡化碰撞：橋面一片 + 兩側橋墩
+  // 簡化靜態碰撞：橋面與左右橋墩
   const [dx, dy, dz] = toWorld(cx, baseY, cz, yaw, 0, (deckLayer + 0.5) * brickH, 0);
   colliders.push({
     buildingId: id, x: dx, y: dy, z: dz,
-    hx: length * 0.5, hy: brickH * 0.65, hz: width * 0.5,
-    yaw, minLayer: deckLayer, maxLayer: deckLayer + 1,
+    hx: length * 0.5, hy: brickH * 0.65, hz: width * 0.52, yaw, minLayer: deckLayer, maxLayer: deckLayer + 2,
   });
   const pierLen = (length - archSpan * 2) * 0.5;
   for (const sign of [-1, 1]) {
     const [px, py, pz] = toWorld(cx, baseY, cz, yaw, sign * (archSpan + pierLen * 0.5), deckY * 0.5, 0);
     colliders.push({
       buildingId: id, x: px, y: py, z: pz,
-      hx: pierLen * 0.5, hy: deckY * 0.5, hz: width * 0.5,
-      yaw, minLayer: 0, maxLayer: deckLayer - 1,
+      hx: pierLen * 0.5, hy: deckY * 0.5, hz: width * 0.52, yaw, minLayer: 0, maxLayer: deckLayer - 1,
     });
   }
-  const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, 0, deckY + 0.1, width * 0.52);
+  const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, 0, deckY + 0.1, width * 0.54);
   banners.push({ buildingId: id, x: bx, y: by, z: bz, yaw, width: 0.95, height: 2.2 });
-  return { id, name, bricks, colliders, banners, waterfalls: [] };
+  return { id, name, bricks, colliders, banners, waterfalls: [], parts: [] };
 }
 
 /**
- * 方形鐘樓生成器：似設定圖中央古堡主塔，有方形塔身、鐘室拱窗、雉堞頂、雙面紅旗與細瀑布（約 400–520 塊磚）。
+ * 方形鐘樓生成器：
+ * - 厚重基石與四角階梯狀扶壁、交錯淺色大塊轉角石（quoins）、錯縫多變砌石
+ * - 中層窄拱窗與鐘室四面大拱窗（真正凹入牆身、具窗框石＋窗台＋部分暖色發光）
+ * - 正面底層拱門嵌古堡木門、屋簷突出壓頂＋托架石、深石板藍八角錐尖頂＋鍛鐵尖刺
  */
 export function generateClockTower(
   id: number,
@@ -228,74 +305,172 @@ export function generateClockTower(
   const colliders: StaticBoxSpec[] = [];
   const banners: BannerSpec[] = [];
   const waterfalls: TowerWaterfallSpec[] = [];
+  const parts: ArchPartSpec[] = [];
 
-  const brickW = 0.88;
-  const brickH = 0.76;
+  const { heights, yCenters, totalH } = buildCourseHeights(height, 0.76, rand);
+  const layers = heights.length;
+  const half = width * 0.5;
   const brickD = 0.74;
-  const layers = Math.round(height / brickH);
-  const perSide = Math.max(5, Math.round(width / brickW));
-  const half = (perSide - 1) * brickW * 0.5;
+
+  const midWinMin = Math.max(5, Math.floor(layers * 0.36));
+  const midWinMax = midWinMin + 2;
+  const belfryMin = Math.max(midWinMax + 2, layers - 6);
+  const belfryMax = layers - 4;
+  const doorMaxL = Math.min(3, midWinMin - 2);
 
   const pushSide = (
-    lx: number, ly: number, lz: number, localYaw: number, layer: number, isTrim: boolean,
+    lx: number, ly: number, lz: number, sx: number, sy: number, sz: number,
+    localYaw: number, layer: number, role: MasonryRole, lnx: number, lnz: number,
   ): void => {
-    const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx + (rand() - 0.5) * 0.06, ly, lz + (rand() - 0.5) * 0.06);
-    const mossBias = layer < 4 ? 0.36 : layer >= layers - 2 ? 0.38 : 0.10;
-    const look = pickBrickLook(rand, isTrim, mossBias);
+    const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, lx, ly, lz);
+    const [wnx, wnz] = normalToWorldXZ(yaw, lnx, lnz);
+    const look = pickMasonryLook(rand, role, layer, layers, wnx, wnz);
     bricks.push({
-      buildingId: id, x: wx, y: wy, z: wz, yaw: yaw + localYaw + (rand() - 0.5) * 0.06,
-      sx: brickW * (0.88 + rand() * 0.22),
-      sy: brickH * (0.90 + rand() * 0.16),
-      sz: brickD * (0.88 + rand() * 0.22),
-      material: look.material, color: look.color, layer,
+      buildingId: id, x: wx, y: wy, z: wz, yaw: yaw + localYaw + (rand() - 0.5) * 0.025,
+      sx, sy, sz, material: look.material, color: look.color, layer,
     });
   };
 
   for (let ly = 0; ly < layers; ly++) {
+    const ch = heights[ly]!;
+    const yPos = yCenters[ly]!;
+    const isPlinth = ly <= 1;
     const isTop = ly === layers - 1;
     const isCornice = ly === layers - 2;
-    const isBelfry = ly >= layers - 7 && ly <= layers - 4;
-    const isDoor = ly <= 4;
-    const yPos = (ly + 0.5) * brickH;
-    const expand = isTop || isCornice ? 0.24 : 0;
+    const isCorbel = ly === layers - 3;
+    const expand = isPlinth ? 0.20 - ly * 0.08 : isTop || isCornice ? 0.30 : 0;
     const hEdge = half + expand;
 
-    for (let side = 0; side < 4; side++) {
-      const sYaw = side * (Math.PI * 0.5);
-      const cs = Math.cos(sYaw);
-      const sn = Math.sin(sYaw);
-      for (let i = 0; i < perSide - 1; i++) {
-        // 雉堞頂隔塊留空並帶廢墟殘缺；鐘室四面中央留大拱窗；正面底層留入口
-        const centerDist = Math.abs(i - (perSide - 2) * 0.5);
-        if (isTop && ((i & 1) === 1 || rand() < 0.18)) continue;
-        if (isCornice && rand() < 0.08) continue;
-        if (isBelfry && centerDist < 1.1) continue;
-        if (isDoor && side === 0 && centerDist < 1.0) continue;
+    // 四角交錯大型淺色轉角石（quoins，奇偶層長邊互換）
+    if (!isTop) {
+      const qA = (ly & 1) === 0 ? 1.16 : 0.88;
+      const qB = (ly & 1) === 0 ? 0.88 : 1.16;
+      for (const sxSign of [-1, 1]) {
+        for (const szSign of [-1, 1]) {
+          const qx = sxSign * (hEdge - qA * 0.36);
+          const qz = szSign * (hEdge - qB * 0.36);
+          pushSide(qx, yPos, qz, qA, ch * 1.01, qB, 0, ly, isPlinth ? 'plinth' : 'quoin', sxSign, szSign);
+        }
+      }
+    }
 
-        const along = -hEdge + (i + 0.5) * ((hEdge * 2) / (perSide - 1));
+    // 四面牆身以錯縫可變寬石塊排砌（避開轉角石與窗門洞）
+    for (let side = 0; side < 4; side++) {
+      const sYaw = side * Math.PI * 0.5;
+      const cs = Math.cos(sYaw), sn = Math.sin(sYaw);
+      const spanHalf = isTop ? hEdge - 0.15 : hEdge - 0.78;
+      const shift = (ly & 1) * 0.34;
+      let cur = -spanHalf + (isTop ? 0 : shift * 0.45);
+      let idx = 0;
+      while (cur < spanHalf - 0.22) {
+        const w = isTop ? 0.90 : Math.min(0.64 + rand() * 0.46, spanHalf - cur);
+        const along = cur + w * 0.5;
+        cur += w;
+        idx++;
+
+        if (isTop && (idx & 1) === 1) continue;
+        if (ly >= belfryMin && ly <= belfryMax && Math.abs(along) < 0.82) continue;
+        if (ly >= midWinMin && ly <= midWinMax && Math.abs(along) < 0.56) continue;
+        if (ly <= doorMaxL && side === 0 && Math.abs(along) < 0.88) continue;
+
         const lx = along * cs + hEdge * sn;
         const lz = -along * sn + hEdge * cs;
-        pushSide(lx, yPos, lz, sYaw, ly, isTop || isCornice);
+        const role: MasonryRole = isPlinth ? 'plinth' : isTop || isCornice ? 'trim' : 'wall';
+        const d = isPlinth ? brickD * 1.18 : isCornice ? brickD * 1.24 : brickD;
+        pushSide(lx, yPos, lz, w * 0.99, ch * (0.97 + rand() * 0.05), d, sYaw, ly, role, sn, cs);
+
+        // 屋簷壓頂下方托架石（corbel）
+        if (isCorbel && (idx & 1) === 0) {
+          const cx2 = along * cs + (half + 0.34) * sn;
+          const cz2 = -along * sn + (half + 0.34) * cs;
+          pushSide(cx2, yPos + ch * 0.15, cz2, 0.34, ch * 0.68, 0.54, sYaw, ly, 'trim', sn, cs);
+        }
       }
     }
   }
 
-  // 每 5 層一個簡化靜態碰撞盒
-  const stepL = 5;
-  for (let ly = 0; ly < layers; ly += stepL) {
-    const endL = Math.min(layers - 1, ly + stepL - 1);
-    const h = (endL - ly + 1) * brickH;
+  // 牆腳四角階梯狀斜坡扶壁（由底層向上收窄至第 5 層）
+  const butMaxL = Math.min(5, layers - 5);
+  for (const sxSign of [-1, 1]) {
+    for (const szSign of [-1, 1]) {
+      for (let ly = 0; ly <= butMaxL; ly++) {
+        const t = ly / Math.max(1, butMaxL);
+        const prot = 0.88 * (1 - t * 0.66);
+        const bx = sxSign * (half + 0.16 + prot * 0.45);
+        const bz = szSign * (half + 0.16 + prot * 0.45);
+        pushSide(bx, yCenters[ly]!, bz, 0.92 + prot * 0.6, heights[ly]!, 0.92 + prot * 0.6, Math.PI * 0.25, ly, 'buttress', sxSign, szSign);
+      }
+    }
+  }
+
+  // 四面凹入半圓拱窗（中層窄拱窗 + 鐘室大拱窗，部分窗面暖色發光）
+  const addWindowBand = (minL: number, maxL: number, winW: number, glowProb: number): void => {
+    const bot = yCenters[minL]! - heights[minL]! * 0.5;
+    const top = yCenters[maxL]! + heights[maxL]! * 0.5;
+    const winH = top - bot;
+    const winCy = (bot + top) * 0.5;
+    for (let side = 0; side < 4; side++) {
+      const sYaw = side * Math.PI * 0.5;
+      const sn = Math.sin(sYaw), cs = Math.cos(sYaw);
+      const [wx, wy, wz] = toWorld(cx, baseY, cz, yaw, (half + 0.04) * sn, winCy, (half + 0.04) * cs);
+      const wYaw = yaw + sYaw;
+      parts.push({
+        buildingId: id, kind: 'archFrame', x: wx, y: wy, z: wz, yaw: wYaw,
+        sx: winW, sy: winH, sz: 0.78, color: 0xdccdb8, supportLayer: minL,
+      });
+      const isGlow = rand() < glowProb;
+      parts.push({
+        buildingId: id, kind: isGlow ? 'windowGlow' : 'windowDark', x: wx, y: wy, z: wz, yaw: wYaw,
+        sx: winW, sy: winH, sz: 0.78, color: isGlow ? 0xffc66e : 0x202234, supportLayer: minL,
+      });
+    }
+  };
+  addWindowBand(midWinMin, midWinMax, 1.15, 0.45);
+  addWindowBand(belfryMin, belfryMax, 1.65, 0.65);
+
+  // 正面底層入口木門（雙扇厚重橡木門＋拱形門框石）
+  const doorTopY = yCenters[doorMaxL]! + heights[doorMaxL]! * 0.5;
+  const [dx0, dy0, dz0] = toWorld(cx, baseY, cz, yaw, 0, doorTopY * 0.5, half + 0.04);
+  parts.push({
+    buildingId: id, kind: 'archFrame', x: dx0, y: dy0, z: dz0, yaw,
+    sx: 1.88, sy: doorTopY, sz: 0.82, color: 0xdfd1bc, supportLayer: 0,
+  });
+  for (const sgn of [-1, 1]) {
+    const [gx, gy, gz] = toWorld(cx, baseY, cz, yaw, sgn * 0.42, doorTopY * 0.46, half - 0.14);
+    parts.push({
+      buildingId: id, kind: 'woodGate', x: gx, y: gy, z: gz, yaw: yaw + sgn * 0.08,
+      sx: 0.84, sy: doorTopY * 0.88, sz: 0.22, color: 0xe6d6c2, supportLayer: 0,
+    });
+  }
+
+  // 深石板藍八角錐尖頂＋鍛鐵尖刺（依附於屋簷層，支撐失效即成件傾翻掉落再撞碎）
+  const roofH = Math.max(5.2, width * 1.18);
+  const roofDiam = width * 1.38;
+  const roofCy = baseY + totalH - heights[layers - 1]! * 0.32 + roofH * 0.5;
+  parts.push({
+    buildingId: id, kind: 'roofOct', x: cx, y: roofCy, z: cz, yaw: yaw + Math.PI * 0.125,
+    sx: roofDiam, sy: roofH, sz: roofDiam, color: 0xdce4f4, supportLayer: layers - 2, isRoof: true,
+  });
+  parts.push({
+    buildingId: id, kind: 'roofFinial', x: cx, y: roofCy + roofH * 0.5 + 0.78, z: cz, yaw,
+    sx: 0.62, sy: 1.75, sz: 0.62, color: 0x3b4250, supportLayer: layers - 2, isRoof: true,
+  });
+
+  // 每 5 層建一個簡化靜態碰撞盒
+  for (let ly = 0; ly < layers; ly += 5) {
+    const endL = Math.min(layers - 1, ly + 4);
+    const bot = yCenters[ly]! - heights[ly]! * 0.5;
+    const top = yCenters[endL]! + heights[endL]! * 0.5;
     colliders.push({
-      buildingId: id, x: cx, y: baseY + ly * brickH + h * 0.5, z: cz,
-      hx: width * 0.5 + 0.2, hy: h * 0.5, hz: width * 0.5 + 0.2,
+      buildingId: id, x: cx, y: baseY + (bot + top) * 0.5, z: cz,
+      hx: half + 0.34, hy: (top - bot) * 0.5, hz: half + 0.34,
       yaw, minLayer: ly, maxLayer: endL,
     });
   }
 
-  // 正面紅旗與兩側細瀑布
-  const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, 0, height * 0.72, half + 0.55);
+  const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, 0, totalH * 0.68, half + 0.58);
   banners.push({ buildingId: id, x: bx, y: by, z: bz, yaw, width: 1.35, height: 3.6 });
-  const [fx, fy, fz] = toWorld(cx, baseY, cz, yaw, half + 0.45, height * 0.66, 0);
-  waterfalls.push({ buildingId: id, x: fx, y: fy, z: fz, yaw: yaw + Math.PI * 0.5, width: 1.25, height: height * 0.68 });
-  return { id, name, bricks, colliders, banners, waterfalls };
+  const [fx, fy, fz] = toWorld(cx, baseY, cz, yaw, half + 0.48, totalH * 0.62, 0);
+  waterfalls.push({ buildingId: id, x: fx, y: fy, z: fz, yaw: yaw + Math.PI * 0.5, width: 1.25, height: totalH * 0.64 });
+  return { id, name, bricks, colliders, banners, waterfalls, parts };
 }

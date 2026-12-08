@@ -1,12 +1,12 @@
 import type { GameBus } from './Events';
 
-/** 遊戲動作（與實體按鍵解耦，方便日後改鍵） */
+/** 遊戲動作（與實體按鍵解耦，禁用 Cmd／Ctrl 組合鍵與滑鼠中鍵） */
 export type Action =
   | 'moveForward' | 'moveBack' | 'moveLeft' | 'moveRight'
-  | 'dash' | 'jump' | 'light' | 'heavy'
-  | 'skill1' | 'skill2' | 'skill3' | 'skill4'
-  | 'weapon1' | 'weapon2' | 'weapon3' | 'weaponNext' | 'weaponPrev'
-  | 'lockOn' | 'pause';
+  | 'dash' | 'jump' | 'descend' | 'light' | 'heavy'
+  | 'skillPrev' | 'skillNext' | 'ultimate'
+  | 'slot1' | 'slot2' | 'slot3' | 'slot4' | 'slot5'
+  | 'pause';
 
 /** 鍵盤對應（KeyboardEvent.code，與鍵盤佈局無關） */
 const KEY_MAP: Readonly<Record<string, Action>> = {
@@ -16,10 +16,10 @@ const KEY_MAP: Readonly<Record<string, Action>> = {
   KeyD: 'moveRight', ArrowRight: 'moveRight',
   ShiftLeft: 'dash', ShiftRight: 'dash',
   Space: 'jump',
+  KeyC: 'descend',
   KeyJ: 'light', KeyK: 'heavy',
-  KeyQ: 'skill1', KeyE: 'skill2', KeyR: 'skill3', KeyF: 'skill4',
-  Digit1: 'weapon1', Digit2: 'weapon2', Digit3: 'weapon3',
-  Tab: 'lockOn',
+  KeyQ: 'skillPrev', KeyE: 'skillNext', KeyF: 'ultimate',
+  Digit1: 'slot1', Digit2: 'slot2', Digit3: 'slot3', Digit4: 'slot4', Digit5: 'slot5',
   KeyP: 'pause',
 };
 
@@ -58,12 +58,16 @@ export class Input {
   private wheelLockedUntil = 0;
   private locked = false;
   private enabled = false;
+  /** ?debug 下 Pointer Lock 不可用時的備援開關（允許在畫布上直接點按與滾輪） */
+  debugFallback = false;
   /** 外部提供的真實時間來源 */
   private now: () => number = () => performance.now() / 1000;
   /** 反引號（除錯面板）的回呼；與遊戲動作分開，暫停時也能用 */
   onDebugToggle: (() => void) | null = null;
   /** Esc / P 的回呼 */
   onPauseKey: (() => void) | null = null;
+  /** H 鍵操作提示切換回呼 */
+  onHelpToggle: (() => void) | null = null;
 
   constructor(private readonly target: HTMLElement, private readonly bus: GameBus) {
     window.addEventListener('keydown', this.handleKeyDown);
@@ -75,8 +79,8 @@ export class Input {
     document.addEventListener('mousemove', this.handleMouseMove);
     document.addEventListener('pointerdown', this.handlePointerDown);
     document.addEventListener('pointerup', this.handlePointerUp);
-    // 觸控板雙指按 = 右鍵；遊戲中不顯示右鍵選單
-    target.addEventListener('contextmenu', (e) => e.preventDefault());
+    // 觸控板雙指按 = 右鍵；遊戲畫布與鎖定狀態一律不彈出瀏覽器右鍵選單
+    target.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('wheel', this.handleWheel, { passive: true });
   }
 
@@ -109,11 +113,20 @@ export class Input {
    * Chrome 在 Esc 解鎖後約 1 秒內會拒絕再次鎖定，因此回傳是否成功，由 UI 提示玩家再點一次。
    */
   async requestPointerLock(): Promise<boolean> {
-    if (document.pointerLockElement === this.target) return true;
+    if (document.pointerLockElement === this.target) {
+      this.locked = true;
+      return true;
+    }
+    if (typeof this.target.requestPointerLock !== 'function') return false;
     try {
-      // Chrome 回傳 Promise；Safari 回傳 undefined
+      // Chrome／Firefox 回傳 Promise；Safari 回傳 undefined
       const r: unknown = this.target.requestPointerLock();
-      if (r instanceof Promise) await r;
+      if (r instanceof Promise) {
+        await r;
+        const ok = document.pointerLockElement === this.target;
+        if (ok) this.locked = true;
+        return ok;
+      }
       return true;
     } catch {
       return false;
@@ -174,14 +187,22 @@ export class Input {
   }
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
-    // macOS：按著 Cmd 時其他鍵不會送出 keyup，必須清空狀態避免「卡鍵」
-    if (e.metaKey || e.code === 'MetaLeft' || e.code === 'MetaRight') {
-      this.releaseAll();
+    // 禁用任何 Cmd 或 Ctrl 組合鍵：避免與瀏覽器／系統快捷鍵衝突並防 macOS 卡鍵
+    if (
+      e.metaKey || e.ctrlKey
+      || e.code === 'MetaLeft' || e.code === 'MetaRight'
+      || e.code === 'ControlLeft' || e.code === 'ControlRight'
+    ) {
+      if (e.metaKey || e.code === 'MetaLeft' || e.code === 'MetaRight') this.releaseAll();
       return;
     }
     if (PREVENT_DEFAULT.has(e.code)) e.preventDefault();
     if (e.code === 'Backquote') {
       if (!e.repeat) this.onDebugToggle?.();
+      return;
+    }
+    if (e.code === 'KeyH') {
+      if (!e.repeat && this.enabled) this.onHelpToggle?.();
       return;
     }
     if (e.code === 'Escape' || e.code === 'KeyP') {
@@ -233,14 +254,20 @@ export class Input {
     this.lookY += clamp(e.movementY);
   };
 
+  private readonly handleContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
+
   private buttonAction(e: PointerEvent): Action | null {
-    if (e.button === 0) return e.ctrlKey ? 'heavy' : 'light'; // macOS 上 Ctrl+單擊 = 右鍵
+    // 左鍵普攻、右鍵（含 Mac 觸控板雙指點按 button === 2）施放技能；不使用中鍵與 Ctrl 組合鍵
+    if (e.button === 0) return 'light';
     if (e.button === 2) return 'heavy';
-    return null; // 不使用中鍵
+    return null;
   }
 
   private readonly handlePointerDown = (e: PointerEvent): void => {
-    if (!this.locked) return;
+    const canFire = this.locked || (this.debugFallback && e.target === this.target);
+    if (!canFire) return;
     const a = this.buttonAction(e);
     if (!a || !this.enabled) return;
     this.down.add(a);
@@ -248,20 +275,19 @@ export class Input {
   };
 
   private readonly handlePointerUp = (e: PointerEvent): void => {
-    if (e.button === 0) {
-      this.down.delete('light');
-      this.down.delete('heavy');
-    } else if (e.button === 2) this.down.delete('heavy');
+    if (e.button === 0) this.down.delete('light');
+    else if (e.button === 2) this.down.delete('heavy');
   };
 
   /**
-   * 滾輪切換武器（防抖）：
+   * 滾輪切換技能（防抖）：
    * 觸控板慣性會在手指離開後仍持續送出滾輪事件。
-   * 觸發一次後進入鎖定，直到「連續 WHEEL_QUIET_MS 毫秒沒有任何滾輪事件」才解鎖，
-   * 因此一次滑動只會切換一把武器。
+   * 觸發一次後進入鎖定，直到連續 WHEEL_QUIET_MS 毫秒沒有任何滾輪事件才解鎖，
+   * 因此一次滑動只會切換一個技能。
    */
   private readonly handleWheel = (e: WheelEvent): void => {
-    if (!this.locked || !this.enabled) return;
+    const canWheel = this.locked || (this.debugFallback && e.target === this.target);
+    if (!canWheel || !this.enabled) return;
     const t = performance.now();
     if (t < this.wheelLockedUntil) {
       this.wheelLockedUntil = t + WHEEL_QUIET_MS;
@@ -271,7 +297,7 @@ export class Input {
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
     this.wheelAccum += dy;
     if (Math.abs(this.wheelAccum) >= WHEEL_THRESHOLD) {
-      this.push(this.wheelAccum > 0 ? 'weaponNext' : 'weaponPrev');
+      this.push(this.wheelAccum > 0 ? 'skillNext' : 'skillPrev');
       this.wheelAccum = 0;
       this.wheelLockedUntil = t + WHEEL_QUIET_MS;
     }
@@ -287,6 +313,7 @@ export class Input {
     document.removeEventListener('mousemove', this.handleMouseMove);
     document.removeEventListener('pointerdown', this.handlePointerDown);
     document.removeEventListener('pointerup', this.handlePointerUp);
+    this.target.removeEventListener('contextmenu', this.handleContextMenu);
     window.removeEventListener('wheel', this.handleWheel);
   }
 }

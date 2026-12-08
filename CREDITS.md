@@ -130,3 +130,10 @@
 - 青石板路面（`public/assets/tex/paving_*.ktx2`）：`tools/assets/build-paving.mjs` 以程序生成錯縫石板、接縫苔蘚與積水，石材顆粒取自上列 Poly Haven `granite_tile`（CC0）單塊石板內部。
 - 招牌與布料圖集（`public/assets/tex/signs_*.ktx2`、`cloth_albedo.ktx2`）：`tools/assets/build-signs.mjs` 依 `src/data/signage.json` 以程序生成木紋、漆面龜裂、金箔剝落、石材、布紋、藍印花布等質感，文字以上列 OFL 字型書寫。店號、對聯均為虛構或傳統吉祥語，不指涉任何真實商號。
 - T1 魔法格鬥原型（浮空島競技場、遠景浮空島、建築位置佔位、程序化夕陽天空、雙層 FBM 雲海、Q 版兜帽法師佔位模型）：全由 `src/arena/*` 與 `src/gameplay/player/MageAvatar.ts` 以程序幾何與 GLSL Shader 即時生成，不使用外部素材。
+
+## 00GameDevs 特效（MIT）
+
+- 來源：https://00gamedevs.com（Copyright (c) 2026 00GameDevs (@00vchannel)，MIT License；依賴 three.js，MIT）。2026-12-08 經使用者批准下載，每個檔案均以官方目錄的 SHA-256 核對。
+- `src/vfx/lib/legacyRuntime.js`：由 58 個特效檔逐字相同的共用 runtime 抽出，內容未改；`src/vfx/lib/presets/*.js` 為各特效的設定部分，改為 import 共用 runtime。
+- `src/vfx/lib/standalone/*.js`：獨立 runtime 的特效，原檔照搬。
+- 每個檔案頂部保留原授權文字。完整原始檔（141 個，含物件與 shader）只作開發參考，存於 `assets-src/vfx-ref/`，不隨遊戲發佈。

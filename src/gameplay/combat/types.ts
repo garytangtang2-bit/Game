@@ -12,6 +12,8 @@ export interface DamageEvent {
   readonly attackerId: FighterId;
   readonly amount: number;
   readonly kind: CombatSkillKind;
+  /** 是否為左鍵普通攻擊（用以區分 UiState.onHit 的 'basic' 與 'skill'） */
+  readonly isBasic?: boolean;
   readonly hitPos: Vector3;
   readonly knockback: Vector3;
   readonly slowSec: number;

@@ -45,11 +45,13 @@ export class ArenaLevel {
 
   applyQuality(level: QualityLevel): void {
     this.terrain.applyQuality(level);
+    this.cloudSea.applyQuality(level);
   }
 
   applyTuning(tuning: ArenaTuning, sunDir: Vector3): void {
     this.cloudSea.applyTuning(tuning.clouds);
     this.cloudSea.setSunDirection(sunDir);
+    this.cloudSea.setFogColor(tuning.fog.color);
     this.terrain.setAtmosphere(sunDir, tuning.fog.color, tuning.fog.density);
   }
 

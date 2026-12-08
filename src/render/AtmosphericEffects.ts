@@ -32,13 +32,14 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth,
   }
   raySum /= 3.6;
 
-  // 大範圍暖粉金太陽光暈＋穿過古堡塔樓縫隙的體積光束
+  // 大範圍暖粉金太陽光暈＋穿過古堡塔樓縫隙的體積光束（加入微抖動避免平滑光暈出現色帶）
   float halo = exp(-dist * 2.4) * 0.45 + exp(-dist * 7.5) * 0.65;
   float radialFade = exp(-dist * 1.65);
   vec3 shafts = uColor * raySum * radialFade * 0.95;
   vec3 bloomHalo = mix(uHaloColor, uColor, exp(-dist * 4.0)) * halo * (0.42 + 0.58 * raySum);
+  float dither = (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) * (0.75 / 255.0);
   vec3 added = (shafts + bloomHalo) * uIntensity * uSunVis;
-  outputColor = vec4(inputColor.rgb + added, inputColor.a);
+  outputColor = vec4(max(inputColor.rgb + added + dither, vec3(0.0)), inputColor.a);
 }
 `;
 

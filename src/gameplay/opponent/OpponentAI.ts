@@ -104,11 +104,11 @@ export class OpponentAI {
         this.dodgeCheckTimer = Math.max(0.12, this.aiTuning.reactionTime);
         const chance = Math.min(0.92, this.aiTuning.dodgeChance + (lowHp ? 0.1 : 0));
         if (Math.random() < chance) {
-          // 朝垂直於來襲技能方向（範圍技則朝遠離爆心方向）衝刺，同時避開懸崖並維持 12–20 m 內
+          // 朝垂直於來襲技能方向（範圍技則朝遠離爆心方向）衝刺，同時避開懸崖並維持至少 2.5 秒閃避間隔
           const side = this.pickSafeDodgeDir(selfPos, playerPos, threat);
           this.dashDir.copy(side);
           wantDash = true;
-          this.dodgeCooldownGuard = 0.75;
+          this.dodgeCooldownGuard = 2.5;
           this.state = 'dodge';
         }
       }
@@ -119,11 +119,12 @@ export class OpponentAI {
     const maxDist = lowHp ? 16 : 20;
     this.moveDir.set(0, 0, 0);
     if (dist > maxDist) {
-      // 超出 20 m 時以高權重直接逼近，超過 22 m 且衝刺就緒則立即前衝縮距
+      // 超出 20 m 時以高權重直接逼近，超過 22 m 且閃避冷卻就緒才前衝縮距
       this.moveDir.addScaledVector(this.toPlayer, 0.94).addScaledVector(this.perp, 0.28);
-      if (!wantDash && dist > 22 && dashReady && !this.rayBlocked(selfPos, this.toPlayer, 3.6)) {
+      if (!wantDash && dist > 22 && dashReady && this.dodgeCooldownGuard <= 0 && !this.rayBlocked(selfPos, this.toPlayer, 3.6)) {
         this.dashDir.copy(this.toPlayer);
         wantDash = true;
+        this.dodgeCooldownGuard = 2.5;
         this.state = 'approach';
       } else if (!wantDash) {
         this.state = 'approach';

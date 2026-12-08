@@ -1,0 +1,186 @@
+import type { ElementId } from '../skills/types';
+import { ELEMENT_META, ELEMENT_ORDER } from '../skills/types';
+
+/** 準星指向目標類型 */
+export type AimTargetKind = 'none' | 'enemy' | 'building' | 'terrain';
+
+/** Pointer Lock 狀態（debug-fallback 為 ?debug 無 Pointer Lock 時之免暫停模式） */
+export type PointerLockState = 'locked' | 'unlocked' | 'debug-fallback';
+
+/** 命中事件類型：普通攻擊或技能 */
+export type UiHitKind = 'basic' | 'skill';
+
+/** 螢幕座標（CSS 像素，原點為視窗左上角） */
+export interface ScreenPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** 命中事件監聽函式簽名（供 hit marker 與傷害數字訂閱） */
+export type UiHitListener = (
+  kind: UiHitKind,
+  damage: number,
+  isEnemy: boolean,
+  screenPos: ScreenPoint,
+) => void;
+
+/** 單一技能格唯讀狀態 */
+export interface UiSkillSlotState {
+  readonly index: number;
+  readonly keyLabel: string;
+  readonly element: ElementId;
+  readonly name: string;
+  readonly elementName: string;
+  readonly color: string;
+  readonly glowColor: string;
+  readonly cooldownRemaining: number;
+  readonly cooldownTotal: number;
+  readonly energyCost: number;
+  readonly available: boolean;
+}
+
+/** 供 UI 層唯讀讀取的完整 HUD／操控狀態快照 */
+export interface ReadonlyUiState {
+  readonly aimTarget: AimTargetKind;
+  readonly aimDistance: number;
+  readonly selectedSkillIndex: number;
+  readonly selectedElement: ElementId;
+  readonly elementColor: string;
+  readonly basicAttackElement: ElementId;
+  readonly basicAttackFiring: boolean;
+  /** 普攻準星擴散權重（0..1，每次出手升至 1 並於 0.2 秒內衰減歸零） */
+  readonly basicAttackSpread: number;
+  readonly skills: readonly UiSkillSlotState[];
+  readonly energy: number;
+  readonly energyMax: number;
+  readonly ultCharge: number;
+  readonly ultReady: boolean;
+  readonly isFlying: boolean;
+  readonly isBoosting: boolean;
+  readonly isDashing: boolean;
+  readonly altitude: number;
+  readonly pointerLockState: PointerLockState;
+  readonly helpVisible: boolean;
+  readonly playerHp: number;
+  readonly playerMaxHp: number;
+  readonly opponentHp: number;
+  readonly opponentMaxHp: number;
+  onHit(listener: UiHitListener): () => void;
+}
+
+interface MutableSkillSlot {
+  index: number;
+  keyLabel: string;
+  element: ElementId;
+  name: string;
+  elementName: string;
+  color: string;
+  glowColor: string;
+  cooldownRemaining: number;
+  cooldownTotal: number;
+  energyCost: number;
+  available: boolean;
+}
+
+/**
+ * UI 唯讀狀態容器與命中事件匯流排：
+ * - 由遊戲邏輯層（Game / SkillManager / PlayerController）每幀同步欄位；
+ * - UI 層（Hud、準星、技能列、暫停與說明層）只透過 ReadonlyUiState 介面讀取或訂閱 onHit。
+ */
+export class UiState implements ReadonlyUiState {
+  aimTarget: AimTargetKind = 'none';
+  aimDistance = 400;
+  selectedSkillIndex = 0;
+  selectedElement: ElementId = 'fire';
+  elementColor: string = ELEMENT_META.fire.color;
+  basicAttackElement: ElementId = 'fire';
+  basicAttackFiring = false;
+  basicAttackSpread = 0;
+  energy = 100;
+  energyMax = 100;
+  ultCharge = 0;
+  ultReady = false;
+  isFlying = false;
+  isBoosting = false;
+  isDashing = false;
+  altitude = 0;
+  pointerLockState: PointerLockState = 'unlocked';
+  helpVisible = false;
+  playerHp = 4200;
+  playerMaxHp = 4200;
+  opponentHp = 4200;
+  opponentMaxHp = 4200;
+
+  private readonly _skills: MutableSkillSlot[];
+  private readonly hitListeners = new Set<UiHitListener>();
+
+  constructor() {
+    this._skills = ELEMENT_ORDER.map((element, index) => {
+      const m = ELEMENT_META[element];
+      return {
+        index,
+        keyLabel: String(index + 1),
+        element,
+        name: m.skillName,
+        elementName: m.name,
+        color: m.color,
+        glowColor: m.glowColor,
+        cooldownRemaining: 0,
+        cooldownTotal: 1,
+        energyCost: 30,
+        available: true,
+      };
+    });
+  }
+
+  get skills(): readonly UiSkillSlotState[] {
+    return this._skills;
+  }
+
+  /** 訂閱命中事件，回傳取消訂閱函式 */
+  onHit(listener: UiHitListener): () => void {
+    this.hitListeners.add(listener);
+    return () => {
+      this.hitListeners.delete(listener);
+    };
+  }
+
+  /** 由遊戲層在普攻或技能命中敵人／建築時派發命中事件 */
+  emitHit(kind: UiHitKind, damage: number, isEnemy: boolean, screenPos: ScreenPoint): void {
+    for (const listener of this.hitListeners) {
+      listener(kind, damage, isEnemy, screenPos);
+    }
+  }
+
+  /** 切換 H 鍵說明層顯示狀態 */
+  toggleHelp(): boolean {
+    this.helpVisible = !this.helpVisible;
+    return this.helpVisible;
+  }
+
+  /** 內部批次更新 5 個技能格的冷卻、能耗與可用狀態（避免每幀配置新陣列） */
+  updateSkillSlot(
+    index: number,
+    cooldownRemaining: number,
+    cooldownTotal: number,
+    energyCost: number,
+    currentEnergy: number,
+  ): void {
+    const slot = this._skills[index];
+    if (!slot) return;
+    slot.cooldownRemaining = Math.max(0, cooldownRemaining);
+    slot.cooldownTotal = Math.max(0.01, cooldownTotal);
+    slot.energyCost = energyCost;
+    slot.available = slot.cooldownRemaining <= 0.001 && currentEnergy >= energyCost;
+  }
+
+  /** 更新所選技能索引，同步所選元素、元素顏色與普攻元素 */
+  setSelectedSkill(index: number): void {
+    const clamped = ((index % ELEMENT_ORDER.length) + ELEMENT_ORDER.length) % ELEMENT_ORDER.length;
+    const elem = ELEMENT_ORDER[clamped]!;
+    this.selectedSkillIndex = clamped;
+    this.selectedElement = elem;
+    this.elementColor = ELEMENT_META[elem].color;
+    this.basicAttackElement = elem;
+  }
+}

@@ -136,19 +136,13 @@ export class MeteorFallSkill implements SkillEffect {
     const inst = this.pool[this.cursor]!;
     this.cursor = (this.cursor + 1) % MAX_ACTIVE;
 
-    const range = Math.max(10, ctx.tuning.earthRange);
-    this.tmpCastDir.set(ctx.aim.point.x - ctx.casterPos.x, 0, ctx.aim.point.z - ctx.casterPos.z);
-    let dist = this.tmpCastDir.length();
-    if (dist < 4.5) {
-      this.tmpCastDir.copy(ctx.aim.flatDirection);
-      dist = Math.min(range, 15);
-    } else {
-      this.tmpCastDir.divideScalar(dist);
-      dist = Math.min(range, dist);
-    }
-    const tx = ctx.casterPos.x + this.tmpCastDir.x * dist;
-    const tz = ctx.casterPos.z + this.tmpCastDir.z * dist;
-    const ty = sampleIslandHeight(tx, tz);
+    // 取消距離限制：隕石直接落在準星命中點，任何距離都可施放
+    const tx = ctx.aim.point.x;
+    const tz = ctx.aim.point.z;
+    const ty = ctx.aim.hit ? ctx.aim.point.y : sampleIslandHeight(tx, tz);
+    this.tmpCastDir.set(tx - ctx.casterPos.x, 0, tz - ctx.casterPos.z);
+    if (this.tmpCastDir.lengthSq() < 0.25) this.tmpCastDir.copy(ctx.aim.flatDirection);
+    else this.tmpCastDir.normalize();
 
     inst.active = true;
     inst.impacted = false;
@@ -351,6 +345,7 @@ export class MeteorFallSkill implements SkillEffect {
     }
 
     // 暖色全畫面閃光壓至 ≤0.4（0.18 秒內消退）＋克制 Bloom 疊加，保留清晰火球與暗煙對比
+    if (broken > 0) ctx.onWorldHit?.(hit, true);
     ctx.onScreenFlash?.(0.36, 'earth');
     ctx.onSlowMo?.(0.3, 0.28);
     ctx.onImpact(broken, 0.86, 0.34);

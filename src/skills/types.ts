@@ -3,6 +3,8 @@ import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
 import type { SkillTuning } from '../arena/tuning';
 import type { CastKind } from '../gameplay/character/AnimConfig';
 import type { CombatTarget, DamageEvent, FighterId, SkillHazard } from '../gameplay/combat/types';
+import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import type { AimTargetKind } from '../ui/UiState';
 
 /** 五大元素（T3 先開放火與冰，其餘保留作 T5 擴充） */
 export type ElementId = 'fire' | 'ice' | 'lightning' | 'wind' | 'earth';
@@ -46,14 +48,16 @@ export const ELEMENT_META: Readonly<Record<ElementId, ElementMeta>> = {
 
 export interface AimResult {
   readonly point: Vector3;
+  /** 命中表面法線（未命中時為 (0, 1, 0)） */
+  readonly normal: Vector3;
   readonly direction: Vector3;
   readonly flatDirection: Vector3;
   readonly hit: boolean;
   readonly distance: number;
-  /** 是否已透過瞄準輔助鎖定至敵方目標 */
+  /** 準星命中目標分類（無吸附，純回饋） */
+  readonly targetKind: AimTargetKind;
+  /** 準星是否指住敵人（僅供準星變紅，不再吸附落點） */
   readonly locked?: boolean;
-  /** 鎖定目標 ID */
-  readonly lockedTargetId?: FighterId;
 }
 
 /** 施法生效時交給各技能實例的共用上下文 */
@@ -63,11 +67,14 @@ export interface SkillCastContext {
   readonly casterPos: Vector3;
   readonly handPos: Vector3;
   readonly aim: AimResult;
+  readonly physics?: PhysicsWorld;
   readonly destruction: DestructionSystem;
   readonly tuning: SkillTuning;
   readonly targets: readonly CombatTarget[];
   readonly onImpact: (bricksBroken: number, trauma: number, bloomBoost: number) => void;
   readonly onDamage: (ev: DamageEvent) => void;
+  /** 技能命中建築／世界表面時回報（供 hit marker 顯示建築受擊回饋） */
+  readonly onWorldHit?: (hitPos: Vector3, isBuilding: boolean) => void;
   readonly onSkyDarken?: (durationSec: number) => void;
   readonly onScreenFlash?: (intensity: number, kind: 'lightning' | 'earth' | 'ultimate') => void;
   readonly onSlowMo?: (durationSec: number, scale?: number) => void;
@@ -98,7 +105,10 @@ export interface SkillsHudSnapshot {
   readonly energyMax: number;
   readonly left: HandHudState;
   readonly right: HandHudState;
+  readonly selectedIndex: number;
+  readonly selectedElement: ElementId;
+  readonly aimTarget: AimTargetKind;
   readonly aimHit: boolean;
-  /** 準星是否處於瞄準輔助鎖定狀態（HUD 轉紅加鎖定框） */
+  /** 準星是否指住敵人（純變紅回饋，無瞄準吸附） */
   readonly aimLocked: boolean;
 }
