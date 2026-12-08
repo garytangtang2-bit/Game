@@ -653,6 +653,95 @@ def gauze_weights(gauze_res, shape, body: bpy.types.Object, bw: Weights,
 
 # ───────────────────────── 彈簧骨設定（給遊戲） ─────────────────────────
 
+def _resample(C: np.ndarray, n: int) -> np.ndarray:
+    """沿弧長均勻取 n 點"""
+    d = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+    s = np.linspace(0.0, d[-1], n)
+    return np.column_stack([np.interp(s, d, C[:, k]) for k in range(3)])
+
+
+def _make_chain_bones(arm: bpy.types.Object, chains: dict[str, dict]) -> None:
+    """按 chains[name]['joints'] 喺骨架加鏈骨（name_01、name_02…），寫返 chains[name]['bones']"""
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode='EDIT')
+    eb = arm.data.edit_bones
+    for name, c in chains.items():
+        J = c['joints']
+        names = []
+        parent = eb[c['parent']]
+        for i in range(len(J) - 1):
+            b = eb.new(f'{name}_{i + 1:02d}')
+            b.head = Vector(J[i])
+            b.tail = Vector(J[i + 1])
+            b.roll = 0.0
+            b.parent = parent
+            b.use_connect = i > 0
+            parent = b
+            names.append(b.name)
+        c['bones'] = names
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+
+def add_pibo_chains(arm: bpy.types.Object, meta: dict) -> dict[str, dict]:
+    """
+    披帛彈簧鏈（R4c-2）：
+      - 左右垂落段各 6 節（pibo_l / pibo_r，父骨 upperarm），由繞臂出口垂到尾尖；
+      - 背後 U 字段左右半邊各 3 節（pibo_bu_l / pibo_bu_r，父骨 spine_03），由臂後端垂到 U 底中線。
+        U 字唔做成一條由右臂穿到左臂嘅鏈（彈簧鏈只可以一端固定），所以由兩端各自垂落，喺 U 底會合。
+    """
+    seg = meta['segments']
+    chains: dict[str, dict] = {}
+    for side, key in (('r', 'right_hang'), ('l', 'left_hang')):
+        C = np.asarray(seg[key]['centerline'], dtype=np.float64)
+        if C[0, 2] < C[-1, 2]:
+            C = C[::-1]
+        chains[f'pibo_{side}'] = {'joints': _resample(C, 7), 'parent': f'upperarm_{side}', 'side': side}
+    B = np.asarray(seg['back_u']['centerline'], dtype=np.float64)
+    k = int(np.argmin(B[:, 2]))
+    halves = {'r': B[:k + 1], 'l': B[k:][::-1]} if B[0, 0] < 0 else {'l': B[:k + 1], 'r': B[k:][::-1]}
+    for side, H in halves.items():
+        chains[f'pibo_bu_{side}'] = {'joints': _resample(H, 4), 'parent': 'spine_03', 'side': side}
+    _make_chain_bones(arm, chains)
+    return chains
+
+
+def pibo_weights(obj: bpy.types.Object, meta: dict, chains: dict[str, dict],
+                 body: bpy.types.Object, bw: Weights) -> Weights:
+    """
+    披帛權重：繞臂段 = 身體權重轉移（上臂為主，跟手）；垂落段 = 垂落鏈；
+    背後 U 字段 = 左右半鏈（按 U 底中線分邊），近臂後兩端 30% 弧長平滑混返身體權重，接位唔會扯裂。
+    """
+    P = np.array([v.co for v in obj.data.vertices], dtype=np.float64)
+    nc = int(meta['n_cols'])
+    W_body = transfer(P, body, bw)
+    W: Weights = [dict(w) for w in W_body]
+    seg = meta['segments']
+    for side, key in (('r', 'right_hang'), ('l', 'left_hang')):
+        r0, r1 = seg[key]['vert_rows']
+        c = chains[f'pibo_{side}']
+        for i in range(r0 * nc, r1 * nc):
+            W[i] = chain_weights(P[i], c['joints'], c['bones'])
+    r0, r1 = seg['back_u']['vert_rows']
+    for i in range(r0 * nc, r1 * nc):
+        p = P[i]
+        side = 'l' if p[0] > 0 else 'r'
+        c = chains[f'pibo_bu_{side}']
+        J = c['joints']
+        wc = chain_weights(p, J, c['bones'])
+        # 弧長位置：0 = 臂後端，1 = U 底
+        L = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(J, axis=0), axis=1))]
+        best = (1e9, 0.0)
+        for k in range(len(J) - 1):
+            ab = J[k + 1] - J[k]
+            t = float(np.clip((p - J[k]) @ ab / (ab @ ab), 0, 1))
+            d = float(np.linalg.norm(p - (J[k] + t * ab)))
+            if d < best[0]:
+                best = (d, (L[k] + t * (L[k + 1] - L[k])) / L[-1])
+        t_body = 1.0 - float(kit.smoothstep(0.0, 0.30, best[1]))
+        W[i] = mix(wc, W_body[i], t_body)
+    return W
+
+
 def _collider_point(bones: dict[str, bpy.types.Bone], name: str, offset: list[float] | None) -> np.ndarray:
     """求膠囊端點在骨架靜止姿勢的世界座標（支援骨局部偏移，如 Head→頭頂）"""
     b = bones[name]
@@ -678,6 +767,15 @@ def spring_config(chains: dict[str, dict], arm: bpy.types.Object) -> dict:
             side = name[-1]
             out_chains.append({'bones': c['bones'], 'stiffness': 0.40, 'drag': 0.38, 'gravity': 0.55, 'radius': 0.035,
                                'colliders': ['spine', 'pelvis', f'thigh_{side}', f'upperarm_{side}']})
+        elif name.startswith('pibo_bu'):
+            # 披帛背後 U 字半鏈：輕紗，比後髮挺少少、唔好向前擺入頭髮（碰撞體包住上下背）
+            out_chains.append({'bones': c['bones'], 'stiffness': 0.50, 'drag': 0.45, 'gravity': 0.40, 'radius': 0.025,
+                               'colliders': ['upper_back', 'lower_back', 'pelvis']})
+        elif name.startswith('pibo'):
+            # 披帛垂落段：輕飄、重力大，碰撞體擋住盆骨同同側大小腿，唔掃入內裙
+            side = name[-1]
+            out_chains.append({'bones': c['bones'], 'stiffness': 0.32, 'drag': 0.40, 'gravity': 0.60, 'radius': 0.03,
+                               'colliders': ['pelvis', f'thigh_{side}', f'calf_{side}']})
         elif name.startswith('hair_back'):
             # 後髮：比袖更柔順流暢，重力與阻尼適中，跑步／翻滾時自然飄動且不穿背與肩
             # 使用獨立的 upper_back / lower_back 碰撞體，包住外紗與腰封厚度，確保彈簧不會將頭髮拉入衣服

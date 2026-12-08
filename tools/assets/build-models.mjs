@@ -184,7 +184,7 @@ async function buildBlenderModel(mdl, io) {
  * （gltf-transform 對蒙皮網格會把量化縮放寫進反綁定矩陣，蒙皮結果不變）。
  */
 /** 由執行期彈簧骨驅動的骨頭名稱 */
-const SPRING_BONE = /^(skirt|gauze|sleeve|hair)_/;
+const SPRING_BONE = /^(skirt|gauze|sleeve|hair|pibo)_/;
 
 async function buildCharacter(name, io) {
   const dir = join(BLENDER, name);

@@ -435,13 +435,83 @@
     "shoulder_l",
     "shoulder_r"
    ]
+  },
+  {
+   "bones": [
+    "pibo_r_01",
+    "pibo_r_02",
+    "pibo_r_03",
+    "pibo_r_04",
+    "pibo_r_05",
+    "pibo_r_06"
+   ],
+   "stiffness": 0.32,
+   "drag": 0.4,
+   "gravity": 0.6,
+   "radius": 0.03,
+   "colliders": [
+    "pelvis",
+    "thigh_r",
+    "calf_r"
+   ]
+  },
+  {
+   "bones": [
+    "pibo_l_01",
+    "pibo_l_02",
+    "pibo_l_03",
+    "pibo_l_04",
+    "pibo_l_05",
+    "pibo_l_06"
+   ],
+   "stiffness": 0.32,
+   "drag": 0.4,
+   "gravity": 0.6,
+   "radius": 0.03,
+   "colliders": [
+    "pelvis",
+    "thigh_l",
+    "calf_l"
+   ]
+  },
+  {
+   "bones": [
+    "pibo_bu_r_01",
+    "pibo_bu_r_02",
+    "pibo_bu_r_03"
+   ],
+   "stiffness": 0.5,
+   "drag": 0.45,
+   "gravity": 0.4,
+   "radius": 0.025,
+   "colliders": [
+    "upper_back",
+    "lower_back",
+    "pelvis"
+   ]
+  },
+  {
+   "bones": [
+    "pibo_bu_l_01",
+    "pibo_bu_l_02",
+    "pibo_bu_l_03"
+   ],
+   "stiffness": 0.5,
+   "drag": 0.45,
+   "gravity": 0.4,
+   "radius": 0.025,
+   "colliders": [
+    "upper_back",
+    "lower_back",
+    "pelvis"
+   ]
   }
  ],
  "colliders": {
   "pelvis": {
    "from": "pelvis",
    "to": "spine_01",
-   "radius": 0.16
+   "radius": 0.1293
   },
   "spine": {
    "from": "spine_02",
@@ -488,7 +558,7 @@
    ],
    "toOffset": [
     0.0,
-    0.1381,
+    0.12,
     0.0
    ],
    "radius": 0.095
@@ -496,7 +566,7 @@
   "neck": {
    "from": "neck_01",
    "to": "Head",
-   "radius": 0.0628
+   "radius": 0.0538
   },
   "upper_back": {
    "from": "spine_03",
@@ -507,11 +577,11 @@
     0.012
    ],
    "toOffset": [
-    -0.0,
-    0.0703,
-    0.008
+    0.0,
+    0.0702,
+    0.0081
    ],
-   "radius": 0.0986
+   "radius": 0.0999
   },
   "lower_back": {
    "from": "pelvis",
@@ -526,22 +596,22 @@
     0.0003,
     0.012
    ],
-   "radius": 0.1171
+   "radius": 0.1154
   },
   "shoulder_l": {
    "from": "clavicle_l",
    "to": "upperarm_l",
-   "radius": 0.0812
+   "radius": 0.0838
   },
   "shoulder_r": {
    "from": "clavicle_r",
    "to": "upperarm_r",
-   "radius": 0.0812
+   "radius": 0.0831
   }
  },
  "locomotion": {
-  "walk": 0.917,
-  "run": 5.432,
-  "sprint": 8.154
+  "walk": 0.925,
+  "run": 5.465,
+  "sprint": 8.386
  }
 }

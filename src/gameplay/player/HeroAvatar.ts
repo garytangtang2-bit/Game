@@ -237,6 +237,16 @@ function tuneMaterial(
     mesh.receiveShadow = true;
     mesh.renderOrder = 1;
     gauzePatch(m);
+  } else if (m.name === 'Pibo') {
+    // 披帛（淡青綠半透明紗帶）：同外紗一樣唔寫深度、雙面、薄紗 Fresnel；排喺外紗之後畫，蓋住外紗同後髮
+    m.transparent = true;
+    m.depthWrite = false;
+    m.side = DoubleSide;
+    m.alphaTest = 0.01;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    mesh.renderOrder = 2;
+    gauzePatch(m);
   } else if (m.name === 'Skin') skinPatch(m);
   else if (m.name === 'Hair') {
     // 髮片主 pass：以 alphaTest + depthWrite 繪製核心不透明區域，徹底杜絕多層髮片排序閃爍
@@ -324,6 +334,9 @@ function tuneMaterial(
     m.depthWrite = false;
     m.alphaTest = 0.02;
     m.side = DoubleSide;
+    // 睫毛卡近乎側對鏡頭，菲涅耳反射會令深色睫毛變成一圈白邊：改全啞、唔收環境反射
+    m.roughness = 1;
+    m.envMapIntensity = 0;
     mesh.castShadow = false;
     mesh.renderOrder = 3;
   } else if (m.name === 'Eye') {

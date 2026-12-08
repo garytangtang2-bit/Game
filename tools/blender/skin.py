@@ -49,7 +49,7 @@ HEMO = np.array([0.04, 0.95, 0.78])  # 血色吸收（吃掉綠、藍 → 偏紅
 MELA = np.array([0.55, 0.80, 1.15])  # 黑色素吸收（整體變暗、偏黃）
 HAIR = lin((24, 18, 16))             # 髮色（頭皮、髮際）
 BROW = lin((34, 22, 16))             # 眉毛：暖深棕黑
-BROW_POWDER = lin((70, 48, 36))      # 眉粉：柔暖深棕
+BROW_POWDER = lin((54, 38, 30))      # 眉粉：柔暖深棕（設定圖眉色深，遊戲距離要讀到眉形）
 LINER = lin((18, 12, 12))            # 眼線：細緻深墨棕
 SHADOW_TINT = np.array([0.97, 0.70, 0.68])   # 桃花眼影（乘色）
 BLUSH_TINT = np.array([1.0, 0.56, 0.58])     # 腮紅：玫瑰粉柔乘色（細節清單第 019 項約 #E49A93，唔係杏色）
@@ -296,7 +296,7 @@ def brow_curve(e: EyeMarks) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     P1 = (Pp - (1 - tp) ** 2 * P0 - tp ** 2 * P2) / (2 * tp * (1 - tp))
     C = (1 - t)[:, None] ** 2 * P0 + 2 * ((1 - t) * t)[:, None] * P1 + (t ** 2)[:, None] * P2
     # 半寬：眉頭漸進柔收避免硬塊感，中段自然飽滿、眉尾收細成尖
-    half = 0.00028 + 0.00224 * (1 - t ** 1.55) ** 0.85 * smoothstep(-0.04, 0.26, t)
+    half = 0.00034 + 0.00262 * (1 - t ** 1.55) ** 0.85 * smoothstep(-0.04, 0.26, t)
     return t, C, half
 
 
@@ -339,21 +339,22 @@ def paint_brows(cv_hair: Canvas, cv_powder: Canvas, marks: dict[str, EyeMarks], 
 
 
 def paint_liner(cv: Canvas, cv_low: Canvas, marks: dict[str, EyeMarks]) -> None:
-    """細緻上眼線貼緊睫根：內眼角 0.45 mm → 外側 1.40 mm，眼尾順勢微揚收尖；下眼線只畫外側 40%、極淡"""
+    """上眼線貼緊睫根：內眼角 0.8 mm → 外側 2.2 mm（設定圖上睫線濃黑清晰，遊戲距離都要睇到），眼尾微揚 12° 收尖 4.5 mm；
+    下眼線只畫外側 40%、極淡"""
     for side, sign in (('l', 1.0), ('r', -1.0)):
         e = marks[side]
         U = e.upper
         t = np.linspace(0, 1, len(U))
-        w = 0.00045 + 0.00095 * t ** 1.15
+        w = 0.0008 + 0.0014 * t ** 1.1
         tang = np.gradient(U, axis=0)
         tang /= np.linalg.norm(tang, axis=1, keepdims=True)
         nrm = np.stack([-tang[:, 1], tang[:, 0]], -1)
         top = U + nrm * w[:, None]
-        bot = U - nrm * 0.00035
-        # 眼尾：沿上緣末端切線微微上揚 8°，長 3.2 mm，收成細尖（呼應眼尾微挑）
+        bot = U - nrm * 0.0005
+        # 眼尾：沿上緣末端切線微微上揚 12°，長 4.5 mm，收成細尖（呼應設定圖眼尾微挑）
         d = tang[-1]
-        a = math.atan2(d[1], d[0]) + math.radians(8)
-        tip = U[-1] + 0.0032 * np.array([math.cos(a), math.sin(a)])
+        a = math.atan2(d[1], d[0]) + math.radians(12)
+        tip = U[-1] + 0.0045 * np.array([math.cos(a), math.sin(a)])
         poly = np.vstack([bot, [tip], top[::-1]])
         cv.draw.polygon([cv.px(sign * s, z) for s, z in poly], fill=255)
         L = e.lower

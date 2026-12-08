@@ -1475,8 +1475,9 @@ def build_hairpin(m: HeadMetrics) -> bpy.types.Object:
     """
     建立橫穿高髻的白玉簪：
       - 沿 X 軸水平穿過高髻中下部，兩端各略露出約 3.4 cm（總長 ~17.2 cm）
-      - 一端（+x 側，正面觀左側／背面觀右側）雕琢五瓣白玉梅花＋玉珠＋雙小葉飾；
-      - 另一端（-x 側）車出精緻白玉環珠與柔美收尖簪尾。
+      - 梅花端在角色右側（-x，正面觀畫面左／背面觀畫面右，與設定圖三視圖一致）：五瓣白玉梅花＋玉珠＋雙小葉飾；
+      - 另一端（+x 側）車出精緻白玉環珠與柔美收尖簪尾。
+      （以下先在 +x 建模，最後整支沿 x 鏡像到正確一側）
     """
     pin_y = float(m.bun_base[1] + 0.008)
     pin_z = float(m.bun_base[2] + (m.bun_top_z - m.bun_base[2]) * 0.44)
@@ -1527,6 +1528,11 @@ def build_hairpin(m: HeadMetrics) -> bpy.types.Object:
         _add_ellipsoid(bm, leaf_c, (0.0054, 0.0020, 0.0025), rot_mat=rot, segs=8, rings=4)
 
     _add_ellipsoid(bm, np.array([-0.062, pin_y, pin_z]), (0.0033, 0.0033, 0.0033), segs=10, rings=5)
+
+    # 設定圖正面梅花在畫面左（角色右，-x）：整支沿 x 鏡像，鏡像會反轉繞序，故同時反轉面向
+    for v in bm.verts:
+        v.co.x = -v.co.x
+    bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
 
     me = bpy.data.meshes.new('Hairpin')
     bm.to_mesh(me)

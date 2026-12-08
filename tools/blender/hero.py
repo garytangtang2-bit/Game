@@ -35,6 +35,7 @@ import gauze  # noqa: E402
 import hair  # noqa: E402
 import kit  # noqa: E402
 import mhdata  # noqa: E402
+import pibo  # noqa: E402
 import rigging  # noqa: E402
 import skin  # noqa: E402
 import skirt  # noqa: E402
@@ -52,11 +53,16 @@ STATURE = 1.63  # 目標身高（公尺）
 # 臉部：飽滿柔潤鵝蛋小臉、順滑無凹影面頰、細巧微圓鼻、精緻小嘴清晰唇峰合嘴內收（第三輪微調）。
 # (目標, 權重)；含 {s} 者左右各套一次。
 FACE: list[tuple[str, float]] = [
-    ('head/head-oval', 0.62), ('head/head-invertedtriangular', 0.10),
-    ('head/head-scale-horiz-decr', 0.14),
-    ('chin/chin-triangle', 0.10), ('chin/chin-width-decr', 0.48), ('chin/chin-bones-decr', 0.46),
-    ('chin/chin-height-decr', 0.45),
-    ('cheek/{s}-cheek-bones-decr', 0.18), ('cheek/{s}-cheek-volume-incr', 0.22),
+    # 頭部比例：設定圖係細頭（髮頂→下巴約 17 cm、鼻尖高度臉輪廓闊約 10 cm）。以下權重由 dev/face_fit.py
+    # 擬合設定圖正面五官高度（眼 1.539、鼻尖 1.513、唇 1.490、下巴 1.459）、瞳距 53.6 mm、
+    # 耳前臉輪廓剪影闊（z 1.513／1.497／1.480／1.466 = 99.6／93／86／66 mm）同耳闊得出；下顎再由 round_jaw 補圓
+    ('head/head-oval', 0.62), ('head/head-round', 0.19),
+    ('head/head-scale-vert-decr', 0.93), ('head/head-scale-horiz-decr', 1.29), ('head/head-scale-depth-decr', 0.92),
+    ('eyes/{s}-eye-trans-out', 0.85),
+    ('chin/chin-triangle', 0.09), ('chin/chin-width-decr', 0.10), ('chin/chin-bones-decr', 0.20),
+    ('chin/chin-height-decr', 0.26),
+    ('cheek/{s}-cheek-bones-decr', 0.39), ('cheek/{s}-cheek-volume-incr', 0.22),
+    ('ears/{s}-ear-wing-decr', 0.575), ('ears/{s}-ear-scale-decr', 0.95),
     ('nose/nose-scale-horiz-decr', 0.46), ('nose/nose-scale-vert-decr', 0.24), ('nose/nose-scale-depth-incr', 0.50),
     ('nose/nose-greek-incr', 0.10), ('nose/nose-point-up', 0.04), ('nose/nose-volume-decr', 0.26),
     ('nose/nose-hump-decr', 0.20), ('nose/nose-point-width-incr', 0.20), ('nose/nose-flaring-decr', 0.44),
@@ -68,8 +74,11 @@ FACE: list[tuple[str, float]] = [
     ('mouth/mouth-trans-backward', 0.52), ('mouth/mouth-scale-depth-decr', 0.40),
     ('mouth/mouth-cupidsbow-incr', 0.65), ('mouth/mouth-angles-up', 0.20),
     ('eyebrows/eyebrows-trans-down', 0.38), ('eyebrows/eyebrows-angle-up', 0.22),
-    ('neck/neck-scale-horiz-decr', 0.2), ('neck/measure-neck-height-incr', 0.25),
+    ('neck/neck-scale-horiz-decr', 0.45), ('neck/measure-neck-height-incr', 0.62),
 ]
+# 放大眼區嘅影響半徑跟頭部橫向縮放（head-scale-horiz-decr 1.29 ≈ 0.763 倍）一齊收細，唔會拉到臉頰
+# 眼裂橫向再拉長（sx 1.25、sz 1.08）：正面投影量得眼裂 24×11.6 mm（設定圖約 26.5×12）；再大會受眼球直徑限制
+EYE_REGION = dict(r_core=0.0126, r_outer=0.0275, sx=1.25, sz=1.08)
 
 # 眼形細修：修長杏眼（上眼瞼微壓遮住虹膜頂約 15%、下眼瞼平順無眼袋、外眼角略上揚，移除內眥摺避免分叉痕）。
 # 只動眼周頂點、碰不到外袍，所以不計入外袍模擬的快取鍵（改這裡不必重跑布料）。
@@ -217,13 +226,14 @@ def enlarge_eyes(base: mhdata.BaseMesh, vb: np.ndarray, body_v: np.ndarray,
         vb[lash_v] += disp_l
 
 
-def soften_nose_tip(vb: np.ndarray, body_v: np.ndarray) -> None:
+def soften_nose_tip(vb: np.ndarray, body_v: np.ndarray, eye_z: float) -> None:
     """
     柔化側面鼻尖：MakeHuman 鼻樑拉高後鼻尖最前頂點易呈尖三角，
     將最前尖端微收 1.4 mm、同時把鼻尖上下 4 mm 處微推飽滿 0.7 mm，令側面鼻尖圓潤細巧。
     """
     P = vb[body_v]
-    roi = (P[:, 2] > 1.46) & (P[:, 2] < 1.52) & (np.abs(P[:, 0]) < 0.025)
+    # 搜尋範圍跟眼高（鼻尖約喺眼下 2.6–3.5 cm），頭部比例改咗都搵得啱
+    roi = (P[:, 2] > eye_z - 0.065) & (P[:, 2] < eye_z - 0.005) & (np.abs(P[:, 0]) < 0.025)
     if not roi.any():
         return
     idx_roi = np.nonzero(roi)[0]
@@ -234,6 +244,32 @@ def soften_nose_tip(vb: np.ndarray, body_v: np.ndarray) -> None:
     apex = np.exp(-((d / 0.0042) ** 2))
     shoulder = np.exp(-(((np.abs(rel[:, 2]) - 0.0042) / 0.0028) ** 2)) * np.exp(-((rel[:, 0] / 0.0065) ** 2)) * np.exp(-((np.clip(rel[:, 1], 0, None) / 0.008) ** 2))
     vb[body_v, 1] += 0.0011 * apex - 0.0009 * shoulder
+
+
+def round_jaw(vb: np.ndarray, body_v: np.ndarray, eye_z: float, eye_y: float, amp: float = 0.0040) -> None:
+    """
+    下顎圓潤：設定圖下半臉係圓潤鵝蛋形（唇下約 1 cm 臉闊 86 mm、下巴上 0.7 cm 約 66 mm），
+    MakeHuman 縮細頭之後下顎收得太尖（77／60 mm），而且冇只闊下顎唔闊顴骨嘅目標。
+    做法：喺唇同下巴之間嘅高度帶（中心 = 眼下 6.3 cm，上收 8 mm、下收 12 mm 高斯），
+    只推「接近該高度臉輪廓」嘅頂點（|x| / 半闊 0.35→0.85 平滑過渡）向外，最多每邊 amp；
+    嘴唇、下巴尖（|x| 細）唔郁；耳前後漸收（眼球中心後 5→8 cm）。
+    """
+    P = vb[body_v]
+    zc = eye_z - 0.063
+    dz = P[:, 2] - zc
+    f = np.exp(-0.5 * (dz / np.where(dz < 0, 0.012, 0.008)) ** 2)
+    fy = 1.0 - np.clip((P[:, 1] - (eye_y + 0.05)) / 0.03, 0.0, 1.0)
+    band = (f > 0.02) & (fy > 0.0)
+    if not band.any():
+        return
+    # 每 1.5 mm 高度一格，量前半臉嘅半闊
+    zb = np.floor(P[band, 2] / 0.0015).astype(np.int64)
+    ax = np.abs(P[band, 0])
+    hw = {int(k): float(ax[zb == k].max()) for k in np.unique(zb)}
+    h = np.array([hw[int(k)] for k in zb])
+    g = kit.smoothstep(0.35, 0.85, ax / np.maximum(h, 1e-4))
+    idx = body_v[np.nonzero(band)[0]]
+    vb[idx, 0] += amp * f[band] * fy[band] * g * np.sign(P[band, 0])
 
 
 # ───────────────────────── 身體 ─────────────────────────
@@ -259,8 +295,10 @@ def build_body() -> tuple[bpy.types.Object, bpy.types.Object, dict]:
     vb, targets = shape((lo + hi) / 2)
     vb[:, 2] -= vb[body_v, 2].min()  # 腳底 = 0
     close_lips(base, vb, body_v)
-    enlarge_eyes(base, vb, body_v)
-    soften_nose_tip(vb, body_v)
+    enlarge_eyes(base, vb, body_v, **EYE_REGION)
+    ec = np.mean([vb[base.group_verts(f'helper-{s}-eye')].mean(0) for s in ('l', 'r')], axis=0)
+    soften_nose_tip(vb, body_v, float(ec[2]))
+    round_jaw(vb, body_v, float(ec[2]), float(ec[1]))
     print(f'  變形目標 {len(targets)} 個；height 參數 {(lo + hi) / 2:.3f}；身高 {vb[body_v, 2].max():.3f} m')
 
     # 網格（只取 body 群組；頂點重新編號）
@@ -786,7 +824,9 @@ def face_textures(body: bpy.types.Object, arm: bpy.types.Object, info: dict, eye
                   occluders: list[bpy.types.Object], outfit_key: str) -> tuple[dict[str, Path], dict[str, Path], Path]:
     """皮膚（含妝容）、眼球、睫毛貼圖；快取鍵 = 身形 + 新衣物（AO）+ skin.py／eyes.py 原始碼"""
     src = (inspect.getsource(skin) + inspect.getsource(eyemod) + inspect.getsource(close_lips)
-           + inspect.getsource(enlarge_eyes) + inspect.getsource(soften_nose_tip) + repr(EYE_SHAPE))
+           + inspect.getsource(enlarge_eyes) + inspect.getsource(soften_nose_tip) + repr(EYE_SHAPE)
+           # 眉、眼線位置由臉部幾何（頭部比例、眼區放大、下顎）決定，改咗都要重畫
+           + repr(FACE) + repr(EYE_REGION) + inspect.getsource(round_jaw))
     key = hashlib.sha1((outfit_key + src).encode()).hexdigest()[:12]
     d = OUT / 'tex' / f'face_{key}'
     sk = {k: d / f'skin_{k}.png' for k in ('albedo', 'normal', 'arm')}
@@ -1135,7 +1175,14 @@ def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
     push_hair_outside_clothing(hair_objs, [gz, trim, inner_skirt], gz, shape)
     hair_chains = rigging.add_hair_chains(arm, hair_objs)
     rigging.apply_hair_weights(hair_objs, hair_chains)
-    all_chains = {**outfit_chains, **hair_chains}
+    # R4c-2：披帛（pibo.py）喺頭髮推出衣物之後先建，背後 U 字以最終後髮表面為準；繞臂段跟上臂、垂落段同 U 字用彈簧鏈
+    pibo_obj, pibo_meta = pibo.build_pibo(body, arm, [body, inner_skirt, gz, trim], hair=[hair_objs['hair']],
+                                          build_tex=False)
+    pibo_chains = rigging.add_pibo_chains(arm, pibo_meta)
+    rigging.apply(pibo_obj, rigging.pibo_weights(pibo_obj, pibo_meta, pibo_chains, body, bw))
+    rigging.bind(pibo_obj, arm)
+    print(f"  披帛：{pibo_meta['tri_count']} 三角形；鏈骨 {sum(len(c['bones']) for c in pibo_chains.values())} 根")
+    all_chains = {**outfit_chains, **hair_chains, **pibo_chains}
 
     # cull_body：只用不透明衣物作遮擋物（外紗半透明不可遮擋；頭、頸、手臂、手一律保留）
     n = cull_body(body, [inner_skirt, trim, boots])
@@ -1151,6 +1198,8 @@ def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
     textured_material(inner_skirt, 'InnerSkirt', inner_tex, sheen=0.25, double_sided=True, alpha=False)
     textured_material(gz, 'Gauze', gauze_tex, sheen=0.15, double_sided=True, alpha=True)
     textured_material(boots, 'Boots', boots_tex, sheen=0.12, double_sided=False, alpha=False)
+    pibo_tex, _pibo_key = pibo.pibo_textures()
+    textured_material(pibo_obj, 'Pibo', pibo_tex, sheen=0.3, double_sided=True, alpha=True)
     atlas = accents.build_atlas()
     textured_material(trim, 'HeroTrim', {k: atlas['paths'][k] for k in ('albedo', 'normal', 'arm')},
                       sheen=0.2, double_sided=True)
@@ -1170,7 +1219,7 @@ def assemble() -> tuple[bpy.types.Object, list[bpy.types.Object], dict]:
     material(hair_objs['hairpin'], 'Hairpin', rough=0.20, double_sided=False)
     material(hair_objs['ribbon'], 'HairRibbon', rough=0.42, sheen=0.25, double_sided=True,
              sheen_tint=(0.85, 0.24, 0.16, 1.0))
-    return arm, [body, *eyes, lashes, *garments, *hair_list], rigging.spring_config(all_chains, arm)
+    return arm, [body, *eyes, lashes, *garments, pibo_obj, *hair_list], rigging.spring_config(all_chains, arm)
 
 
 def main() -> None:
