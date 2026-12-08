@@ -23,7 +23,8 @@ import { LAYER_DETAIL, LAYER_PROP } from './render/Layers';
 import { disposeLoaders } from './render/Loaders';
 import { QUALITY_LABELS } from './render/Quality';
 import { RenderPipeline } from './render/RenderPipeline';
-import { SkillManager } from './skills/SkillManager';
+import { bindChargeDebugGui, getChargeDuration } from './skills/ChargeTuning';
+import { SkillManager, type CastChargeKind, type DebugChargeResult } from './skills/SkillManager';
 import type { ElementId } from './skills/types';
 import { DamageNumbers } from './ui/DamageNumbers';
 import { DebugPanel } from './ui/DebugPanel';
@@ -275,6 +276,7 @@ export class Game {
     this.skills.prepareWarmup(this.camera.camera);
     this.pipeline.setImpactFrameSubjects([this.avatar.root, this.opponent.root]);
     await this.vfx.prewarm(this.pipeline.renderer, this.camera.camera, this.scene);
+    this.skills.prewarmCharge(this.pipeline.renderer, this.camera.camera, this.scene);
     this.pipeline.prewarmImpactFrame();
 
     const r = this.pipeline.renderer;
@@ -590,6 +592,7 @@ export class Game {
     this.level.applyQuality(this.settings.quality);
     this.level.applyTuning(this.tuning, this.atmosphere.sunDiscDirection);
     this.vfx.applyQuality(this.settings.quality);
+    this.skills.applyQuality(this.settings.quality);
     this.bus.emit('quality:applied', { level: this.settings.quality });
   }
 
@@ -624,7 +627,21 @@ export class Game {
       }
       for (let i = 0; i < steps; i++) {
         this.camera.getLookDirection(this.tmpCamLook);
+        // 蓄力期間允許以 40% 移速走動並允許飛行（不改動 PlayerController 檔案）
+        const charging = this.skills.isCharging;
+        const savedRun = this.tuning.move.runSpeed;
+        const savedDash = this.tuning.move.dashSpeed;
+        if (charging) {
+          const mul = this.skills.chargeMoveSpeedMul;
+          this.tuning.move.runSpeed = savedRun * mul;
+          this.tuning.move.dashSpeed = savedDash * mul;
+          if (this.player.isFlying) this.player.applySlow(FIXED_DT * 1.5);
+        }
         this.player.fixedUpdate(FIXED_DT, this.input, this.camera.forwardYaw, this.tmpCamLook);
+        if (charging) {
+          this.tuning.move.runSpeed = savedRun;
+          this.tuning.move.dashSpeed = savedDash;
+        }
         this.opponent.fixedUpdate(FIXED_DT);
         this.physics.step();
         this.resolveFighterSeparation();
@@ -815,6 +832,7 @@ export class Game {
       onCameraChange: () => this.applyCameraTuning(),
     });
     bindOpponentDebugGui(panel.gui, this.opponent.pace, this.tuning.ai);
+    bindChargeDebugGui(panel.gui, this.skills.chargeTuning, (k) => { this.debugCharge(k); });
   }
 
   enterBench(): void {
@@ -938,8 +956,9 @@ export class Game {
 
     const { fired, element, aim } = this.skills.castSelectedSkill(true);
     this.syncHud();
-    const watchSec = element === 'earth' ? 2.6 : element === 'fire' ? 2.4
-      : element === 'wind' ? 2.2 : element === 'lightning' ? 2.1 : 1.8;
+    const chargeSec = getChargeDuration(this.skills.chargeTuning, element);
+    const watchSec = chargeSec + (element === 'earth' ? 2.6 : element === 'fire' ? 2.4
+      : element === 'wind' ? 2.2 : element === 'lightning' ? 2.1 : 1.8);
     return new Promise<DebugFireResult>((resolve) => {
       this.skillDemoWatch = {
         skill: element, mode: 'skill', element, aimTarget: aim.targetKind,
@@ -990,8 +1009,9 @@ export class Game {
     if (skill === 'ultimate') this.ultCharge = 0;
     this.syncHud();
 
-    const watchSec = skill === 'ultimate' ? 3.9 : skill === 'earth' ? 2.6
-      : skill === 'fire' ? 2.4 : skill === 'wind' ? 2.2 : skill === 'lightning' ? 2.1 : 1.8;
+    const chargeSec = getChargeDuration(this.skills.chargeTuning, skill);
+    const watchSec = chargeSec + (skill === 'ultimate' ? 3.9 : skill === 'earth' ? 2.6
+      : skill === 'fire' ? 2.4 : skill === 'wind' ? 2.2 : skill === 'lightning' ? 2.1 : 1.8);
     return new Promise<SkillDemoResult>((resolve) => {
       this.skillDemoWatch = {
         skill, mode: 'demo', element: skill, aimTarget: aim.targetKind,
@@ -1276,6 +1296,24 @@ export class Game {
       progressMode: meta.category === 'indicator' ? 'auto' : undefined,
       groundY,
     });
+  }
+
+  /**
+   * 除錯蓄力預覽（?debug 下呼叫 window.__game.debugCharge(kind)）：
+   * 原地完整播放指定法術的蓄力法陣、元素特效與釋放閃光，但不發射彈體與傷害。
+   */
+  debugCharge(kind: CastChargeKind = 'ultimate'): DebugChargeResult | null {
+    if (!this.debugMode) {
+      console.warn('[debugCharge] 請在網址加上 ?debug 後再使用 debugCharge');
+      return null;
+    }
+    this.ensureDebugPlaying(true);
+    const res = this.skills.debugCharge(kind);
+    console.log(
+      `[debugCharge] kind=${res.kind} | duration=${res.durationSec}s | drawCalls=${res.drawCalls} | telegraph=${res.hasTargetTelegraph}`,
+      res,
+    );
+    return res;
   }
 
   /**

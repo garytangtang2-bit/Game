@@ -11,6 +11,8 @@ export interface UltimateCastContext extends SkillCastContext {
   readonly onCasterFloat: (height: number, raising: boolean) => void;
   readonly onCameraFraming?: (weight: number) => void;
   readonly onUltDim?: (weight: number) => void;
+  /** true＝已由 CastCharge 完成 1.4 s 蓄力，釋放瞬間直接切入光束發射與傷害段 */
+  readonly skipCharge?: boolean;
 }
 
 const MAX_ACTIVE = 2;
@@ -82,14 +84,15 @@ export class UltimatePillarSkill {
     const ty = ctx.aim.hit ? ctx.aim.point.y : sampleIslandHeight(tx, tz);
 
     inst.active = true;
-    inst.age = 0;
+    const skip = ctx.skipCharge === true;
+    inst.age = skip ? PHASE_CHARGE : 0;
     inst.targetPos.set(tx, ty, tz);
     inst.ticksDone = 0;
     inst.explodesDone = 0;
     inst.finaleDone = false;
     inst.ctx = ctx;
 
-    // 先設掃射路徑（會重啟時間線）再跳到 11.1 s；speed=2 令實時 1.0 s 剛好抵達 13.1 s 光束發射
+    // 先設掃射路徑（會重啟時間線）再跳到對應起點：skipCharge 時直切 13.0 s 光束立即貫地
     this.tmpDir.set(tx - ctx.casterPos.x, 0, tz - ctx.casterPos.z);
     if (this.tmpDir.lengthSq() < 1e-4) this.tmpDir.copy(ctx.aim.flatDirection);
     inst.cataclysmVfx = this.vfx.spawn('standalone/starblade-cataclysm', {
@@ -98,16 +101,16 @@ export class UltimatePillarSkill {
       sweepPath: [SWEEP_START, SWEEP_END],
       size: 1.0,
       speed: CATACLYSM_SPEED,
-      startTime: CATACLYSM_START,
+      startTime: skip ? 13.0 : CATACLYSM_START,
       realTime: true,
     });
 
     if (ctx.casterId === 'player') {
-      ctx.onSlowMo?.(PHASE_CHARGE, 0.5);
-      ctx.onCameraFraming?.(1.0);
-      ctx.onUltDim?.(1.0);
+      if (!skip) ctx.onSlowMo?.(PHASE_CHARGE, 0.5);
+      ctx.onCameraFraming?.(skip ? 0.65 : 1.0);
+      ctx.onUltDim?.(skip ? 0.55 : 1.0);
     }
-    ctx.onCasterFloat(2.0, true);
+    ctx.onCasterFloat(skip ? 1.8 : 2.0, true);
   }
 
   /** 以真實時間 realDt 推進 0–1.0–3.3–3.9 秒三階段演出（讓 0.5× 慢動作只影響其他物件） */

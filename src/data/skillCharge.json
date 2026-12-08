@@ -1,0 +1,14 @@
+{
+  "basicFlashSec": 0.08,
+  "fireChargeSec": 0.40,
+  "iceChargeSec": 0.38,
+  "lightningChargeSec": 0.48,
+  "windChargeSec": 0.36,
+  "earthChargeSec": 1.00,
+  "ultimateChargeSec": 1.40,
+  "recoverSec": 0.22,
+  "chargeMoveSpeedMul": 0.40,
+  "chargeEnvDarkenMax": 0.72,
+  "chargeCameraPushIn": 0.58,
+  "chargeFovSqueezeDeg": 5.0
+}

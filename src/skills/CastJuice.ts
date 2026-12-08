@@ -1,5 +1,6 @@
 import type { SkillTuning } from '../arena/tuning';
 import type { Time } from '../core/Time';
+import cameraData from '../data/camera.json';
 import type { ThirdPersonCamera } from '../gameplay/camera/ThirdPersonCamera';
 import type { RenderPipeline } from '../render/RenderPipeline';
 
@@ -17,6 +18,11 @@ export class CastJuice {
   private baseTimeScale = 1;
   private skyDarkenHold = 0;
   private skyDarkenVal = 0;
+  private ultDimVal = 0;
+  private chargeDimVal = 0;
+  private readonly baseFov: number = cameraData.fov;
+  private lastFovOffset = 0;
+  private lastPushIn = 0;
   private skyDarkenCb: ((amount: number) => void) | null = null;
   private ultDimCb: ((amount: number) => void) | null = null;
   private screenFlashCb: ((intensity: number, kind: 'lightning' | 'earth' | 'ultimate') => void) | null = null;
@@ -41,7 +47,29 @@ export class CastJuice {
 
   /** 大招讀條期間全畫面輕微變暗（0..1） */
   setUltDim(amount: number): void {
-    this.ultDimCb?.(amount);
+    this.ultDimVal = Math.max(0, Math.min(1, amount));
+    this.ultDimCb?.(Math.max(this.ultDimVal, this.chargeDimVal));
+  }
+
+  /** 蓄力期間環境壓暗（與大招壓暗取最大值，互不覆寫） */
+  setChargeDim(amount: number): void {
+    this.chargeDimVal = Math.max(0, Math.min(1, amount));
+    this.ultDimCb?.(Math.max(this.ultDimVal, this.chargeDimVal));
+  }
+
+  /** 蓄力尾段鏡頭輕微推近與 FOV 收緊（僅在數值變動時更新投影矩陣） */
+  setChargeCamera(pushIn: number, fovSqueezeDeg: number): void {
+    const p = Math.max(0, pushIn);
+    const f = Math.max(0, fovSqueezeDeg);
+    if (Math.abs(p - this.lastPushIn) > 1e-4) {
+      this.lastPushIn = p;
+      this.camera.extraDistance = -p;
+    }
+    if (Math.abs(f - this.lastFovOffset) > 1e-3) {
+      this.lastFovOffset = f;
+      this.camera.camera.fov = this.baseFov - f;
+      this.camera.camera.updateProjectionMatrix();
+    }
   }
 
   /** 雷龍施放：天空迅速壓暗變紫並維持指定秒數（預設 0.3 秒）後平順恢復 */
@@ -132,6 +160,9 @@ export class CastJuice {
     this.slowMoActive = false;
     this.skyDarkenHold = 0;
     this.skyDarkenVal = 0;
+    this.ultDimVal = 0;
+    this.chargeDimVal = 0;
+    this.setChargeCamera(0, 0);
     this.skyDarkenCb?.(0);
     this.ultDimCb?.(0);
     this.pipeline.setBloomBoost(0);

@@ -1,4 +1,4 @@
-import { Group, Vector3, type PerspectiveCamera } from 'three';
+import { Group, Vector3, type Camera, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'three';
 import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
 import { sampleIslandHeight } from '../arena/islandGeo';
 import type { SkillTuning } from '../arena/tuning';
@@ -11,12 +11,16 @@ import type {
 import type { MageAvatar } from '../gameplay/player/MageAvatar';
 import type { PlayerController } from '../gameplay/player/PlayerController';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import type { QualityLevel } from '../render/Quality';
 import type { RenderPipeline } from '../render/RenderPipeline';
 import type { UiState } from '../ui/UiState';
+import { CastCharge } from '../vfx/CastCharge';
+import { CAST_CHARGE_SPECS, type CastChargeKind, type CastPhase } from '../vfx/CastChargeConfig';
 import type { VfxManager } from '../vfx/VfxManager';
 import { AIM_MAX_DISTANCE, AimRaycaster } from './AimRaycaster';
 import { BasicAttackSystem, type BasicAttackHitInfo } from './BasicAttackSystem';
 import { CastJuice } from './CastJuice';
+import { createChargeTuning, getChargeDuration, type ChargeTuning } from './ChargeTuning';
 import { FireTornadoSkill } from './FireTornadoSkill';
 import { GlacierSpikeSkill } from './GlacierSpikeSkill';
 import { LightningDragonSkill } from './LightningDragonSkill';
@@ -27,6 +31,40 @@ import {
   ELEMENT_META, ELEMENT_ORDER, type AimResult, type ElementId, type HandSide,
   type SkillEffect, type SkillsHudSnapshot,
 } from './types';
+
+export type { CastChargeKind, CastPhase };
+
+/** 施法階段回呼簽名（供角色動畫任務依 kind / phase / progress 擺動肢體） */
+export type CastPhaseListener = (kind: CastChargeKind, phase: CastPhase, progress: number) => void;
+
+/** window.__game.debugCharge(kind) 回傳之驗證資訊 */
+export interface DebugChargeResult {
+  readonly kind: CastChargeKind;
+  readonly durationSec: number;
+  readonly drawCalls: number;
+  readonly hasTargetTelegraph: boolean;
+}
+
+const globalCastPhaseListeners = new Set<CastPhaseListener>();
+
+/** 模組層級訂閱玩家施法階段事件（charge / release / recover） */
+export function onCastPhase(listener: CastPhaseListener): () => void {
+  globalCastPhaseListeners.add(listener);
+  return () => { globalCastPhaseListeners.delete(listener); };
+}
+
+interface ActiveCastCharge {
+  kind: CastChargeKind;
+  hand: HandSide;
+  phase: CastPhase;
+  elapsed: number;
+  duration: number;
+  recoverElapsed: number;
+  debugPreview: boolean;
+  lockedTargetPos: Vector3;
+  hasTargetLock: boolean;
+  token: number;
+}
 
 const UP = new Vector3(0, 1, 0);
 
@@ -57,11 +95,16 @@ export class SkillManager {
   readonly juice: CastJuice;
   readonly basicAttack: BasicAttackSystem;
   readonly ultimate: UltimatePillarSkill;
+  readonly castCharge = new CastCharge();
+  readonly chargeTuning: ChargeTuning = createChargeTuning();
   private readonly aim: AimRaycaster;
   private readonly skills = new Map<ElementId, SkillEffect>();
   private readonly cooldowns: Record<ElementId, number> = { fire: 0, ice: 0, lightning: 0, wind: 0, earth: 0 };
   private readonly cooldownMax: Record<ElementId, number> = { fire: 2.2, ice: 2.0, lightning: 6.0, wind: 4.0, earth: 8.0 };
   private readonly tmpHandPos = new Vector3();
+  private readonly tmpTargetPos = new Vector3();
+  private readonly castPhaseListeners = new Set<CastPhaseListener>();
+  private activeCharge: ActiveCastCharge | null = null;
 
   selectedSkillIndex = 0;
   energy: number;
@@ -115,6 +158,7 @@ export class SkillManager {
     }
 
     this.group.add(
+      this.castCharge.group,
       this.basicAttack.group,
       fire.group, ice.group, lightning.group, wind.group, earth.group, this.ultimate.group,
     );
@@ -123,6 +167,37 @@ export class SkillManager {
 
   get selectedElement(): ElementId {
     return ELEMENT_ORDER[this.selectedSkillIndex]!;
+  }
+
+  /** 目前是否正處於法術蓄力前搖（供 Game.ts 套用 40% 移動速度倍率；允許飛行） */
+  get isCharging(): boolean {
+    return this.activeCharge !== null && this.activeCharge.phase === 'charge';
+  }
+
+  /** 蓄力期間移動速度倍率（預設 0.40） */
+  get chargeMoveSpeedMul(): number {
+    return this.chargeTuning.chargeMoveSpeedMul;
+  }
+
+  /** 訂閱玩家施法階段事件（charge / release / recover），回傳取消訂閱函式 */
+  onCastPhase(listener: CastPhaseListener): () => void {
+    this.castPhaseListeners.add(listener);
+    return () => { this.castPhaseListeners.delete(listener); };
+  }
+
+  /** 套用畫質等級至蓄力粒子密度 */
+  applyQuality(level: QualityLevel): void {
+    this.castCharge.applyQuality(level);
+  }
+
+  /** 載入時預熱全元素蓄力著色器 */
+  prewarmCharge(renderer: WebGLRenderer, camera: Camera, scene?: Scene): void {
+    this.castCharge.prewarm(renderer, camera, scene);
+  }
+
+  private emitCastPhase(kind: CastChargeKind, phase: CastPhase, progress: number): void {
+    for (const fn of this.castPhaseListeners) fn(kind, phase, progress);
+    for (const fn of globalCastPhaseListeners) fn(kind, phase, progress);
   }
 
   /** 每幀更新能量、各技能獨立冷卻、1–5／滾輪／Q E 選招、左鍵普攻連發、右鍵技能與準星射線 */
@@ -150,8 +225,8 @@ export class SkillManager {
       // 每幀取樣鏡頭螢幕中心 400 m 射線（無吸附）
       this.lastAim = this.samplePlayerAim(this.camera.camera);
 
-      // 左鍵按住連發普攻（每 0.22 秒一發，左右手交替）
-      holdingBasic = input.isDown('light') || input.consumePress('light', 0.12);
+      // 左鍵按住連發普攻（每 0.22 秒一發，左右手交替；蓄力讀條期間不中斷大招前搖）
+      holdingBasic = !this.isCharging && (input.isDown('light') || input.consumePress('light', 0.12));
       if (holdingBasic && this.basicAttack.canFire()) {
         this.fireBasicNow(false);
       }
@@ -161,6 +236,8 @@ export class SkillManager {
         this.tryCastElement(this.selectedElement, false);
       }
     }
+
+    this.stepCastCharge(realDt);
 
     this.basicAttack.update(
       gameDt,
@@ -202,6 +279,16 @@ export class SkillManager {
     );
     if (firedHand) {
       this.avatar.pulseHandGlow(firedHand, 0.95);
+      // 普攻不蓄力：僅於手心觸發 0.08 s 閃光並通知施法階段 hook
+      if (!this.isCharging) {
+        this.castCharge.playBasicFlash(
+          this.player.position,
+          this.tmpHandPos,
+          ELEMENT_META[this.selectedElement].color,
+          this.chargeTuning.basicFlashSec,
+        );
+      }
+      this.emitCastPhase('basic', 'release', 1);
     }
     return this.lastAim;
   }
@@ -214,8 +301,9 @@ export class SkillManager {
     return { fired, element, aim: this.lastAim };
   }
 
-  /** 嘗試施放指定元素技能（檢查獨立冷卻與能量），沿螢幕中心準星射線發出 */
+  /** 嘗試施放指定元素技能（檢查獨立冷卻與能量），先進入對應蓄力前搖再於釋放瞬間發射 */
   tryCastElement(element: ElementId, ignoreCost = false): boolean {
+    if (this.isCharging) return false;
     const meta = ELEMENT_META[element];
     const effect = this.skills.get(element);
     if (!meta.unlocked || !effect) return false;
@@ -230,41 +318,139 @@ export class SkillManager {
     }
 
     const hand: HandSide = element === 'fire' || element === 'lightning' || element === 'wind' ? 'left' : 'right';
-    const isLightning = element === 'lightning';
-    this.avatar.pulseHandGlow(hand, isLightning ? 2.6 : 1.85);
-    if (isLightning) {
-      this.juice.triggerSkyDarken(0.55);
+    const dur = getChargeDuration(this.chargeTuning, element);
+    this.beginCharge(element, hand, dur, false);
+    void this.avatar.cast(meta.castKind, dur);
+    return true;
+  }
+
+  private beginCharge(kind: CastChargeKind, hand: HandSide, durationSec: number, debugPreview: boolean): void {
+    const aim = this.samplePlayerAim(this.camera.camera);
+    this.lastAim = aim;
+    const targetY = aim.hit ? aim.point.y : sampleIslandHeight(aim.point.x, aim.point.z);
+    const lockedTarget = new Vector3(aim.point.x, targetY, aim.point.z);
+    this.activeCharge = {
+      kind,
+      hand,
+      phase: 'charge',
+      elapsed: 0,
+      duration: Math.max(0.05, durationSec),
+      recoverElapsed: 0,
+      debugPreview,
+      lockedTargetPos: lockedTarget,
+      hasTargetLock: CAST_CHARGE_SPECS[kind].hasTargetTelegraph,
+      token: this.castGen,
+    };
+    this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
+    this.castCharge.setResponseLimits(
+      this.chargeTuning.chargeEnvDarkenMax,
+      this.chargeTuning.chargeCameraPushIn,
+      this.chargeTuning.chargeFovSqueezeDeg,
+    );
+    this.castCharge.setAnchors(this.player.position, this.tmpHandPos, lockedTarget);
+    this.castCharge.start(kind, this.activeCharge.duration);
+    this.avatar.pulseHandGlow(hand, kind === 'ultimate' || kind === 'earth' ? 2.4 : 1.7);
+    if (kind === 'ultimate') this.avatar.pulseHandGlow('left', 2.4);
+    this.emitCastPhase(kind, 'charge', 0);
+  }
+
+  private stepCastCharge(realDt: number): void {
+    const ch = this.activeCharge;
+    if (!ch) {
+      this.castCharge.update(realDt);
+      const r = this.castCharge.getWorldResponse();
+      this.juice.setChargeDim(r.envDarkness);
+      this.juice.setChargeCamera(r.cameraPushIn, r.fovSqueezeDeg);
+      return;
     }
 
-    const token = this.castGen;
-    const maxReleaseSec = isLightning ? 0.30 : 0.16;
-    void this.avatar.cast(meta.castKind, maxReleaseSec).then(() => {
-      if (token !== this.castGen) return;
-      const aimRelease = this.samplePlayerAim(this.camera.camera);
-      this.lastAim = aimRelease;
-      this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
-      if (isLightning) this.avatar.pulseHandGlow(hand, 3.0);
-      const castTrauma = element === 'earth' ? 0.36 : isLightning ? 0.42 : 0.24;
-      this.juice.triggerCast(castTrauma, isLightning ? 0.72 : 0.78);
-      effect.cast({
-        casterId: 'player',
-        hand,
-        casterPos: this.player.position,
-        handPos: this.tmpHandPos.clone(),
-        aim: aimRelease,
-        physics: this.physics,
-        destruction: this.destruction,
-        tuning: this.tuning,
-        targets: this.getForgivingTargets(element, 'player'),
-        onImpact: (bricks, trauma, bloom) => this.juice.triggerImpact(bricks, trauma, bloom),
-        onDamage: this.damageHandler,
-        onWorldHit: (hitPos, isBuilding) => this.worldHitHandler('skill', hitPos, isBuilding, 0),
-        onSkyDarken: (dur) => this.juice.triggerSkyDarken(dur),
-        onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt, kind),
-        onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
-      });
+    this.avatar.getHandWorldPosition(ch.hand, this.tmpHandPos);
+    if (ch.phase === 'charge') {
+      ch.elapsed += realDt;
+      const p = Math.min(1, ch.elapsed / ch.duration);
+      // 地面鎖定法陣於蓄力前 85% 追蹤準星，尾段鎖死落點強化壓迫感
+      if (ch.hasTargetLock && p < 0.85) {
+        const aim = this.samplePlayerAim(this.camera.camera);
+        this.lastAim = aim;
+        const ty = aim.hit ? aim.point.y : sampleIslandHeight(aim.point.x, aim.point.z);
+        this.tmpTargetPos.set(aim.point.x, ty, aim.point.z);
+        ch.lockedTargetPos.lerp(this.tmpTargetPos, Math.min(1, realDt * 18));
+      }
+      this.castCharge.setAnchors(this.player.position, this.tmpHandPos, ch.lockedTargetPos);
+      this.castCharge.setProgress(p);
+      this.emitCastPhase(ch.kind, 'charge', p);
+
+      if (ch.kind === 'ultimate') {
+        const lift = 1.85 * (1 - Math.pow(1 - p, 2.0));
+        this.avatar.setUltFloat(lift, true);
+      }
+
+      if (ch.elapsed >= ch.duration) {
+        this.releaseActiveCharge(ch);
+      }
+    } else {
+      ch.recoverElapsed += realDt;
+      const rp = Math.min(1, ch.recoverElapsed / Math.max(0.05, this.chargeTuning.recoverSec));
+      this.castCharge.setAnchors(this.player.position, this.tmpHandPos, ch.lockedTargetPos);
+      this.castCharge.update(realDt);
+      this.emitCastPhase(ch.kind, 'recover', rp);
+      if (ch.debugPreview && ch.kind === 'ultimate') {
+        this.avatar.setUltFloat(Math.max(0, 1.85 * (1 - rp)), false);
+      }
+      if (rp >= 1) this.activeCharge = null;
+    }
+
+    const resp = this.castCharge.getWorldResponse();
+    this.juice.setChargeDim(resp.envDarkness);
+    this.juice.setChargeCamera(resp.cameraPushIn, resp.fovSqueezeDeg);
+    if (resp.pulseTrauma > 0) this.camera.addTrauma(resp.pulseTrauma * realDt * 6.0);
+  }
+
+  private releaseActiveCharge(ch: ActiveCastCharge): void {
+    ch.phase = 'recover';
+    ch.recoverElapsed = 0;
+    this.castCharge.triggerRelease();
+    this.emitCastPhase(ch.kind, 'release', 1);
+    if (ch.token !== this.castGen || ch.debugPreview) {
+      this.juice.triggerCast(ch.kind === 'ultimate' ? 0.34 : 0.20, 0.72);
+      return;
+    }
+
+    const aimRelease = this.samplePlayerAim(this.camera.camera);
+    this.lastAim = aimRelease;
+    this.avatar.getHandWorldPosition(ch.hand, this.tmpHandPos);
+    if (ch.kind === 'ultimate') {
+      this.launchUltimateAtRelease(aimRelease);
+      return;
+    }
+    if (ch.kind === 'basic') return;
+    const effect = this.skills.get(ch.kind);
+    if (!effect) return;
+
+    const isLightning = ch.kind === 'lightning';
+    if (isLightning) {
+      this.avatar.pulseHandGlow(ch.hand, 3.0);
+      this.juice.triggerSkyDarken(0.55);
+    }
+    const castTrauma = ch.kind === 'earth' ? 0.38 : isLightning ? 0.42 : 0.24;
+    this.juice.triggerCast(castTrauma, isLightning ? 0.78 : 0.82);
+    effect.cast({
+      casterId: 'player',
+      hand: ch.hand,
+      casterPos: this.player.position,
+      handPos: this.tmpHandPos.clone(),
+      aim: aimRelease,
+      physics: this.physics,
+      destruction: this.destruction,
+      tuning: this.tuning,
+      targets: this.getForgivingTargets(ch.kind, 'player'),
+      onImpact: (bricks, trauma, bloom) => this.juice.triggerImpact(bricks, trauma, bloom),
+      onDamage: this.damageHandler,
+      onWorldHit: (hitPos, isBuilding) => this.worldHitHandler('skill', hitPos, isBuilding, 0),
+      onSkyDarken: (dur) => this.juice.triggerSkyDarken(dur),
+      onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt, kind),
+      onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
     });
-    return true;
   }
 
   setCombatCallbacks(
@@ -327,14 +513,20 @@ export class SkillManager {
     });
   }
 
-  /** 玩家施放大招「天降光柱」（F 鍵，光柱落於準星命中點） */
+  /** 玩家施放大招「星劍焚界」（F 鍵，先 1.4 s 滿層蓄力再於釋放瞬間貫地引爆） */
   castPlayerUltimate(): AimResult {
     const aim = this.samplePlayerAim(this.camera.camera);
     this.lastAim = aim;
+    const dur = getChargeDuration(this.chargeTuning, 'ultimate');
+    this.beginCharge('ultimate', 'right', dur, false);
+    return aim;
+  }
+
+  private launchUltimateAtRelease(aim: AimResult): void {
     this.avatar.pulseHandGlow('left', 3.0);
     this.avatar.pulseHandGlow('right', 3.0);
     this.avatar.getHandWorldPosition('right', this.tmpHandPos);
-    this.juice.triggerCast(0.32, 0.72);
+    this.juice.triggerCast(0.38, 0.85);
     this.ultimate.cast({
       casterId: 'player', hand: 'right', casterPos: this.player.position,
       handPos: this.tmpHandPos.clone(), aim, physics: this.physics,
@@ -348,8 +540,42 @@ export class SkillManager {
       onCasterFloat: (h, raising) => this.avatar.setUltFloat(h, raising),
       onCameraFraming: (w) => this.camera.setUltFraming(w),
       onUltDim: (w) => this.juice.setUltDim(w),
+      skipCharge: true,
     });
-    return aim;
+  }
+
+  /** 原地播放指定法術的完整蓄力演出而不發射彈體或造成傷害（供 window.__game.debugCharge 使用） */
+  debugCharge(kind: CastChargeKind): DebugChargeResult {
+    const dur = getChargeDuration(this.chargeTuning, kind);
+    const hand: HandSide = kind === 'fire' || kind === 'lightning' || kind === 'wind' ? 'left' : 'right';
+    this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
+    if (kind === 'basic') {
+      this.activeCharge = null;
+      this.castCharge.playBasicFlash(
+        this.player.position,
+        this.tmpHandPos,
+        ELEMENT_META[this.selectedElement].color,
+        dur,
+      );
+      this.castCharge.seek(dur * 0.5);
+      const drawCalls = this.castCharge.getActiveDrawCalls();
+      this.castCharge.seek(0.001);
+      return { kind, durationSec: dur, drawCalls, hasTargetTelegraph: false };
+    }
+    this.beginCharge(kind, hand, dur, true);
+    if (kind !== 'ultimate') {
+      void this.avatar.cast(ELEMENT_META[kind].castKind, dur);
+    }
+    // 暫取樣中段以量測實際蓄力 Draw Calls，隨後回到起點正常播放
+    this.castCharge.seek(dur * 0.6);
+    const drawCalls = this.castCharge.getActiveDrawCalls();
+    this.castCharge.seek(0.001);
+    return {
+      kind,
+      durationSec: dur,
+      drawCalls,
+      hasTargetTelegraph: CAST_CHARGE_SPECS[kind].hasTargetTelegraph,
+    };
   }
 
   /** 格擋／彈反特效（presets/prism-parry） */
@@ -507,6 +733,8 @@ export class SkillManager {
 
   reset(): void {
     this.castGen++;
+    this.activeCharge = null;
+    this.castCharge.reset();
     this.energy = this.tuning.energyMax;
     for (const el of ELEMENT_ORDER) this.cooldowns[el] = 0;
     this.basicAttack.reset();
@@ -519,6 +747,8 @@ export class SkillManager {
 
   dispose(): void {
     this.castGen++;
+    this.activeCharge = null;
+    this.castCharge.dispose();
     this.basicAttack.dispose();
     for (const s of this.skills.values()) s.dispose();
     this.ultimate.dispose();
