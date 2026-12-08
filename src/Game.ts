@@ -7,11 +7,13 @@ import { Input } from './core/Input';
 import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
+import { Opponent } from './gameplay/opponent/Opponent';
 import { MageAvatar } from './gameplay/player/MageAvatar';
 import { PlayerController } from './gameplay/player/PlayerController';
 import type { PhysicsWorld } from './physics/PhysicsWorld';
 import { Atmosphere } from './render/Atmosphere';
 import { LAYER_DETAIL, LAYER_PROP } from './render/Layers';
+import { disposeLoaders } from './render/Loaders';
 import { QUALITY_LABELS } from './render/Quality';
 import { RenderPipeline } from './render/RenderPipeline';
 import { DebugPanel } from './ui/DebugPanel';
@@ -37,6 +39,7 @@ export class Game {
   readonly level: ArenaLevel;
   readonly player: PlayerController;
   readonly avatar: MageAvatar;
+  readonly opponent: Opponent;
   readonly hud: Hud;
   readonly debug: DebugPanel | null;
   readonly pause: PauseMenu;
@@ -76,6 +79,8 @@ export class Game {
     this.level = new ArenaLevel(this.scene, physics, this.tuning, this.atmosphere.sunDirection);
     this.avatar = new MageAvatar();
     this.scene.add(this.avatar.root);
+    this.opponent = new Opponent(this.level.opponentStart, this.level.playerStart);
+    this.scene.add(this.opponent.root);
     this.player = new PlayerController(physics, this.level.playerStart, this.level.playerStartYaw, this.tuning.move);
     physics.bind(this.player.body, this.avatar.root);
 
@@ -87,8 +92,13 @@ export class Game {
 
   /** 建立程序化天空、套用畫質、預編譯著色器 */
   async init(progress: (p: number, label: string) => void): Promise<void> {
-    progress(0.45, '構築浮空島與夕陽雲海');
+    progress(0.45, '構築浮空島與載入角色');
     await nextFrame();
+    await Promise.all([
+      this.avatar.load(this.pipeline.renderer),
+      this.opponent.load(this.pipeline.renderer),
+    ]);
+    disposeLoaders();
     this.atmosphere.initProceduralSky(this.tuning.light, this.tuning.fog);
     this.level.applyTuning(this.tuning, this.atmosphere.sunDirection);
     this.atmosphere.registerScene(this.scene);
@@ -163,6 +173,7 @@ export class Game {
     this.level.reset();
     this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
     this.avatar.reset();
+    this.opponent.reset(this.level.opponentStart, this.level.playerStart);
     this.camera.reset(this.level.playerStartYaw);
     if (this.state === 'paused') void this.resume();
   }
@@ -239,10 +250,12 @@ export class Game {
     this.avatar.update(simulating ? realDt : 0, {
       velocity: this.player.velocity,
       verticalSpeed: this.player.verticalSpeed,
+      yaw: this.player.yaw,
       grounded: this.player.grounded,
       dashing: this.player.dashing,
       hovering: this.player.hovering,
     });
+    this.opponent.update(realDt);
 
     if (simulating) {
       this.input.consumeLook(this.look);

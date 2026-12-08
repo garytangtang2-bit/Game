@@ -12,6 +12,7 @@
     "postinstall": "node tools/copy-basis.mjs",
     "assets:fetch": "node tools/assets/fetch-polyhaven.mjs && node tools/assets/fetch-fonts.mjs",
     "assets:build": "node tools/assets/build-textures.mjs && node tools/assets/build-paving.mjs && node tools/assets/build-models.mjs && node tools/assets/build-signs.mjs",
+    "assets:kaykit": "node tools/assets/build-kaykit.mjs",
     "assets:blender": "${BLENDER_PY:-python3.13} tools/blender/ornaments.py"
   },
   "engines": {

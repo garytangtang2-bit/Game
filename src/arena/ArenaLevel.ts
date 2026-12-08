@@ -14,6 +14,8 @@ export class ArenaLevel {
   readonly cloudSea: CloudSea;
   readonly playerStart: Vector3;
   readonly playerStartYaw = 0;
+  /** 對手法師出生點（浮空島另一側，面向主角） */
+  readonly opponentStart: Vector3;
   /** 跌落高度門檻（低於此高度自動重生至島中央） */
   readonly fallRespawnY = -26;
   readonly buildingSlots: readonly BuildingSlot[] = BUILDING_SLOTS;
@@ -24,7 +26,8 @@ export class ArenaLevel {
     tuning: ArenaTuning,
     sunDir: Vector3,
   ) {
-    this.playerStart = new Vector3(0, sampleIslandHeight(0, 0) + 0.15, 6);
+    this.playerStart = new Vector3(0, sampleIslandHeight(0, 6) + 0.05, 6);
+    this.opponentStart = new Vector3(0, sampleIslandHeight(0, -14), -14);
     this.terrain = new ArenaTerrain(physics, sunDir);
     this.cloudSea = new CloudSea(tuning.clouds, sunDir);
     scene.add(this.terrain.group);
