@@ -1,5 +1,11 @@
 你係資深動作遊戲程式員兼技術美術（three.js r187、Rapier 0.21、TypeScript strict）。專案喺 E:\CV\展示\Game（Vite）。關鍵邏輯寫繁體中文註解，禁用 `any`。
 
+## New quality standard (read before anything else)
+The owner chose the 00GameDevs library as THE visual standard ("it matches exactly the result I want").
+- Read docs/standards/VISUAL_STANDARD.md in full and assets-src/vfx-ref/INDEX.md; before writing any visual part, open the closest reference file there and follow how it is written (lifecycle, shader-driven motion, layered composition, cel bands, opaque discard smoke, assembleObject parts + onBeforeCompile detail material).
+- All magic/impact visuals come from src/vfx (VfxManager and the BossVfx facade from task T9d); do not hand-write new spell effects. Player and Boss share the same effect set.
+- Name in the report which reference files and techniques you followed.
+
 開工前請先讀：
 - docs/plan/magic-duel.md、docs/concept/magic-duel-keyart.png（目標圖，已附上：要同佢嘅夕陽浮空島古堡風格一致）
 - src/Game.ts、src/gameplay/opponent/**、src/gameplay/combat/types.ts、src/skills/SkillManager.ts、src/skills/types.ts、src/skills/AimRaycaster.ts、src/ui/**
