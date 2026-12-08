@@ -102,7 +102,7 @@ export function setupArenaDebugGui(
   const dsState = { dynamicBodies: 0, resetBuildings: cb.onResetBuildings };
   ds.add(d, 'maxDebris', 100, 1200, 20).name('碎片上限');
   ds.add(d, 'fadeDelay', 2, 16, 0.5).name('淡出時間 (s)');
-  ds.add(d, 'explosionForce', 5, 45, 1).name('爆炸力度');
+  ds.add(d, 'explosionForce', 3, 16, 0.5).name('爆心初速 (m/s)');
   ds.add(d, 'supportCheck').name('支撐檢查');
   const bodyCtrl = ds.add(dsState, 'dynamicBodies').name('動態剛體數').disable();
   ds.add(dsState, 'resetBuildings').name('重置全部建築');

@@ -43,6 +43,8 @@ export interface StaticBoxSpec {
 
 /** 紅色旗幡裝飾規格 */
 export interface BannerSpec {
+  /** 所屬建築 ID（用於查詢附近支撐磚是否已毀） */
+  buildingId: number;
   x: number;
   y: number;
   z: number;
@@ -53,6 +55,8 @@ export interface BannerSpec {
 
 /** 塔身細瀑布裝飾規格 */
 export interface TowerWaterfallSpec {
+  /** 所屬建築 ID（用於追蹤塔頂殘留高度） */
+  buildingId: number;
   x: number;
   y: number;
   z: number;
@@ -71,13 +75,36 @@ export interface BuildingData {
   waterfalls: TowerWaterfallSpec[];
 }
 
+/** 爆炸參數預設（force 單位為爆心基準初速 m/s，upward 為向上初速比例） */
+export interface ExplosionPreset {
+  readonly radius: number;
+  readonly force: number;
+  readonly upward: number;
+}
+
+/**
+ * 常用爆炸預設常數：確保大部分碎片落於 3–15 m、最高 6–12 m、最遠約 25 m。
+ * - small：一般技能小爆（半徑 2.5 m）
+ * - medium：重擊／蓄力中爆（半徑 4 m）
+ * - ultimate：大招範圍爆破（半徑 7 m）
+ */
+export const EXPLOSION_PRESETS: Readonly<{
+  small: ExplosionPreset;
+  medium: ExplosionPreset;
+  ultimate: ExplosionPreset;
+}> = {
+  small: { radius: 2.5, force: 8.5, upward: 0.35 },
+  medium: { radius: 4.0, force: 10.5, upward: 0.38 },
+  ultimate: { radius: 7.0, force: 12.5, upward: 0.42 },
+};
+
 /** 破壞系統調參 */
 export interface DestructionTuning {
   /** 同時動態碎片上限（預設 800） */
   maxDebris: number;
-  /** 落地或存活淡出延遲（秒，預設 8） */
+  /** 碎片落地存活後開始淡出的延遲（秒，預設 8） */
   fadeDelay: number;
-  /** ?debug 測試炸彈／切割爆炸力度 */
+  /** ?debug 測試炸彈／切割的爆心基準初速（m/s） */
   explosionForce: number;
   /** 是否啟用失支撐自動倒塌檢查 */
   supportCheck: boolean;

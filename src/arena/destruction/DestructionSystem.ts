@@ -9,6 +9,7 @@ import { buildArenaBuildings } from './arenaBuildings';
 import { CastleDecor } from './CastleDecor';
 import { DebrisParticles } from './DebrisParticles';
 import type { BrickMaterialKind, BrickSpec, BuildingData, DestructionTuning, StaticBoxSpec } from './types';
+export { EXPLOSION_PRESETS, type ExplosionPreset } from './types';
 
 interface BrickRuntime {
   spec: BrickSpec;
@@ -33,6 +34,13 @@ interface StaticColliderRuntime {
 
 const MAT_KINDS: readonly BrickMaterialKind[] = ['stone', 'moss', 'trim'];
 const FALL_KILL_Y = -26;
+/** 爆炸基準初速上限（m/s），防止過大參數將碎片炸飛過遠 */
+const MAX_EXPLOSION_SPEED = 14.0;
+/** 單塊碎片水平速度上限（m/s），確保絕大多數落點在 3–15 m、最遠約 25 m */
+const MAX_HORIZ_SPEED = 13.5;
+/** 單塊碎片向上初速上限（m/s），確保最高飛高約 6–12 m */
+const MAX_UP_SPEED = 9.0;
+const MIN_UP_SPEED = -6.0;
 
 /**
  * 可破壞建築系統：
@@ -94,7 +102,7 @@ export class DestructionSystem {
 
     const allBanners = this.buildings.flatMap((b) => b.banners);
     const allWaterfalls = this.buildings.flatMap((b) => b.waterfalls);
-    this.decor = new CastleDecor(allBanners, allWaterfalls);
+    this.decor = new CastleDecor(this.physics, allBanners, allWaterfalls);
     this.group.add(this.decor.group, this.particles.group);
 
     this.debrisPool = new ObjectPool<DebrisRecord>(
@@ -163,11 +171,30 @@ export class DestructionSystem {
     }
   }
 
+  /** 限制單塊碎片初速上限，避免拋飛過高或過遠 */
+  private clampDebrisVelocity(v: Vector3): void {
+    const hLen = Math.hypot(v.x, v.z);
+    if (hLen > MAX_HORIZ_SPEED) {
+      const s = MAX_HORIZ_SPEED / hLen;
+      v.x *= s;
+      v.z *= s;
+    }
+    v.y = Math.max(MIN_UP_SPEED, Math.min(MAX_UP_SPEED, v.y));
+  }
+
   /**
-   * 球形爆炸破壞 API：半徑內磚塊立即轉動態剛體並施加向外＋向上衝量，半徑外失支撐磚跟著倒塌。
+   * 球形爆炸破壞 API：半徑內磚塊轉為動態剛體並直接設定線速度（依距離衰減並設上限），
+   * 半徑外失支撐磚塊改由重力自然傾側倒塌。
+   * @param center 爆炸中心世界座標
+   * @param radius 爆炸半徑（m），可參考 EXPLOSION_PRESETS（小爆 2.5 / 中爆 4 / 大招 7）
+   * @param force 爆心處基準初速（單位：m/s，內部限制上限 14 m/s）
+   * @param upward 向上初速比例（預設 0.38，內部限制 0–0.8，確保最高飛高約 6–12 m）
    */
-  explode(center: Vector3, radius: number, force: number, upward = 0.55): number {
+  explode(center: Vector3, radius: number, force: number, upward = 0.38): number {
     const r2 = radius * radius;
+    const safeRadius = Math.max(0.01, radius);
+    const effForce = Math.max(1, Math.min(force, MAX_EXPLOSION_SPEED));
+    const upFactor = Math.max(0, Math.min(0.8, upward));
     const affectedBuildings = new Set<number>();
     const minDamagedLayer = new Map<number, number>();
     let broken = 0;
@@ -183,22 +210,27 @@ export class DestructionSystem {
       if (d2 > r2) continue;
 
       const dist = Math.sqrt(d2);
-      const falloff = Math.max(0.2, 1 - dist / Math.max(0.01, radius));
+      const normDist = dist / safeRadius;
+      // 爆心附近初速較高、邊緣溫和；極少數近心碎片可飛至約 20–25 m
+      const falloff = Math.pow(Math.max(0.18, 1 - normDist), 1.25);
+      const nearBoost = normDist < 0.35 && Math.random() < 0.25 ? 1.22 : 1.0;
+      const speed = effForce * falloff * (0.72 + Math.random() * 0.5) * nearBoost;
       const invD = dist > 0.05 ? 1 / dist : 0;
-      const imp = force * falloff;
+
       this.tmpVec.set(
-        (dx * invD + (Math.random() - 0.5) * 0.25) * imp,
-        (Math.max(0.15, dy * invD) + upward) * imp,
-        (dz * invD + (Math.random() - 0.5) * 0.25) * imp,
+        (dx * invD + (Math.random() - 0.5) * 0.35) * speed,
+        (dy * invD * 0.45 + upFactor) * speed + (Math.random() - 0.35) * 1.4,
+        (dz * invD + (Math.random() - 0.5) * 0.35) * speed,
       );
-      this.activateBrick(i, this.tmpVec, true);
+      this.clampDebrisVelocity(this.tmpVec);
+      this.activateBrick(i, this.tmpVec, true, false);
       affectedBuildings.add(s.buildingId);
       const prevMin = minDamagedLayer.get(s.buildingId) ?? 999;
       if (s.layer < prevMin) minDamagedLayer.set(s.buildingId, s.layer);
       broken++;
     }
 
-    // 同步推開半徑內已在飛行的動態碎片
+    // 同步推開半徑內已在飛行的動態碎片（直接疊加受限線速度，避免未縮放衝量爆飛）
     for (const rec of this.activeDebris) {
       if (!rec.body) continue;
       const t = rec.body.translation();
@@ -208,19 +240,27 @@ export class DestructionSystem {
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 > r2) continue;
       const dist = Math.sqrt(d2);
-      const falloff = Math.max(0.15, 1 - dist / Math.max(0.01, radius));
+      const falloff = Math.max(0.15, 1 - dist / safeRadius);
       const invD = dist > 0.05 ? 1 / dist : 0;
-      const imp = force * falloff * 0.6;
+      const addSpd = effForce * falloff * 0.45;
+      const cur = rec.body.linvel();
+      this.tmpVec.set(
+        cur.x + dx * invD * addSpd,
+        cur.y + (dy * invD * 0.4 + upFactor * 0.6) * addSpd,
+        cur.z + dz * invD * addSpd,
+      );
+      this.clampDebrisVelocity(this.tmpVec);
       rec.body.wakeUp();
-      rec.body.applyImpulse({ x: dx * invD * imp, y: (dy * invD + upward) * imp, z: dz * invD * imp }, true);
+      rec.body.setLinvel({ x: this.tmpVec.x, y: this.tmpVec.y, z: this.tmpVec.z }, true);
     }
 
-    this.afterDamage(affectedBuildings, minDamagedLayer);
+    this.afterDamage(affectedBuildings, minDamagedLayer, center);
     return broken;
   }
 
   /**
    * 沿線段切割破壞 API（供「冰川突刺」、「天降光柱」與 ?debug 右鍵測試使用）。
+   * @param force 切割向外初速基準（單位：m/s，內部限制上限 14 m/s）
    */
   slice(start: Vector3, end: Vector3, width: number, force: number): number {
     const abx = end.x - start.x;
@@ -228,6 +268,7 @@ export class DestructionSystem {
     const abz = end.z - start.z;
     const abLen2 = Math.max(0.0001, abx * abx + aby * aby + abz * abz);
     const halfW2 = (width * 0.5) * (width * 0.5);
+    const effForce = Math.max(1, Math.min(force, MAX_EXPLOSION_SPEED));
     const affectedBuildings = new Set<number>();
     const minDamagedLayer = new Map<number, number>();
     let broken = 0;
@@ -246,28 +287,35 @@ export class DestructionSystem {
       const dx = s.x - cx;
       const dy = s.y - cy;
       const dz = s.z - cz;
-      // 水平與垂直範圍皆落在切割帶內（垂直給予 1.6 倍寬容以利橫切整段牆體）
+      // 水平與垂直範圍皆落在切割帶內（垂直給予 1.1 倍寬容以利橫切整段牆體）
       if (dx * dx + dz * dz > halfW2 || Math.abs(dy) > width * 1.1) continue;
 
       const sideLen = Math.hypot(dx, dz) || 1;
+      const randMul = 0.75 + Math.random() * 0.45;
       this.tmpVec.set(
-        (dx / sideLen) * force * 0.75 + (Math.random() - 0.5) * 2.5,
-        force * 0.65 + Math.random() * 2.5,
-        (dz / sideLen) * force * 0.75 + (Math.random() - 0.5) * 2.5,
+        (dx / sideLen) * effForce * 0.62 * randMul + (Math.random() - 0.5) * 1.6,
+        effForce * 0.36 * randMul + Math.random() * 1.4,
+        (dz / sideLen) * effForce * 0.62 * randMul + (Math.random() - 0.5) * 1.6,
       );
-      this.activateBrick(i, this.tmpVec, true);
+      this.clampDebrisVelocity(this.tmpVec);
+      this.activateBrick(i, this.tmpVec, true, false);
       affectedBuildings.add(s.buildingId);
       const prevMin = minDamagedLayer.get(s.buildingId) ?? 999;
       if (s.layer < prevMin) minDamagedLayer.set(s.buildingId, s.layer);
       broken++;
     }
 
-    this.afterDamage(affectedBuildings, minDamagedLayer);
+    const mid = new Vector3((start.x + end.x) * 0.5, (start.y + end.y) * 0.5, (start.z + end.z) * 0.5);
+    this.afterDamage(affectedBuildings, minDamagedLayer, mid);
     return broken;
   }
 
-  /** 移除受損區域的靜態碰撞盒，並對失支撐的上層磚塊觸發重力倒塌 */
-  private afterDamage(affectedBuildings: Set<number>, minDamagedLayer: Map<number, number>): void {
+  /** 移除受損區域的靜態碰撞盒、觸發失支撐上層傾倒，並同步更新旗幡與瀑布裝飾 */
+  private afterDamage(
+    affectedBuildings: Set<number>,
+    minDamagedLayer: Map<number, number>,
+    impactCenter: Vector3,
+  ): void {
     if (affectedBuildings.size === 0) return;
 
     // 1) 移除與受損層重疊或其上方的靜態碰撞盒（避免浮空隱形牆）
@@ -280,58 +328,134 @@ export class DestructionSystem {
       }
     }
 
-    // 2) 簡易層級支撐檢查：下方 1.15 m 水平半徑內無靜止磚承托時，轉動態倒塌
-    if (!this.tuning.supportCheck) return;
-    const supportR2 = 1.15 * 1.15;
-    for (const bid of affectedBuildings) {
-      const indices = this.buildingBricks[bid];
-      if (!indices) continue;
-      const byLayer = new Map<number, number[]>();
-      let maxLayer = 0;
-      for (const idx of indices) {
-        const br = this.bricks[idx]!;
-        if (br.state !== 0) continue;
-        const l = br.spec.layer;
-        if (l > maxLayer) maxLayer = l;
-        let arr = byLayer.get(l);
-        if (!arr) {
-          arr = [];
-          byLayer.set(l, arr);
-        }
-        arr.push(idx);
-      }
-
-      const startL = Math.max(1, (minDamagedLayer.get(bid) ?? 0) + 1);
-      for (let l = startL; l <= maxLayer; l++) {
-        const curr = byLayer.get(l);
-        if (!curr) continue;
-        const below = byLayer.get(l - 1) ?? [];
-        for (const idx of curr) {
+    // 2) 層級支撐檢查：下方 1.1 m 水平半徑內無靜止磚承托時，給予微弱傾倒速度並交由重力塌落
+    if (this.tuning.supportCheck) {
+      const supportR2 = 1.1 * 1.1;
+      for (const bid of affectedBuildings) {
+        const indices = this.buildingBricks[bid];
+        if (!indices) continue;
+        const byLayer = new Map<number, number[]>();
+        let maxLayer = 0;
+        let sumX = 0;
+        let sumZ = 0;
+        let staticCount = 0;
+        for (const idx of indices) {
           const br = this.bricks[idx]!;
           if (br.state !== 0) continue;
-          const s = br.spec;
-          let supported = false;
-          for (const bIdx of below) {
-            const bBr = this.bricks[bIdx]!;
-            if (bBr.state !== 0) continue;
-            const dx = s.x - bBr.spec.x;
-            const dz = s.z - bBr.spec.z;
-            if (dx * dx + dz * dz <= supportR2) {
-              supported = true;
-              break;
-            }
+          const l = br.spec.layer;
+          if (l > maxLayer) maxLayer = l;
+          sumX += br.spec.x;
+          sumZ += br.spec.z;
+          staticCount++;
+          let arr = byLayer.get(l);
+          if (!arr) {
+            arr = [];
+            byLayer.set(l, arr);
           }
-          if (!supported) {
-            this.tmpVec.set((Math.random() - 0.5) * 1.4, 0.3, (Math.random() - 0.5) * 1.4);
-            this.activateBrick(idx, this.tmpVec, false);
+          arr.push(idx);
+        }
+
+        // 計算建築上半截的整體傾側方向（背向爆心，讓倒塌有方向感而非原地炸散）
+        let tiltX = 0;
+        let tiltZ = 0;
+        if (staticCount > 0) {
+          const cx = sumX / staticCount;
+          const cz = sumZ / staticCount;
+          const dx = cx - impactCenter.x;
+          const dz = cz - impactCenter.z;
+          const len = Math.hypot(dx, dz);
+          if (len > 0.25) {
+            tiltX = dx / len;
+            tiltZ = dz / len;
+          } else {
+            const ang = Math.random() * Math.PI * 2;
+            tiltX = Math.cos(ang);
+            tiltZ = Math.sin(ang);
+          }
+        }
+
+        const startL = Math.max(1, (minDamagedLayer.get(bid) ?? 0) + 1);
+        for (let l = startL; l <= maxLayer; l++) {
+          const curr = byLayer.get(l);
+          if (!curr) continue;
+          const below = byLayer.get(l - 1) ?? [];
+          // 越高層傾倒的水平分量略大（0.5–2.2 m/s），呈現整截傾側向下塌的效果
+          const heightRatio = (l - startL + 1) / Math.max(1, maxLayer - startL + 1);
+          const tiltSpeed = 0.45 + heightRatio * 1.75;
+          for (const idx of curr) {
+            const br = this.bricks[idx]!;
+            if (br.state !== 0) continue;
+            const s = br.spec;
+            let supported = false;
+            for (const bIdx of below) {
+              const bBr = this.bricks[bIdx]!;
+              if (bBr.state !== 0) continue;
+              const dx = s.x - bBr.spec.x;
+              const dz = s.z - bBr.spec.z;
+              if (dx * dx + dz * dz <= supportR2) {
+                supported = true;
+                break;
+              }
+            }
+            if (!supported) {
+              this.tmpVec.set(
+                tiltX * tiltSpeed + (Math.random() - 0.5) * 0.55,
+                -0.15 + (Math.random() - 0.5) * 0.35,
+                tiltZ * tiltSpeed + (Math.random() - 0.5) * 0.55,
+              );
+              this.activateBrick(idx, this.tmpVec, false, true);
+            }
           }
         }
       }
     }
+
+    // 3) 同步檢查旗幡掛點支撐與塔側瀑布高度
+    this.decor.syncWithDamage(
+      affectedBuildings,
+      (bid, x, y, z) => this.hasStaticBrickNear(bid, x, y, z, 1.9, 1.5),
+      (bid) => this.getBuildingTopStaticY(bid),
+      impactCenter,
+    );
   }
 
-  /** 將單塊靜止磚轉為 Rapier 動態盒剛體並加入物件池追蹤 */
-  private activateBrick(brickIndex: number, impulse: Vector3, spawnFx: boolean): void {
+  /** 檢查指定建築在掛點附近是否仍有靜止磚承托 */
+  private hasStaticBrickNear(
+    buildingId: number, x: number, y: number, z: number, horizR: number, vertR: number,
+  ): boolean {
+    const indices = this.buildingBricks[buildingId];
+    if (!indices) return false;
+    const r2 = horizR * horizR;
+    for (const idx of indices) {
+      const br = this.bricks[idx]!;
+      if (br.state !== 0) continue;
+      const s = br.spec;
+      if (Math.abs(s.y - y) > vertR) continue;
+      const dx = s.x - x;
+      const dz = s.z - z;
+      if (dx * dx + dz * dz <= r2) return true;
+    }
+    return false;
+  }
+
+  /** 取得指定建築目前殘留靜止磚的最高頂面高度（全毀則回傳 null） */
+  private getBuildingTopStaticY(buildingId: number): number | null {
+    const indices = this.buildingBricks[buildingId];
+    if (!indices) return null;
+    let maxY = -Infinity;
+    for (const idx of indices) {
+      const br = this.bricks[idx]!;
+      if (br.state !== 0) continue;
+      const top = br.spec.y + br.spec.sy * 0.5;
+      if (top > maxY) maxY = top;
+    }
+    return maxY > -Infinity ? maxY : null;
+  }
+
+  /** 將單塊靜止磚轉為 Rapier 動態盒剛體並直接設定初速（m/s） */
+  private activateBrick(
+    brickIndex: number, velocity: Vector3, spawnFx: boolean, isCollapse: boolean,
+  ): void {
     const br = this.bricks[brickIndex]!;
     if (br.state !== 0) return;
     br.state = 1;
@@ -343,21 +467,22 @@ export class DestructionSystem {
       this.physics.R.RigidBodyDesc.dynamic()
         .setTranslation(s.x, s.y, s.z)
         .setRotation({ x: 0, y: Math.sin(s.yaw * 0.5), z: 0, w: Math.cos(s.yaw * 0.5) })
-        .setLinearDamping(0.18)
-        .setAngularDamping(0.28)
+        .setLinearDamping(0.22)
+        .setAngularDamping(0.35)
         .setCanSleep(true),
     );
     this.physics.world.createCollider(
       this.physics.R.ColliderDesc.cuboid(s.sx * 0.48, s.sy * 0.48, s.sz * 0.48)
         .setDensity(1.4)
-        .setRestitution(0.22)
-        .setFriction(0.65)
+        .setRestitution(0.18)
+        .setFriction(0.72)
         .setCollisionGroups(CollisionGroups.debris),
       body,
     );
-    body.applyImpulse({ x: impulse.x, y: impulse.y, z: impulse.z }, true);
+    body.setLinvel({ x: velocity.x, y: velocity.y, z: velocity.z }, true);
+    const spin = isCollapse ? 1.8 : 5.8;
     body.setAngvel(
-      { x: (Math.random() - 0.5) * 9, y: (Math.random() - 0.5) * 9, z: (Math.random() - 0.5) * 9 },
+      { x: (Math.random() - 0.5) * spin, y: (Math.random() - 0.5) * spin, z: (Math.random() - 0.5) * spin },
       true,
     );
 
@@ -391,14 +516,14 @@ export class DestructionSystem {
     }
   }
 
-  /** 每幀更新：同步動態磚塊變換、檢查休眠／超時／跌落並淡出回收 */
+  /** 每幀更新：同步動態磚塊變換、裝飾掉落與淡出回收 */
   update(dt: number): void {
-    this.decor.update(dt);
+    const fadeDelay = Math.max(1.5, this.tuning.fadeDelay);
+    this.decor.update(dt, fadeDelay);
     this.particles.update(dt);
     this.enforceDebrisLimit();
 
     this.dirtyMeshes.clear();
-    const fadeDelay = Math.max(1.5, this.tuning.fadeDelay);
 
     for (let i = this.activeDebris.length - 1; i >= 0; i--) {
       const rec = this.activeDebris[i]!;
@@ -418,10 +543,11 @@ export class DestructionSystem {
       }
 
       rec.age += dt;
-      if (!rec.fading && (rec.age >= fadeDelay || (rec.age > 1.2 && body.isSleeping()))) {
+      // 讓落地靜止的碎片完整停留 fadeDelay（預設 8 秒）形成可見瓦礫堆，僅在超時或超出上限時淡出
+      if (!rec.fading && rec.age >= fadeDelay) {
         rec.fading = true;
         rec.fadeTimer = 0;
-        rec.fadeDuration = 1.1;
+        rec.fadeDuration = 1.2;
       }
 
       let scaleMul = 1;
@@ -478,6 +604,7 @@ export class DestructionSystem {
     }
     this.activeDebris.length = 0;
     this.particles.reset();
+    this.decor.reset();
     this.rebuildAllStatic();
   }
 

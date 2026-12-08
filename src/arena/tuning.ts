@@ -1,4 +1,4 @@
-import type { DestructionTuning } from './destruction/types';
+import { EXPLOSION_PRESETS, type DestructionTuning } from './destruction/types';
 
 /**
  * 競技場與移動調參預設值（?debug 面板即時修改並可匯出 JSON）。
@@ -137,7 +137,7 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
   destruction: {
     maxDebris: 800,
     fadeDelay: 8,
-    explosionForce: 18,
+    explosionForce: EXPLOSION_PRESETS.medium.force,
     supportCheck: true,
   },
 };

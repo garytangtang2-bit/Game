@@ -1,7 +1,32 @@
+import type { RigidBody } from '@dimforge/rapier3d-compat';
 import {
-  DoubleSide, Group, InstancedMesh, Matrix4, PlaneGeometry, ShaderMaterial, Vector3,
+  DoubleSide, Group, InstancedMesh, Matrix4, PlaneGeometry, Quaternion, ShaderMaterial, Vector3,
 } from 'three';
+import { CollisionGroups } from '../../physics/Groups';
+import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 import type { BannerSpec, TowerWaterfallSpec } from './types';
+
+interface BannerRuntime {
+  spec: BannerSpec;
+  /** 0 = 掛於建築上，1 = 失支撐自由落體，2 = 已淡出隱藏 */
+  state: 0 | 1 | 2;
+  body: RigidBody | null;
+  age: number;
+  fading: boolean;
+  fadeTimer: number;
+}
+
+interface WaterfallRuntime {
+  spec: TowerWaterfallSpec;
+  bottomY: number;
+  currTopY: number;
+  targetTopY: number;
+  currHeight: number;
+  targetHeight: number;
+  hidden: boolean;
+}
+
+const BANNER_FALL_KILL_Y = -26;
 
 /** 紅色旗幡材質（帶金黃十字紋理與微風波浪擺動） */
 function createBannerMaterial(): ShaderMaterial {
@@ -69,15 +94,32 @@ void main() {
   });
 }
 
-/** 古堡裝飾容器：集中繪製所有紅旗與塔側細瀑布（共 2 draw calls） */
+/** 古堡裝飾容器：集中繪製所有紅旗與塔側細瀑布（共 2 draw calls），並隨建築損毀掉落或縮短 */
 export class CastleDecor {
   readonly group = new Group();
   private readonly bannerMat: ShaderMaterial;
   private readonly wfMat: ShaderMaterial;
   private readonly bannerGeo: PlaneGeometry;
   private readonly wfGeo: PlaneGeometry;
+  private readonly bannerMesh: InstancedMesh | null = null;
+  private readonly wfMesh: InstancedMesh | null = null;
+  private readonly banners: BannerRuntime[];
+  private readonly waterfalls: WaterfallRuntime[];
 
-  constructor(banners: readonly BannerSpec[], waterfalls: readonly TowerWaterfallSpec[]) {
+  private readonly tmpMat = new Matrix4();
+  private readonly tmpRot = new Matrix4();
+  private readonly tmpScale = new Matrix4();
+  private readonly tmpPos = new Vector3();
+  private readonly tmpOffset = new Vector3();
+  private readonly tmpQuat = new Quaternion();
+  private readonly tmpVecScale = new Vector3();
+  private readonly zeroMat = new Matrix4().makeScale(0, 0, 0);
+
+  constructor(
+    private readonly physics: PhysicsWorld,
+    banners: readonly BannerSpec[],
+    waterfalls: readonly TowerWaterfallSpec[],
+  ) {
     this.group.name = 'castleDecor';
     this.bannerGeo = new PlaneGeometry(1, 1, 1, 6);
     this.bannerGeo.translate(0, -0.5, 0);
@@ -87,47 +129,238 @@ export class CastleDecor {
     this.wfGeo.translate(0, -0.5, 0);
     this.wfMat = createTowerWaterfallMaterial();
 
-    const m = new Matrix4();
-    const rot = new Matrix4();
-    const sc = new Matrix4();
-    const pos = new Vector3();
+    this.banners = banners.map((spec) => ({
+      spec, state: 0, body: null, age: 0, fading: false, fadeTimer: 0,
+    }));
+    this.waterfalls = waterfalls.map((spec) => ({
+      spec,
+      bottomY: spec.y - spec.height,
+      currTopY: spec.y,
+      targetTopY: spec.y,
+      currHeight: spec.height,
+      targetHeight: spec.height,
+      hidden: false,
+    }));
 
     if (banners.length > 0) {
-      const mesh = new InstancedMesh(this.bannerGeo, this.bannerMat, banners.length);
-      banners.forEach((b, i) => {
-        rot.makeRotationY(b.yaw);
-        sc.makeScale(b.width, b.height, 1);
-        m.multiplyMatrices(rot, sc);
-        m.setPosition(pos.set(b.x, b.y, b.z));
-        mesh.setMatrixAt(i, m);
-      });
-      mesh.instanceMatrix.needsUpdate = true;
-      this.group.add(mesh);
+      this.bannerMesh = new InstancedMesh(this.bannerGeo, this.bannerMat, banners.length);
+      this.bannerMesh.frustumCulled = false;
+      this.group.add(this.bannerMesh);
     }
-
     if (waterfalls.length > 0) {
-      const wfMesh = new InstancedMesh(this.wfGeo, this.wfMat, waterfalls.length);
-      wfMesh.renderOrder = 3;
-      waterfalls.forEach((w, i) => {
-        rot.makeRotationY(w.yaw);
-        sc.makeScale(w.width, w.height, 1);
-        m.multiplyMatrices(rot, sc);
-        m.setPosition(pos.set(w.x, w.y, w.z));
-        wfMesh.setMatrixAt(i, m);
+      this.wfMesh = new InstancedMesh(this.wfGeo, this.wfMat, waterfalls.length);
+      this.wfMesh.renderOrder = 3;
+      this.wfMesh.frustumCulled = false;
+      this.group.add(this.wfMesh);
+    }
+    this.applyInitialTransforms();
+  }
+
+  private applyInitialTransforms(): void {
+    if (this.bannerMesh) {
+      this.banners.forEach((b, i) => {
+        const s = b.spec;
+        this.tmpRot.makeRotationY(s.yaw);
+        this.tmpScale.makeScale(s.width, s.height, 1);
+        this.tmpMat.multiplyMatrices(this.tmpRot, this.tmpScale);
+        this.tmpMat.setPosition(this.tmpPos.set(s.x, s.y, s.z));
+        this.bannerMesh!.setMatrixAt(i, this.tmpMat);
       });
-      wfMesh.instanceMatrix.needsUpdate = true;
-      this.group.add(wfMesh);
+      this.bannerMesh.instanceMatrix.needsUpdate = true;
+    }
+    if (this.wfMesh) {
+      this.waterfalls.forEach((w, i) => {
+        this.writeWaterfallMatrix(i, w.spec, w.currTopY, w.currHeight);
+      });
+      this.wfMesh.instanceMatrix.needsUpdate = true;
     }
   }
 
-  update(dt: number): void {
+  private writeWaterfallMatrix(index: number, s: TowerWaterfallSpec, topY: number, height: number): void {
+    if (!this.wfMesh) return;
+    if (height <= 0.08) {
+      this.wfMesh.setMatrixAt(index, this.zeroMat);
+      return;
+    }
+    this.tmpRot.makeRotationY(s.yaw);
+    this.tmpScale.makeScale(s.width, height, 1);
+    this.tmpMat.multiplyMatrices(this.tmpRot, this.tmpScale);
+    this.tmpMat.setPosition(this.tmpPos.set(s.x, topY, s.z));
+    this.wfMesh.setMatrixAt(index, this.tmpMat);
+  }
+
+  /**
+   * 建築受損後呼叫：檢查旗幡掛點是否仍由靜止磚支撐，並更新塔側瀑布目標高度。
+   */
+  syncWithDamage(
+    affectedBuildings: Set<number>,
+    hasSupportNear: (buildingId: number, x: number, y: number, z: number) => boolean,
+    getBuildingTopY: (buildingId: number) => number | null,
+    impactCenter?: Vector3,
+  ): void {
+    for (const b of this.banners) {
+      if (b.state !== 0 || !affectedBuildings.has(b.spec.buildingId)) continue;
+      if (!hasSupportNear(b.spec.buildingId, b.spec.x, b.spec.y, b.spec.z)) {
+        this.dropBanner(b, impactCenter);
+      }
+    }
+    for (const w of this.waterfalls) {
+      if (w.hidden || !affectedBuildings.has(w.spec.buildingId)) continue;
+      const topY = getBuildingTopY(w.spec.buildingId);
+      // 塔頂殘留高度低於瀑布底端 + 1.2 m 或塔已全毀時收埋瀑布
+      if (topY === null || topY <= w.bottomY + 1.2) {
+        w.targetHeight = 0;
+      } else {
+        w.targetTopY = Math.min(w.spec.y, topY - 0.15);
+        w.targetHeight = Math.max(0, w.targetTopY - w.bottomY);
+      }
+    }
+  }
+
+  /** 將失支撐的旗幡轉為輕量動態剛體，跟隨重力掉落並於落地後淡出 */
+  private dropBanner(b: BannerRuntime, impactCenter?: Vector3): void {
+    b.state = 1;
+    b.age = 0;
+    b.fading = false;
+    b.fadeTimer = 0;
+    const s = b.spec;
+    const body = this.physics.world.createRigidBody(
+      this.physics.R.RigidBodyDesc.dynamic()
+        .setTranslation(s.x, s.y - s.height * 0.5, s.z)
+        .setRotation({ x: 0, y: Math.sin(s.yaw * 0.5), z: 0, w: Math.cos(s.yaw * 0.5) })
+        .setLinearDamping(0.35)
+        .setAngularDamping(0.45)
+        .setCanSleep(true),
+    );
+    this.physics.world.createCollider(
+      this.physics.R.ColliderDesc.cuboid(s.width * 0.44, s.height * 0.44, 0.08)
+        .setDensity(0.6)
+        .setRestitution(0.15)
+        .setFriction(0.7)
+        .setCollisionGroups(CollisionGroups.debris),
+      body,
+    );
+    let vx = Math.sin(s.yaw) * 1.4 + (Math.random() - 0.5) * 1.0;
+    let vz = Math.cos(s.yaw) * 1.4 + (Math.random() - 0.5) * 1.0;
+    if (impactCenter) {
+      const dx = s.x - impactCenter.x;
+      const dz = s.z - impactCenter.z;
+      const len = Math.hypot(dx, dz) || 1;
+      vx = (dx / len) * 2.2 + (Math.random() - 0.5) * 0.8;
+      vz = (dz / len) * 2.2 + (Math.random() - 0.5) * 0.8;
+    }
+    body.setLinvel({ x: vx, y: 0.4, z: vz }, true);
+    body.setAngvel({ x: (Math.random() - 0.5) * 2.4, y: (Math.random() - 0.5) * 1.6, z: (Math.random() - 0.5) * 2.4 }, true);
+    b.body = body;
+  }
+
+  update(dt: number, fadeDelay = 8): void {
     const bt = this.bannerMat.uniforms['uTime'];
     if (bt) bt.value = (bt.value as number) + dt;
     const wt = this.wfMat.uniforms['uTime'];
     if (wt) wt.value = (wt.value as number) + dt;
+
+    // 同步自由落體中的旗幡並於落地或超時後淡出
+    if (this.bannerMesh) {
+      let dirty = false;
+      for (let i = 0; i < this.banners.length; i++) {
+        const b = this.banners[i]!;
+        if (b.state !== 1 || !b.body) continue;
+        const t = b.body.translation();
+        if (t.y < BANNER_FALL_KILL_Y) {
+          this.hideBanner(i, b);
+          dirty = true;
+          continue;
+        }
+        b.age += dt;
+        const landedFade = Math.max(2.5, fadeDelay * 0.65);
+        if (!b.fading && (b.age >= fadeDelay || (b.age >= landedFade && b.body.isSleeping()))) {
+          b.fading = true;
+          b.fadeTimer = 0;
+        }
+        let scaleMul = 1;
+        if (b.fading) {
+          b.fadeTimer += dt;
+          const p = Math.min(1, b.fadeTimer / 1.1);
+          scaleMul = 1 - p * p;
+          if (p >= 1) {
+            this.hideBanner(i, b);
+            dirty = true;
+            continue;
+          }
+        }
+        const r = b.body.rotation();
+        this.tmpQuat.set(r.x, r.y, r.z, r.w);
+        // 旗幡幾何原點位於頂部，故將剛體中心依旋轉向局部 +Y 補償半高
+        this.tmpOffset.set(0, b.spec.height * 0.5 * scaleMul, 0).applyQuaternion(this.tmpQuat);
+        this.tmpPos.set(t.x + this.tmpOffset.x, t.y + this.tmpOffset.y, t.z + this.tmpOffset.z);
+        this.tmpVecScale.set(b.spec.width * scaleMul, b.spec.height * scaleMul, scaleMul);
+        this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpVecScale);
+        this.bannerMesh.setMatrixAt(i, this.tmpMat);
+        dirty = true;
+      }
+      if (dirty) this.bannerMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // 平滑縮短受損塔身的細瀑布，高度歸零時收埋
+    if (this.wfMesh) {
+      let dirty = false;
+      const k = 1 - Math.exp(-dt * 4.5);
+      for (let i = 0; i < this.waterfalls.length; i++) {
+        const w = this.waterfalls[i]!;
+        if (w.hidden) continue;
+        if (Math.abs(w.currHeight - w.targetHeight) < 0.02 && Math.abs(w.currTopY - w.targetTopY) < 0.02) continue;
+        w.currHeight += (w.targetHeight - w.currHeight) * k;
+        w.currTopY += (w.targetTopY - w.currTopY) * k;
+        if (w.targetHeight <= 0.05 && w.currHeight <= 0.12) {
+          w.currHeight = 0;
+          w.hidden = true;
+        }
+        this.writeWaterfallMatrix(i, w.spec, w.currTopY, w.currHeight);
+        dirty = true;
+      }
+      if (dirty) this.wfMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private hideBanner(index: number, b: BannerRuntime): void {
+    if (b.body) {
+      this.physics.world.removeRigidBody(b.body);
+      b.body = null;
+    }
+    b.state = 2;
+    this.bannerMesh?.setMatrixAt(index, this.zeroMat);
+  }
+
+  /** 重置全部旗幡與瀑布回建築原始狀態 */
+  reset(): void {
+    for (const b of this.banners) {
+      if (b.body) {
+        this.physics.world.removeRigidBody(b.body);
+        b.body = null;
+      }
+      b.state = 0;
+      b.age = 0;
+      b.fading = false;
+      b.fadeTimer = 0;
+    }
+    for (const w of this.waterfalls) {
+      w.currTopY = w.spec.y;
+      w.targetTopY = w.spec.y;
+      w.currHeight = w.spec.height;
+      w.targetHeight = w.spec.height;
+      w.hidden = false;
+    }
+    this.applyInitialTransforms();
   }
 
   dispose(): void {
+    for (const b of this.banners) {
+      if (b.body) {
+        this.physics.world.removeRigidBody(b.body);
+        b.body = null;
+      }
+    }
     this.bannerGeo.dispose();
     this.wfGeo.dispose();
     this.bannerMat.dispose();

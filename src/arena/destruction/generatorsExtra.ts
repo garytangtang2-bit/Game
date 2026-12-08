@@ -98,7 +98,7 @@ export function generateWallWithArch(
   // 拱門兩側各掛一面紅色旗幡
   for (const sign of [-1, 1]) {
     const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, sign * (archHalfW + 1.5), height * 0.72, thickness * 0.58);
-    banners.push({ x: bx, y: by, z: bz, yaw, width: 1.05, height: 2.6 });
+    banners.push({ buildingId: id, x: bx, y: by, z: bz, yaw, width: 1.05, height: 2.6 });
   }
   return { id, name, bricks, colliders, banners, waterfalls: [] };
 }
@@ -186,7 +186,7 @@ export function generateStoneBridge(
     });
   }
   const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, 0, deckY + 0.1, width * 0.52);
-  banners.push({ x: bx, y: by, z: bz, yaw, width: 0.95, height: 2.2 });
+  banners.push({ buildingId: id, x: bx, y: by, z: bz, yaw, width: 0.95, height: 2.2 });
   return { id, name, bricks, colliders, banners, waterfalls: [] };
 }
 
@@ -272,8 +272,8 @@ export function generateClockTower(
 
   // 正面紅旗與兩側細瀑布
   const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, 0, height * 0.72, half + 0.55);
-  banners.push({ x: bx, y: by, z: bz, yaw, width: 1.35, height: 3.6 });
+  banners.push({ buildingId: id, x: bx, y: by, z: bz, yaw, width: 1.35, height: 3.6 });
   const [fx, fy, fz] = toWorld(cx, baseY, cz, yaw, half + 0.45, height * 0.66, 0);
-  waterfalls.push({ x: fx, y: fy, z: fz, yaw: yaw + Math.PI * 0.5, width: 1.25, height: height * 0.68 });
+  waterfalls.push({ buildingId: id, x: fx, y: fy, z: fz, yaw: yaw + Math.PI * 0.5, width: 1.25, height: height * 0.68 });
   return { id, name, bricks, colliders, banners, waterfalls };
 }

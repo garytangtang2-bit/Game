@@ -114,10 +114,10 @@ export function generateRoundTower(
 
   // 塔身紅旗與細瀑布
   const [bx, by, bz] = toWorld(cx, baseY, cz, yaw, 0, height * 0.68, radius + 0.45);
-  banners.push({ x: bx, y: by, z: bz, yaw, width: 1.15, height: 3.1 });
+  banners.push({ buildingId: id, x: bx, y: by, z: bz, yaw, width: 1.15, height: 3.1 });
   if (withWaterfall) {
     const [fx, fy, fz] = toWorld(cx, baseY, cz, yaw, radius + 0.35, height * 0.62, 0);
-    waterfalls.push({ x: fx, y: fy, z: fz, yaw: yaw + Math.PI * 0.5, width: 1.05, height: height * 0.65 });
+    waterfalls.push({ buildingId: id, x: fx, y: fy, z: fz, yaw: yaw + Math.PI * 0.5, width: 1.05, height: height * 0.65 });
   }
   return { id, name, bricks, colliders, banners, waterfalls };
 }

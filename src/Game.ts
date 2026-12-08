@@ -1,4 +1,5 @@
 import { Scene, Vector3 } from 'three';
+import { EXPLOSION_PRESETS } from './arena/destruction/types';
 import { ArenaLevel } from './arena/ArenaLevel';
 import { setupArenaDebugGui, type DebugGuiHandle } from './arena/debugGui';
 import { createTuning, type ArenaTuning } from './arena/tuning';
@@ -332,7 +333,7 @@ export class Game {
     });
   }
 
-  /** ?debug 測試破壞：左鍵向準星射測試炸彈 explode(r=3)，右鍵由主角前方切一條 15 m 直線 slice */
+  /** ?debug 測試破壞：左鍵向準星射測試炸彈（使用中爆半徑 4 m），右鍵由主角前方切一條 15 m 直線 slice */
   private handleDebugDestructionInput(): void {
     const force = this.tuning.destruction.explosionForce;
     if (this.input.consumePress('light')) {
@@ -346,7 +347,12 @@ export class Game {
       const hit = this.physics.world.castRay(ray, 90, true, undefined, CollisionGroups.cameraQuery);
       const dist = hit ? hit.timeOfImpact : 42;
       this.hitPoint.copy(this.rayOrigin).addScaledVector(this.rayDir, dist);
-      const n = this.level.destruction.explode(this.hitPoint, 3.0, force);
+      const n = this.level.destruction.explode(
+        this.hitPoint,
+        EXPLOSION_PRESETS.medium.radius,
+        force,
+        EXPLOSION_PRESETS.medium.upward,
+      );
       if (n > 0) this.camera.addTrauma(0.32);
     }
     if (this.input.consumePress('heavy')) {
