@@ -12,6 +12,7 @@ export interface DebugGuiCallbacks {
   onCloudsChange: () => void;
   onTestShake: () => void;
   onResetBuildings: () => void;
+  onSkillBurstTest: () => void;
 }
 
 export interface DebugGuiHandle {
@@ -106,6 +107,20 @@ export function setupArenaDebugGui(
   ds.add(d, 'supportCheck').name('支撐檢查');
   const bodyCtrl = ds.add(dsState, 'dynamicBodies').name('動態剛體數').disable();
   ds.add(dsState, 'resetBuildings').name('重置全部建築');
+
+  // ── 技能與打擊感 ──
+  const sk = gui.addFolder('技能與打擊感');
+  const s = tuning.skills;
+  const skActions = { burst10: cb.onSkillBurstTest };
+  sk.add(s, 'slowMoEnabled').name('大型命中慢動作');
+  sk.add(s, 'hitstopSec', 0, 0.12, 0.005).name('出招停頓 (s)');
+  sk.add(s, 'bloomFlashPeak', 0, 2.0, 0.05).name('強光閃 Bloom');
+  sk.add(s, 'fireRange', 12, 40, 1).name('火龍捲距離 (m)');
+  sk.add(s, 'fireDuration', 1.2, 4.0, 0.1).name('火龍捲時長 (s)');
+  sk.add(s, 'iceRange', 10, 32, 1).name('冰刺距離 (m)');
+  sk.add(s, 'iceCount', 6, 20, 1).name('冰柱數量');
+  sk.add(skActions, 'burst10').name('連放 10 招壓測');
+  sk.close();
 
   return {
     setDynamicBodyCount: (n: number) => {

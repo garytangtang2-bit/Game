@@ -1,0 +1,88 @@
+import type { Group, Vector3 } from 'three';
+import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
+import type { SkillTuning } from '../arena/tuning';
+import type { CastKind } from '../gameplay/character/AnimConfig';
+
+/** 五大元素（T3 先開放火與冰，其餘保留作 T5 擴充） */
+export type ElementId = 'fire' | 'ice' | 'lightning' | 'wind' | 'earth';
+export type HandSide = 'left' | 'right';
+
+export interface ElementMeta {
+  readonly id: ElementId;
+  readonly name: string;
+  readonly skillName: string;
+  readonly color: string;
+  readonly glowColor: string;
+  readonly unlocked: boolean;
+  readonly castKind: CastKind;
+}
+
+/** 元素輪換順序與視覺設定 */
+export const ELEMENT_ORDER: readonly ElementId[] = ['fire', 'ice', 'lightning', 'wind', 'earth'];
+
+export const ELEMENT_META: Readonly<Record<ElementId, ElementMeta>> = {
+  fire: {
+    id: 'fire', name: '火', skillName: '火龍捲',
+    color: '#ff6a1a', glowColor: '#ffaa33', unlocked: true, castKind: 'shoot',
+  },
+  ice: {
+    id: 'ice', name: '冰', skillName: '冰川突刺',
+    color: '#4fd8ff', glowColor: '#a6f4ff', unlocked: true, castKind: 'raise',
+  },
+  lightning: {
+    id: 'lightning', name: '雷', skillName: '雷龍（未開放）',
+    color: '#a855ff', glowColor: '#d4a5ff', unlocked: false, castKind: 'long',
+  },
+  wind: {
+    id: 'wind', name: '風', skillName: '颶風（未開放）',
+    color: '#5cf2b8', glowColor: '#b5ffe2', unlocked: false, castKind: 'channel',
+  },
+  earth: {
+    id: 'earth', name: '土', skillName: '岩崩（未開放）',
+    color: '#d49b54', glowColor: '#ffd399', unlocked: false, castKind: 'raise',
+  },
+};
+
+export interface AimResult {
+  readonly point: Vector3;
+  readonly direction: Vector3;
+  readonly flatDirection: Vector3;
+  readonly hit: boolean;
+  readonly distance: number;
+}
+
+/** 施法生效時交給各技能實例的共用上下文 */
+export interface SkillCastContext {
+  readonly hand: HandSide;
+  readonly casterPos: Vector3;
+  readonly handPos: Vector3;
+  readonly aim: AimResult;
+  readonly destruction: DestructionSystem;
+  readonly tuning: SkillTuning;
+  readonly onImpact: (bricksBroken: number, trauma: number, bloomBoost: number) => void;
+}
+
+/** 單一技能實作介面 */
+export interface SkillEffect {
+  readonly element: ElementId;
+  readonly group: Group;
+  cast(ctx: SkillCastContext): void;
+  update(dt: number, elapsed: number): void;
+  reset(): void;
+  dispose(): void;
+}
+
+/** 供 HUD 顯示的技能狀態快照 */
+export interface HandHudState {
+  readonly element: ElementId;
+  readonly cooldown: number;
+  readonly cooldownMax: number;
+}
+
+export interface SkillsHudSnapshot {
+  readonly energy: number;
+  readonly energyMax: number;
+  readonly left: HandHudState;
+  readonly right: HandHudState;
+  readonly aimHit: boolean;
+}

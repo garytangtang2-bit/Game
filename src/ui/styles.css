@@ -267,6 +267,64 @@ html, body {
   transition: background-color 0.2s;
 }
 .hud-bar-fill.active { background: linear-gradient(90deg, #ffbe44, #ffe58a); }
+.hud-bar-fill.mana { background: linear-gradient(90deg, #2d8cff, #68ecff); }
+.hud-mana-val { color: #8be8ff; font-variant-numeric: tabular-nums; }
+.hud-crosshair {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid rgba(255, 255, 255, 0.72);
+  border-radius: 50%;
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.65);
+  transition: transform 0.12s var(--ease-out), border-color 0.12s;
+}
+.hud-crosshair::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.9);
+}
+.hud-crosshair.hit { border-color: #ffbe55; transform: translate(-50%, -50%) scale(1.18); }
+.hud-bottom { display: flex; align-items: flex-end; gap: 14px; }
+.hud-hands { display: flex; gap: 8px; }
+.hud-hand {
+  position: relative;
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--elem-col, #ff6a1a) 45%, #161620), rgba(14, 14, 22, 0.88));
+  border: 2px solid var(--elem-col, #ff6a1a);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--elem-col, #ff6a1a) 40%, transparent);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+.hud-hand.cooling { filter: grayscale(0.65) brightness(0.7); }
+.hud-hand-key { font-size: 10px; color: rgba(255, 255, 255, 0.72); letter-spacing: 0.04em; }
+.hud-hand-elem { font-size: 20px; font-weight: 700; line-height: 1.05; color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85); }
+.hud-hand-skill { font-size: 10px; color: rgba(242, 232, 213, 0.86); }
+.hud-hand-cd { position: absolute; inset: 0; display: grid; place-items: center; font-size: 15px; font-weight: 700; color: #ffd685; text-shadow: 0 1px 6px #000; }
+.hud-elems { display: flex; justify-content: center; gap: 6px; margin-bottom: 2px; }
+.hud-elem-badge {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--elem-col, #aaa) 55%, transparent);
+  color: var(--paper);
+  background: rgba(20, 20, 30, 0.65);
+}
+.hud-elem-badge.equipped { background: color-mix(in srgb, var(--elem-col, #ff6a1a) 40%, #1a1a24); border-color: var(--elem-col); }
+.hud-elem-badge.locked { opacity: 0.38; border-style: dashed; }
 .hud-controls {
   font-size: 12px;
   letter-spacing: 0.06em;

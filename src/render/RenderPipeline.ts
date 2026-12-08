@@ -47,6 +47,7 @@ export class RenderPipeline {
   /** Bloom 效果（供調參面板即時調整） */
   bloomEffect: BloomEffect | null = null;
   private pendingBloom: BloomTuning | null = null;
+  private bloomBoost = 0;
   private lut: LookupTexture | null = null;
   private readonly effects: Effect[] = [];
   /** 每幀額外的渲染（例如簡介頁低畫質模式）可覆寫像素比上限 */
@@ -174,9 +175,17 @@ export class RenderPipeline {
   applyBloomTuning(b: BloomTuning): void {
     this.pendingBloom = { ...b };
     if (!this.bloomEffect) return;
-    this.bloomEffect.intensity = b.intensity;
+    this.bloomEffect.intensity = b.intensity + this.bloomBoost;
     this.bloomEffect.luminanceMaterial.threshold = b.threshold;
     this.bloomEffect.mipmapBlurPass.radius = b.radius;
+  }
+
+  /** 技能打擊感用：短暫疊加 Bloom 強度，不覆寫基礎調參 */
+  setBloomBoost(boost: number): void {
+    this.bloomBoost = Math.max(0, boost);
+    if (!this.bloomEffect) return;
+    const base = this.pendingBloom?.intensity ?? 0.55;
+    this.bloomEffect.intensity = base + this.bloomBoost;
   }
 
   /** resize 後的回呼（例如更新 CSM 視錐） */

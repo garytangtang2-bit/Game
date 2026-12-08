@@ -75,6 +75,37 @@ export interface CloudTuning {
   height: number;
 }
 
+export interface SkillTuning {
+  /** 最大魔力能量 */
+  energyMax: number;
+  /** 每秒自動回復魔力 */
+  energyRegen: number;
+  /** 火龍捲冷卻（秒） */
+  fireCooldown: number;
+  /** 火龍捲能量消耗 */
+  fireCost: number;
+  /** 火龍捲推進距離（m） */
+  fireRange: number;
+  /** 火龍捲持續時間（秒） */
+  fireDuration: number;
+  /** 冰川突刺冷卻（秒） */
+  iceCooldown: number;
+  /** 冰川突刺能量消耗 */
+  iceCost: number;
+  /** 冰川突刺推進距離（m） */
+  iceRange: number;
+  /** 冰川突刺冰柱數量 */
+  iceCount: number;
+  /** 出招停頓時間（秒，預設 0.07s = 70ms） */
+  hitstopSec: number;
+  /** 大型命中慢動作開關 */
+  slowMoEnabled: boolean;
+  /** 大型命中慢動作門檻（單次破磚數） */
+  slowMoBrickThreshold: number;
+  /** 強光閃 Bloom 疊加峰值 */
+  bloomFlashPeak: number;
+}
+
 export interface ArenaTuning {
   move: MoveTuning;
   light: LightTuning;
@@ -82,6 +113,7 @@ export interface ArenaTuning {
   bloom: BloomTuning;
   clouds: CloudTuning;
   destruction: DestructionTuning;
+  skills: SkillTuning;
 }
 
 /** T1 預設調參值 */
@@ -140,6 +172,22 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
     explosionForce: EXPLOSION_PRESETS.medium.force,
     supportCheck: true,
   },
+  skills: {
+    energyMax: 100,
+    energyRegen: 22,
+    fireCooldown: 2.2,
+    fireCost: 30,
+    fireRange: 25,
+    fireDuration: 2.5,
+    iceCooldown: 2.0,
+    iceCost: 26,
+    iceRange: 20,
+    iceCount: 14,
+    hitstopSec: 0.07,
+    slowMoEnabled: true,
+    slowMoBrickThreshold: 12,
+    bloomFlashPeak: 0.95,
+  },
 };
 
 /** 複製一份可修改的調參物件 */
@@ -151,6 +199,7 @@ export function createTuning(): ArenaTuning {
     bloom: { ...DEFAULT_TUNING.bloom },
     clouds: { ...DEFAULT_TUNING.clouds },
     destruction: { ...DEFAULT_TUNING.destruction },
+    skills: { ...DEFAULT_TUNING.skills },
   };
 }
 

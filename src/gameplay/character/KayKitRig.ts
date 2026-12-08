@@ -150,18 +150,24 @@ export class HandGlowRig {
     this.right.visible = false;
   }
 
-  update(dt: number, targetIntensity: number): void {
+  setColors(leftHex: string, rightHex: string): void {
+    this.leftMat.color.set(leftHex);
+    this.rightMat.color.set(rightHex);
+  }
+
+  update(dt: number, targetIntensity: number, boostL = 0, boostR = 0): void {
     this.phase += dt * 11;
     this.intensity += (targetIntensity - this.intensity) * Math.min(1, dt * 12);
-    const active = this.intensity > 0.02;
-    this.left.visible = active;
-    this.right.visible = active;
-    if (!active) return;
+    const effL = this.intensity + boostL;
+    const effR = this.intensity + boostR;
+    this.left.visible = effL > 0.02;
+    this.right.visible = effR > 0.02;
+    if (!this.left.visible && !this.right.visible) return;
     const pulseL = 0.85 + Math.sin(this.phase) * 0.2;
     const pulseR = 0.85 + Math.cos(this.phase * 1.3) * 0.2;
-    this.left.scale.setScalar((0.6 + this.intensity * 0.9) * pulseL);
-    this.right.scale.setScalar((0.6 + this.intensity * 0.9) * pulseR);
-    this.leftMat.opacity = Math.min(0.95, this.intensity * 0.85);
-    this.rightMat.opacity = Math.min(0.95, this.intensity * 0.85);
+    this.left.scale.setScalar((0.6 + effL * 0.95) * pulseL);
+    this.right.scale.setScalar((0.6 + effR * 0.95) * pulseR);
+    this.leftMat.opacity = Math.min(1.0, effL * 0.88);
+    this.rightMat.opacity = Math.min(1.0, effR * 0.88);
   }
 }

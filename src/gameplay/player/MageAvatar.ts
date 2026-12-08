@@ -32,6 +32,8 @@ export class MageAvatar {
   private wasDashing = false;
   private jumpStartTimer = 0;
   private landTimer = 0;
+  private handBoostL = 0;
+  private handBoostR = 0;
 
   constructor() {
     this.root.name = 'mageAvatar';
@@ -77,12 +79,35 @@ export class MageAvatar {
     return this.anim.cast(kind);
   }
 
+  /** 更新左右手裝備元素對應的魔光顏色 */
+  setHandElementColors(leftHex: string, rightHex: string): void {
+    this.handGlow?.setColors(leftHex, rightHex);
+  }
+
+  /** 施法瞬間加劇指定手部發光（自動衰減） */
+  pulseHandGlow(hand: 'left' | 'right', strength = 1.6): void {
+    if (hand === 'left') this.handBoostL = Math.max(this.handBoostL, strength);
+    else this.handBoostR = Math.max(this.handBoostR, strength);
+  }
+
+  /** 取得指定手部世界座標（模型未載入時回退至胸口前方） */
+  getHandWorldPosition(hand: 'left' | 'right', out: Vector3): Vector3 {
+    const node = hand === 'left' ? this.handGlow?.left : this.handGlow?.right;
+    if (node) {
+      this.root.updateMatrixWorld(true);
+      return node.getWorldPosition(out);
+    }
+    return out.copy(this.root.position).setY(this.root.position.y + 0.9);
+  }
+
   reset(): void {
     this.phase = 0;
     this.wasGrounded = true;
     this.wasDashing = false;
     this.jumpStartTimer = 0;
     this.landTimer = 0;
+    this.handBoostL = 0;
+    this.handBoostR = 0;
     this.modelHolder.position.set(0, 0, 0);
     this.hoverRingMat.opacity = 0;
     this.anim?.cancelCast();
@@ -102,8 +127,10 @@ export class MageAvatar {
     const targetRing = state.hovering ? 0.72 : 0;
     this.hoverRingMat.opacity += (targetRing - this.hoverRingMat.opacity) * Math.min(1, dt * 10);
     this.hoverRing.rotation.z += dt * 2.4;
-    const glowTarget = this.anim?.isCasting ? 1.0 : state.hovering ? 0.72 : state.dashing ? 0.55 : 0;
-    this.handGlow?.update(dt, glowTarget);
+    const glowTarget = this.anim?.isCasting ? 1.15 : state.hovering ? 0.72 : state.dashing ? 0.55 : 0.18;
+    this.handBoostL = Math.max(0, this.handBoostL - dt * 3.2);
+    this.handBoostR = Math.max(0, this.handBoostR - dt * 3.2);
+    this.handGlow?.update(dt, glowTarget, this.handBoostL, this.handBoostR);
     this.cape?.update(dt, speed, state.verticalSpeed, state.dashing);
 
     if (this.anim) {

@@ -1,0 +1,209 @@
+import { Group, Vector3, type PerspectiveCamera } from 'three';
+import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
+import type { SkillTuning } from '../arena/tuning';
+import type { Input } from '../core/Input';
+import type { Time } from '../core/Time';
+import type { ThirdPersonCamera } from '../gameplay/camera/ThirdPersonCamera';
+import type { MageAvatar } from '../gameplay/player/MageAvatar';
+import type { PlayerController } from '../gameplay/player/PlayerController';
+import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import type { RenderPipeline } from '../render/RenderPipeline';
+import { AimRaycaster } from './AimRaycaster';
+import { CastJuice } from './CastJuice';
+import { FireTornadoSkill } from './FireTornadoSkill';
+import { GlacierSpikeSkill } from './GlacierSpikeSkill';
+import { MagicCircle } from './MagicCircle';
+import {
+  ELEMENT_META, ELEMENT_ORDER, type ElementId, type HandSide,
+  type SkillEffect, type SkillsHudSnapshot,
+} from './types';
+import { SparkParticlePool } from './VfxPools';
+
+interface HandSlot {
+  element: ElementId;
+  cooldown: number;
+  cooldownMax: number;
+}
+
+/**
+ * 技能總管：
+ * - 管理左右手裝備元素（Q/E 輪換，預設左火右冰）、能量條與冷卻
+ * - 左鍵放左手技、右鍵放右手技，經 avatar.cast(...) 於出招幀觸發
+ * - 協調瞄準射線、共用粒子池、法陣光圈與打擊感（hit-stop / 震屏 / Bloom 閃光 / 慢動作）
+ */
+export class SkillManager {
+  readonly group = new Group();
+  readonly juice: CastJuice;
+  readonly sparks = new SparkParticlePool(560);
+  private readonly aim: AimRaycaster;
+  private readonly magicCircle = new MagicCircle();
+  private readonly skills = new Map<ElementId, SkillEffect>();
+  private readonly leftHand: HandSlot = { element: 'fire', cooldown: 0, cooldownMax: 2.2 };
+  private readonly rightHand: HandSlot = { element: 'ice', cooldown: 0, cooldownMax: 2.0 };
+  private readonly tmpHandPos = new Vector3();
+
+  energy: number;
+  private aimHit = false;
+  private castGen = 0;
+
+  constructor(
+    physics: PhysicsWorld,
+    time: Time,
+    private readonly camera: ThirdPersonCamera,
+    pipeline: RenderPipeline,
+    private readonly player: PlayerController,
+    private readonly avatar: MageAvatar,
+    private readonly destruction: DestructionSystem,
+    private readonly tuning: SkillTuning,
+  ) {
+    this.group.name = 'skillManager';
+    this.energy = tuning.energyMax;
+    this.aim = new AimRaycaster(physics);
+    this.juice = new CastJuice(time, camera, pipeline, tuning);
+
+    const fire = new FireTornadoSkill(this.sparks);
+    const ice = new GlacierSpikeSkill(this.sparks);
+    this.skills.set('fire', fire);
+    this.skills.set('ice', ice);
+
+    this.group.add(this.sparks.points, this.magicCircle.mesh, fire.group, ice.group);
+    this.syncHandColors();
+  }
+
+  /** 每幀處理輸入、能量回復、冷卻與全部技能動畫更新 */
+  update(gameDt: number, realDt: number, elapsed: number, input: Input, simulating: boolean): void {
+    this.juice.update(realDt);
+    if (simulating) {
+      this.energy = Math.min(this.tuning.energyMax, this.energy + this.tuning.energyRegen * gameDt);
+      this.leftHand.cooldown = Math.max(0, this.leftHand.cooldown - gameDt);
+      this.rightHand.cooldown = Math.max(0, this.rightHand.cooldown - gameDt);
+
+      // Q 輪換左手元素、E 輪換右手元素（跳過尚未開放的元素）
+      if (input.consumePress('skill1', 0.16)) this.cycleHand('left');
+      if (input.consumePress('skill2', 0.16)) this.cycleHand('right');
+      if (input.consumePress('light', 0.16)) this.tryCast('left');
+      if (input.consumePress('heavy', 0.16)) this.tryCast('right');
+
+      const aimNow = this.aim.sample(this.camera.camera);
+      this.aimHit = aimNow.hit;
+    }
+
+    this.magicCircle.update(gameDt, this.avatar.root.position);
+    this.sparks.update(gameDt);
+    for (const s of this.skills.values()) s.update(gameDt, elapsed);
+  }
+
+  /** 切換指定手部裝備至下一個已開放元素 */
+  cycleHand(hand: HandSide): void {
+    const slot = hand === 'left' ? this.leftHand : this.rightHand;
+    const idx = ELEMENT_ORDER.indexOf(slot.element);
+    for (let step = 1; step <= ELEMENT_ORDER.length; step++) {
+      const next = ELEMENT_ORDER[(idx + step) % ELEMENT_ORDER.length]!;
+      if (ELEMENT_META[next].unlocked) {
+        slot.element = next;
+        break;
+      }
+    }
+    this.syncHandColors();
+  }
+
+  /** 嘗試施放指定手部技能（檢查解鎖、冷卻與魔力），於出招幀生效 */
+  tryCast(hand: HandSide, ignoreCost = false): boolean {
+    const slot = hand === 'left' ? this.leftHand : this.rightHand;
+    const meta = ELEMENT_META[slot.element];
+    const effect = this.skills.get(slot.element);
+    if (!meta.unlocked || !effect) return false;
+
+    const cost = slot.element === 'fire' ? this.tuning.fireCost : this.tuning.iceCost;
+    const cd = slot.element === 'fire' ? this.tuning.fireCooldown : this.tuning.iceCooldown;
+    if (!ignoreCost && (slot.cooldown > 0 || this.energy < cost)) return false;
+
+    if (!ignoreCost) {
+      this.energy = Math.max(0, this.energy - cost);
+      slot.cooldown = cd;
+      slot.cooldownMax = cd;
+    }
+
+    // 施法前立即面向準星方向、點亮雙手魔光並展開腳底法陣
+    const aimPre = this.aim.sample(this.camera.camera);
+    const faceYaw = Math.atan2(-aimPre.flatDirection.x, -aimPre.flatDirection.z);
+    this.player.faceYaw(faceYaw);
+    this.avatar.pulseHandGlow(hand, 1.85);
+    this.magicCircle.trigger(this.avatar.root.position, meta.color, 0.92);
+
+    const token = this.castGen;
+    void this.avatar.cast(meta.castKind).then(() => {
+      if (token !== this.castGen) return;
+      const aimRelease = this.aim.sample(this.camera.camera);
+      this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
+      this.juice.triggerCast(slot.element === 'fire' ? 0.28 : 0.24, 0.9);
+      effect.cast({
+        hand,
+        casterPos: this.player.position,
+        handPos: this.tmpHandPos.clone(),
+        aim: aimRelease,
+        destruction: this.destruction,
+        tuning: this.tuning,
+        onImpact: (bricks, trauma, bloom) => this.juice.triggerImpact(bricks, trauma, bloom),
+      });
+    });
+    return true;
+  }
+
+  /** 除錯效能測試：無視冷卻與能量，在 2 秒內連放 10 招交替測試 FPS */
+  triggerBurstTest(camera: PerspectiveCamera): void {
+    const token = this.castGen;
+    for (let i = 0; i < 10; i++) {
+      window.setTimeout(() => {
+        if (token !== this.castGen) return;
+        const hand: HandSide = i % 2 === 0 ? 'left' : 'right';
+        const slot = hand === 'left' ? this.leftHand : this.rightHand;
+        const effect = this.skills.get(slot.element);
+        if (!effect) return;
+        const aim = this.aim.sample(camera);
+        this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
+        effect.cast({
+          hand, casterPos: this.player.position, handPos: this.tmpHandPos.clone(),
+          aim, destruction: this.destruction, tuning: this.tuning,
+          onImpact: (b, t, bl) => this.juice.triggerImpact(b, t, bl),
+        });
+      }, i * 180);
+    }
+  }
+
+  getHudSnapshot(): SkillsHudSnapshot {
+    return {
+      energy: this.energy,
+      energyMax: this.tuning.energyMax,
+      left: { ...this.leftHand },
+      right: { ...this.rightHand },
+      aimHit: this.aimHit,
+    };
+  }
+
+  private syncHandColors(): void {
+    this.avatar.setHandElementColors(
+      ELEMENT_META[this.leftHand.element].glowColor,
+      ELEMENT_META[this.rightHand.element].glowColor,
+    );
+  }
+
+  reset(): void {
+    this.castGen++;
+    this.energy = this.tuning.energyMax;
+    this.leftHand.cooldown = 0;
+    this.rightHand.cooldown = 0;
+    this.juice.reset();
+    this.magicCircle.reset();
+    this.sparks.reset();
+    for (const s of this.skills.values()) s.reset();
+    this.syncHandColors();
+  }
+
+  dispose(): void {
+    this.castGen++;
+    this.magicCircle.dispose();
+    this.sparks.dispose();
+    for (const s of this.skills.values()) s.dispose();
+  }
+}

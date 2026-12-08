@@ -259,6 +259,41 @@ export class DestructionSystem {
   }
 
   /**
+   * 龍捲旋渦力：對半徑內動態碎片疊加切向、向上與輕微向心／離心速度，令碎磚被捲起再甩出。
+   */
+  swirlDebris(center: Vector3, radius: number, tangentSpeed: number, upSpeed: number, radialPull = -1.2): void {
+    const r2 = radius * radius;
+    const safeR = Math.max(0.01, radius);
+    for (const rec of this.activeDebris) {
+      if (!rec.body) continue;
+      const t = rec.body.translation();
+      const dx = t.x - center.x;
+      const dy = t.y - center.y;
+      const dz = t.z - center.z;
+      const h2 = dx * dx + dz * dz;
+      if (h2 > r2 || dy < -2 || dy > 14) continue;
+      const hDist = Math.sqrt(h2);
+      const falloff = Math.max(0.2, 1 - hDist / safeR);
+      const invH = hDist > 0.08 ? 1 / hDist : 0;
+      // 切向方向 (-dz, dx) 配合高度漸增外甩
+      const rx = dx * invH;
+      const rz = dz * invH;
+      const tx = -rz;
+      const tz = rx;
+      const outBias = dy > 4.5 ? Math.abs(radialPull) * 1.4 : radialPull;
+      const cur = rec.body.linvel();
+      this.tmpVec.set(
+        cur.x + (tx * tangentSpeed + rx * outBias) * falloff,
+        cur.y + upSpeed * falloff,
+        cur.z + (tz * tangentSpeed + rz * outBias) * falloff,
+      );
+      this.clampDebrisVelocity(this.tmpVec);
+      rec.body.wakeUp();
+      rec.body.setLinvel({ x: this.tmpVec.x, y: this.tmpVec.y, z: this.tmpVec.z }, true);
+    }
+  }
+
+  /**
    * 沿線段切割破壞 API（供「冰川突刺」、「天降光柱」與 ?debug 右鍵測試使用）。
    * @param force 切割向外初速基準（單位：m/s，內部限制上限 14 m/s）
    */

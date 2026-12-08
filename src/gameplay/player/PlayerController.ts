@@ -214,6 +214,12 @@ export class PlayerController {
     this.body.setNextKinematicRotation({ x: this.q.x, y: this.q.y, z: this.q.z, w: this.q.w });
   }
 
+  /** 施法時立即朝向瞄準水平角 */
+  faceYaw(yaw: number): void {
+    this.yaw = yaw;
+    this.applyRotation();
+  }
+
   /** 傳送到指定位置（重生或重新開始時使用） */
   teleport(p: Vector3, yaw: number): void {
     this.body.setTranslation({ x: p.x, y: p.y, z: p.z }, true);

@@ -1,9 +1,7 @@
-import { Scene, Vector3 } from 'three';
-import { EXPLOSION_PRESETS } from './arena/destruction/types';
+import { Scene } from 'three';
 import { ArenaLevel } from './arena/ArenaLevel';
 import { setupArenaDebugGui, type DebugGuiHandle } from './arena/debugGui';
 import { createTuning, type ArenaTuning } from './arena/tuning';
-import { CollisionGroups } from './physics/Groups';
 import type { GameBus } from './core/Events';
 import { Input } from './core/Input';
 import type { Settings } from './core/Settings';
@@ -18,6 +16,7 @@ import { LAYER_DETAIL, LAYER_PROP } from './render/Layers';
 import { disposeLoaders } from './render/Loaders';
 import { QUALITY_LABELS } from './render/Quality';
 import { RenderPipeline } from './render/RenderPipeline';
+import { SkillManager } from './skills/SkillManager';
 import { DebugPanel } from './ui/DebugPanel';
 import { Hud } from './ui/Hud';
 import { PauseMenu } from './ui/PauseMenu';
@@ -42,6 +41,7 @@ export class Game {
   readonly player: PlayerController;
   readonly avatar: MageAvatar;
   readonly opponent: Opponent;
+  readonly skills: SkillManager;
   readonly hud: Hud;
   readonly debug: DebugPanel | null;
   readonly pause: PauseMenu;
@@ -49,10 +49,6 @@ export class Game {
   frameHook: FrameHook | null = null;
 
   private readonly look = { x: 0, y: 0 };
-  private readonly rayOrigin = new Vector3();
-  private readonly rayDir = new Vector3();
-  private readonly hitPoint = new Vector3();
-  private readonly sliceEnd = new Vector3();
   private debugGui: DebugGuiHandle | null = null;
   private titleAngle = 0;
   private physicsDebug = false;
@@ -90,6 +86,11 @@ export class Game {
     this.scene.add(this.opponent.root);
     this.player = new PlayerController(physics, this.level.playerStart, this.level.playerStartYaw, this.tuning.move);
     physics.bind(this.player.body, this.avatar.root);
+    this.skills = new SkillManager(
+      physics, this.time, this.camera, this.pipeline, this.player,
+      this.avatar, this.level.destruction, this.tuning.skills,
+    );
+    this.scene.add(this.skills.group);
 
     this.hud = new Hud(ui);
     this.debug = debugMode ? new DebugPanel(ui) : null;
@@ -117,6 +118,7 @@ export class Game {
     this.physics.step();
     this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
     this.avatar.reset();
+    this.skills.reset();
     this.camera.reset(this.level.playerStartYaw);
 
     const r = this.pipeline.renderer;
@@ -140,6 +142,7 @@ export class Game {
     this.pipeline.setPixelRatioOverride(null);
     this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
     this.avatar.reset();
+    this.skills.reset();
     this.camera.reset(this.level.playerStartYaw);
     this.enterPlaying();
     const ok = await this.input.requestPointerLock();
@@ -178,6 +181,7 @@ export class Game {
 
   private restart(): void {
     this.level.reset();
+    this.skills.reset();
     this.player.teleport(this.level.playerStart, this.level.playerStartYaw);
     this.avatar.reset();
     this.opponent.reset(this.level.opponentStart, this.level.playerStart);
@@ -240,6 +244,7 @@ export class Game {
   private readonly frame = (now: number): void => {
     const steps = this.time.begin(now);
     const realDt = this.time.realDelta;
+    const gameDt = this.time.delta;
     const simulating = this.state === 'playing' || this.state === 'bench';
 
     if (simulating) {
@@ -254,7 +259,7 @@ export class Game {
       }
     }
     this.physics.interpolate(this.time.alpha);
-    this.avatar.update(simulating ? realDt : 0, {
+    this.avatar.update(simulating ? gameDt : 0, {
       velocity: this.player.velocity,
       verticalSpeed: this.player.verticalSpeed,
       yaw: this.player.yaw,
@@ -262,24 +267,25 @@ export class Game {
       dashing: this.player.dashing,
       hovering: this.player.hovering,
     });
-    this.opponent.update(realDt);
+    this.opponent.update(simulating ? gameDt : realDt);
 
     if (simulating) {
       this.input.consumeLook(this.look);
-      if (this.debugMode) this.handleDebugDestructionInput();
       this.frameHook?.(realDt);
       this.camera.update(realDt, this.look, this.avatar.root.position);
+      this.skills.update(gameDt, realDt, this.time.elapsed, this.input, true);
       this.hud.update(
         this.player.stamina,
         this.tuning.move.staminaMax,
         this.player.dashCooldownTimer,
         this.player.hovering,
+        this.skills.getHudSnapshot(),
       );
     } else if (this.state === 'title' || this.state === 'loading') {
       this.updateTitleCamera(realDt);
     }
 
-    this.level.update(realDt, this.time.realElapsed);
+    this.level.update(simulating ? gameDt : realDt, this.time.elapsed);
     this.atmosphere.update();
     if (this.physicsDebug) this.physics.updateDebug();
     this.pipeline.render(realDt);
@@ -333,41 +339,6 @@ export class Game {
     });
   }
 
-  /** ?debug 測試破壞：左鍵向準星射測試炸彈（使用中爆半徑 4 m），右鍵由主角前方切一條 15 m 直線 slice */
-  private handleDebugDestructionInput(): void {
-    const force = this.tuning.destruction.explosionForce;
-    if (this.input.consumePress('light')) {
-      const cam = this.camera.camera;
-      cam.getWorldPosition(this.rayOrigin);
-      cam.getWorldDirection(this.rayDir);
-      const ray = new this.physics.R.Ray(
-        { x: this.rayOrigin.x, y: this.rayOrigin.y, z: this.rayOrigin.z },
-        { x: this.rayDir.x, y: this.rayDir.y, z: this.rayDir.z },
-      );
-      const hit = this.physics.world.castRay(ray, 90, true, undefined, CollisionGroups.cameraQuery);
-      const dist = hit ? hit.timeOfImpact : 42;
-      this.hitPoint.copy(this.rayOrigin).addScaledVector(this.rayDir, dist);
-      const n = this.level.destruction.explode(
-        this.hitPoint,
-        EXPLOSION_PRESETS.medium.radius,
-        force,
-        EXPLOSION_PRESETS.medium.upward,
-      );
-      if (n > 0) this.camera.addTrauma(0.32);
-    }
-    if (this.input.consumePress('heavy')) {
-      const cam = this.camera.camera;
-      cam.getWorldDirection(this.rayDir);
-      this.rayDir.y = 0;
-      if (this.rayDir.lengthSq() < 0.001) this.rayDir.set(0, 0, -1);
-      else this.rayDir.normalize();
-      this.rayOrigin.copy(this.player.position).add(new Vector3(0, 1.2, 0)).addScaledVector(this.rayDir, 1.2);
-      this.sliceEnd.copy(this.rayOrigin).addScaledVector(this.rayDir, 15);
-      const n = this.level.destruction.slice(this.rayOrigin, this.sliceEnd, 2.4, force * 0.9);
-      if (n > 0) this.camera.addTrauma(0.38);
-    }
-  }
-
   private setupDebugGui(panel: DebugPanel): void {
     this.debugGui = setupArenaDebugGui(panel.gui, this.tuning, this.settings, {
       onQualityChange: (v) => {
@@ -383,7 +354,7 @@ export class Game {
         this.physics.setDebugVisible(this.scene, v);
       },
       onTimeScaleChange: (v) => {
-        this.time.timeScale = v;
+        this.skills.juice.setBaseTimeScale(v);
       },
       onLightOrFogChange: () => {
         this.atmosphere.applyLightAndFog(this.tuning.light, this.tuning.fog);
@@ -393,6 +364,7 @@ export class Game {
       onCloudsChange: () => this.level.applyTuning(this.tuning, this.atmosphere.sunDirection),
       onTestShake: () => this.camera.addTrauma(0.6),
       onResetBuildings: () => this.level.destruction.reset(),
+      onSkillBurstTest: () => this.skills.triggerBurstTest(this.camera.camera),
     });
   }
 
