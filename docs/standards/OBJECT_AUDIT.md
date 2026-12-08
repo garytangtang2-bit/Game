@@ -32,7 +32,9 @@ Gary 2026-12-08：「遊戲裏面每一個物件全部都要重新整過，要�
 
 | 項目 | 檔案 | 任務 | 狀態 |
 |---|---|---|---|
-| 石材同光照（塔、牆、岩石：暖灰淡紫、青苔、去白閃點） | `src/arena/destruction/DestructionMaterials.ts` 等 | T10a | 進行中 |
-| 地面（草覆蓋、花、碎石、自然石路） | `src/arena/ground/**` | T10b | 進行中 |
-| 瀑布、石拱橋水道、島邊霧 | `src/arena/setpieces/**`（新） | T10c | 進行中 |
-| 雲海柔化（軟邊、粉金輪廓光） | `src/arena/sky/**` | T10d | 進行中 |
+| 石材同光照（塔、牆、岩石：暖灰淡紫、青苔、去白閃點） | `src/arena/destruction/DestructionMaterials.ts` 等 | T10a、T10a2 | 已完成（746c40f、849c151）：塔身 #39274d、岩石 #5f457c（仍偏紫，T11a） |
+| 地面（草覆蓋、花、碎石、自然石路） | `src/arena/ground/**` | T10b、T10b_fix1 | 已完成（ba2c153）：地面 #806c30、草 ≤ 0.57 m、記憶體 214 MB |
+| 瀑布、石拱橋水道、島邊霧 | `src/arena/setpieces/**`（新） | T10c、T10c_fix1 | 已完成（ba2c153）；島邊雲團仍擋住部分（T11a） |
+| 雲海柔化（軟邊、粉金輪廓光） | `src/arena/sky/**` | T10d | 已完成（13b3f36）：雲 #916fa7 → #be9fb5；網點顆粒（T11a） |
+
+驗收（ba2c153，中畫質試玩版）：60 fps、draw calls 179–189 / 400、75.5 萬三角形、Boss 四招首次 16.9 ms、新編譯 0、載入 7.8 s。
