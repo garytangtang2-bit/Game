@@ -1,6 +1,6 @@
 import { ELEMENT_META, ELEMENT_ORDER, type ElementId, type SkillsHudSnapshot } from '../skills/types';
 import { h } from './dom';
-import { ELEMENT_SVG, hoodPortraitSvg, LOCK_SVG, mouseButtonSvg, ULT_SVG } from './hudIcons';
+import { bossArmIconSvg, ELEMENT_SVG, hoodPortraitSvg, LOCK_SVG, mouseButtonSvg, ULT_SVG } from './hudIcons';
 import type { ReadonlyUiState } from './UiState';
 
 export interface DuelHudState {
@@ -29,12 +29,17 @@ interface SkillSlotDom {
   flashTimer: number;
 }
 
+interface BossArmDom {
+  root: HTMLDivElement;
+  fill: HTMLDivElement;
+}
+
 const ENERGY_SEGMENTS = 10;
 
 /**
  * 戰鬥 HUD（對照 docs/concept/magic-duel-keyart.png，全部讀 ReadonlyUiState）：
  * - 畫面正中：細十字準星（1px 暗邊、元素色、指敵變紅收縮、普攻擴散、四斜線命中標記）
- * - 頂部左／右：紅／紫兜帽菱形頭像＋斜角血條＋數值
+ * - 頂部左：玩家血條；頂部中：古岩守衛大血條（橙金漸變＋白色受傷延遲條＋狂暴紅框脈動＋左右手臂耐久圖示）
  * - 底部中：5 格金屬框技能列（按鍵數字、能量消耗、冷卻掃描與完成閃光、能量不足變灰紅字）＋分格能量條
  * - 左下：「左鍵：普攻元素」與「右鍵：所選技能」雙元素圈（附滑鼠圖示提示）
  * - 右下：大招儲能圓環
@@ -47,8 +52,15 @@ export class Hud {
   private unsubHit: (() => void) | null = null;
   private readonly playerHpFill: HTMLDivElement;
   private readonly playerHpText: HTMLSpanElement;
-  private readonly oppHpFill: HTMLDivElement;
-  private readonly oppHpText: HTMLSpanElement;
+  private readonly bossPanel: HTMLDivElement;
+  private readonly bossNameEl: HTMLSpanElement;
+  private readonly bossHpFill: HTMLDivElement;
+  private readonly bossHpTrail: HTMLDivElement;
+  private readonly bossHpText: HTMLSpanElement;
+  private readonly bossArmL: BossArmDom;
+  private readonly bossArmR: BossArmDom;
+  private bossTrailRatio = 1;
+  private lastHudUpdateMs = 0;
   private readonly leftOrb: OrbDom;
   private readonly rightOrb: OrbDom;
   private readonly skillSlots = new Map<ElementId, SkillSlotDom>();
@@ -79,11 +91,21 @@ export class Hud {
     );
     this.playerHpFill = h('div', { class: 'hud-hp-fill player' });
     this.playerHpText = h('span', { class: 'hud-hp-num' }, '4200 / 4200');
-    this.oppHpFill = h('div', { class: 'hud-hp-fill opponent' });
-    this.oppHpText = h('span', { class: 'hud-hp-num right' }, '4200 / 4200');
+    this.bossNameEl = h('span', { class: 'boss-bar-name' }, '古岩守衛');
+    this.bossHpText = h('span', { class: 'boss-bar-num' }, '3000 / 3000');
+    this.bossHpTrail = h('div', { class: 'boss-hp-trail' });
+    this.bossHpFill = h('div', { class: 'boss-hp-fill' });
+    this.bossArmL = this.buildBossArm('left', '左臂');
+    this.bossArmR = this.buildBossArm('right', '右臂');
+    this.bossPanel = h(
+      'div',
+      { class: 'boss-bar-panel' },
+      h('div', { class: 'boss-bar-head' }, this.bossNameEl, this.bossHpText),
+      h('div', { class: 'boss-hp-track' }, this.bossHpTrail, this.bossHpFill),
+      h('div', { class: 'boss-arms-row' }, this.bossArmL.root, this.bossArmR.root),
+    );
 
     const topLeft = this.buildHpBlock('player', this.playerHpFill, this.playerHpText);
-    const topRight = this.buildHpBlock('opponent', this.oppHpFill, this.oppHpText);
     this.leftOrb = this.buildOrb('left', '普攻', 'fire');
     this.rightOrb = this.buildOrb('right', '技能', 'fire');
 
@@ -138,7 +160,8 @@ export class Hud {
       'div',
       { class: 'hud-duel hidden' },
       this.crosshair,
-      h('div', { class: 'hud-top-bar' }, topLeft, topRight),
+      h('div', { class: 'hud-top-bar' }, topLeft),
+      this.bossPanel,
       h('div', { class: 'hud-bottom-left' }, this.leftOrb.root, this.rightOrb.root),
       h(
         'div',
@@ -150,6 +173,20 @@ export class Hud {
       h('div', { class: 'hud-hint-bar' }, '左鍵 普攻 ｜ 右鍵 技能 ｜ 1–5／滾輪／Q E 揀招 ｜ Space 跳／飛 ｜ Shift 加速 ｜ F 大招 ｜ H 按鍵表 ｜ Esc 暫停'),
     );
     parent.append(this.el);
+  }
+
+  private buildBossArm(side: 'left' | 'right', label: string): BossArmDom {
+    const icon = h('div', { class: 'boss-arm-icon' });
+    icon.innerHTML = bossArmIconSvg(side);
+    const fill = h('div', { class: 'boss-arm-fill' });
+    const track = h('div', { class: 'boss-arm-track' }, fill);
+    const root = h(
+      'div',
+      { class: `boss-arm-badge ${side}` },
+      icon,
+      h('div', { class: 'boss-arm-meta' }, h('span', { class: 'boss-arm-label' }, label), track),
+    );
+    return { root, fill };
   }
 
   private buildHpBlock(side: 'player' | 'opponent', fill: HTMLDivElement, text: HTMLSpanElement): HTMLDivElement {
@@ -208,14 +245,37 @@ export class Hud {
   update(s: DuelHudState, uiState?: ReadonlyUiState): void {
     const pHp = uiState ? uiState.playerHp : s.playerHp;
     const pMax = uiState ? uiState.playerMaxHp : s.playerMaxHp;
-    const oHp = uiState ? uiState.opponentHp : s.opponentHp;
-    const oMax = uiState ? uiState.opponentMaxHp : s.opponentMaxHp;
+    const bHp = uiState ? uiState.bossHp : s.opponentHp;
+    const bMax = uiState ? uiState.bossMaxHp : s.opponentMaxHp;
     const pRatio = Math.max(0, Math.min(1, pHp / Math.max(1, pMax)));
-    const oRatio = Math.max(0, Math.min(1, oHp / Math.max(1, oMax)));
+    const bRatio = Math.max(0, Math.min(1, bHp / Math.max(1, bMax)));
     this.playerHpFill.style.transform = `scaleX(${pRatio})`;
     this.playerHpText.textContent = `${Math.ceil(pHp)} / ${Math.round(pMax)}`;
-    this.oppHpFill.style.transform = `scaleX(${oRatio})`;
-    this.oppHpText.textContent = `${Math.ceil(oHp)} / ${Math.round(oMax)}`;
+
+    // 頂部中央「古岩守衛」大血條＋白色受傷延遲條＋狂暴脈動＋左右手臂耐久
+    const nowMs = performance.now();
+    const hudDt = this.lastHudUpdateMs > 0 ? Math.min(0.1, (nowMs - this.lastHudUpdateMs) / 1000) : 0.016;
+    this.lastHudUpdateMs = nowMs;
+    if (bRatio >= this.bossTrailRatio) {
+      this.bossTrailRatio = bRatio;
+    } else {
+      this.bossTrailRatio = Math.max(bRatio, this.bossTrailRatio - hudDt * 0.42);
+    }
+    const bossName = uiState ? uiState.bossName : '古岩守衛';
+    if (this.bossNameEl.textContent !== bossName) this.bossNameEl.textContent = bossName;
+    this.bossHpFill.style.transform = `scaleX(${bRatio.toFixed(4)})`;
+    this.bossHpTrail.style.transform = `scaleX(${this.bossTrailRatio.toFixed(4)})`;
+    this.bossHpText.textContent = `${Math.ceil(bHp)} / ${Math.round(bMax)}`;
+    this.bossPanel.classList.toggle('enraged', Boolean(uiState?.bossEnraged));
+    this.bossPanel.classList.toggle('defeated', uiState ? !uiState.bossAlive : bHp <= 0);
+    if (uiState) {
+      const lRatio = uiState.bossLeftArmBroken ? 0 : Math.max(0, Math.min(1, uiState.bossLeftArmHp / Math.max(1, uiState.bossLeftArmMaxHp)));
+      const rRatio = uiState.bossRightArmBroken ? 0 : Math.max(0, Math.min(1, uiState.bossRightArmHp / Math.max(1, uiState.bossRightArmMaxHp)));
+      this.bossArmL.fill.style.transform = `scaleX(${lRatio.toFixed(4)})`;
+      this.bossArmR.fill.style.transform = `scaleX(${rRatio.toFixed(4)})`;
+      this.bossArmL.root.classList.toggle('broken', uiState.bossLeftArmBroken);
+      this.bossArmR.root.classList.toggle('broken', uiState.bossRightArmBroken);
+    }
 
     const sk = s.skills;
     const isEnemyTarget = uiState ? uiState.aimTarget === 'enemy' : sk.aimLocked;

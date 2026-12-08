@@ -69,3 +69,19 @@ export function mouseButtonSvg(side: 'left' | 'right'): string {
     <line x1="9" y1="2" x2="9" y2="10" stroke="#d9c69e" stroke-width="1.2"/>
   </svg>`;
 }
+
+/** 古岩守衛左右手臂耐久小圖示 SVG（附斷臂裂紋覆蓋層 .boss-arm-crack） */
+export function bossArmIconSvg(side: 'left' | 'right'): string {
+  const flip = side === 'right' ? 'transform="translate(24 0) scale(-1 1)"' : '';
+  return `<svg viewBox="0 0 24 24" class="boss-arm-svg" aria-hidden="true">
+    <g ${flip}>
+      <path d="M16 3 L20 7 L18 13 L14 14 L13 20 L6 21 L4 16 L8 12 L10 6 Z"
+        fill="currentColor" stroke="#161020" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M12 7 L16 8 M9 14 L13 15" stroke="#ffcf6b" stroke-width="1.2" opacity="0.75"/>
+    </g>
+    <path class="boss-arm-crack" d="M4 5 L11 11 L8 14 L19 20 M16 5 L12 11 L15 15"
+      fill="none" stroke="#1b1522" stroke-width="2.1" stroke-linecap="round"/>
+    <path class="boss-arm-crack" d="M4 5 L11 11 L8 14 L19 20 M16 5 L12 11 L15 15"
+      fill="none" stroke="#ff6c62" stroke-width="1.0" stroke-linecap="round"/>
+  </svg>`;
+}

@@ -51,12 +51,18 @@ export class EnemyMarker {
     maxHp: number,
     alive: boolean,
     headHeight = 15.8,
+    telegraphProgress = 0,
+    enraged = false,
   ): void {
     if (!this.visible || !alive) {
       this.headEl.style.opacity = '0';
       this.offscreenEl.style.opacity = '0';
       return;
     }
+    const telegraphing = telegraphProgress > 0.01;
+    this.headEl.classList.toggle('enraged', enraged);
+    this.offscreenEl.classList.toggle('telegraph', telegraphing);
+    this.offscreenEl.classList.toggle('enraged', enraged);
 
     const w = window.innerWidth;
     const hPx = window.innerHeight;
@@ -117,6 +123,6 @@ export class EnemyMarker {
     this.offscreenEl.style.opacity = '1';
     this.offscreenEl.style.transform = `translate3d(${ex.toFixed(1)}px, ${ey.toFixed(1)}px, 0) translate(-50%, -50%)`;
     this.arrowEl.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
-    this.distText.textContent = `${Math.round(dist)} m`;
+    this.distText.textContent = telegraphing ? `! ${Math.round(dist)} m` : `${Math.round(dist)} m`;
   }
 }

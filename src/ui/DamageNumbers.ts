@@ -38,16 +38,12 @@ export class DamageNumbers {
         ? `dmg-num ${kind} weakpoint`
         : `dmg-num ${kind}`;
     const rounded = Math.round(amount);
-    const label = isWeakPoint ? `弱點 -${rounded}` : `-${rounded}`;
-    const el = h('div', { class: cls }, label);
-    // 依傷害數值自動放大字體（大數字更具衝擊感）
+    const el = isWeakPoint && !playerHit
+      ? h('div', { class: cls }, h('span', { class: 'dmg-weak-tag' }, '弱點'), h('span', { class: 'dmg-weak-val' }, `-${rounded}`))
+      : h('div', { class: cls }, `-${rounded}`);
+    // 依傷害數值自動放大字體（弱點暴擊更大更耀眼）
     const dmgScale = Math.min(1.55, 0.92 + Math.sqrt(Math.max(0, rounded) / 120) * 0.28);
-    const sizeMul = isWeakPoint && !playerHit ? Math.max(1.38, dmgScale * 1.18) : dmgScale;
-    if (isWeakPoint && !playerHit) {
-      el.style.color = '#ffd84d';
-      el.style.fontWeight = '900';
-      el.style.textShadow = '0 0 12px rgba(255,180,30,0.95), 0 2px 4px rgba(0,0,0,0.95)';
-    }
+    const sizeMul = isWeakPoint && !playerHit ? Math.max(1.48, dmgScale * 1.24) : dmgScale;
     this.layer.append(el);
     this.items.push({
       el,

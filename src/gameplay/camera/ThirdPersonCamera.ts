@@ -43,6 +43,10 @@ export class ThirdPersonCamera {
   private currentDistance = data.distance;
   private trauma = 0;
   private shakeTime = 0;
+  /** 距離衰減衝擊震動（Boss 重踏最大約 0.25 m，0.25 s 衰減） */
+  private impulseAmp = 0;
+  private impulseTimer = 0;
+  private impulseDur = 0.25;
   private readonly dir = new Vector3();
   private readonly rightVec = new Vector3();
   private readonly lookTarget = new Vector3();
@@ -56,6 +60,16 @@ export class ThirdPersonCamera {
 
   addTrauma(amount: number): void {
     this.trauma = clamp(this.trauma + amount, 0, 1);
+  }
+
+  /** 觸發指定世界位移振幅與衰減時長的鏡頭震動（供 Boss 步踏與重擊使用） */
+  addImpulseShake(amplitudeMeters: number, durationSec = 0.25): void {
+    const amp = clamp(amplitudeMeters, 0, 0.65);
+    if (amp >= this.impulseAmp * (this.impulseTimer / Math.max(0.01, this.impulseDur))) {
+      this.impulseAmp = amp;
+      this.impulseDur = Math.max(0.08, durationSec);
+      this.impulseTimer = this.impulseDur;
+    }
   }
 
   /** 設定大招演出鏡頭拉遠與略仰目標權重（0..1） */
@@ -74,6 +88,8 @@ export class ThirdPersonCamera {
     this.pitch = clamp(pitch, PITCH_MIN, PITCH_MAX);
     this.initialized = false;
     this.trauma = 0;
+    this.impulseAmp = 0;
+    this.impulseTimer = 0;
     this.ultWeight = 0;
     this.ultTargetWeight = 0;
     this.boostWeight = 0;
@@ -178,20 +194,29 @@ export class ThirdPersonCamera {
   }
 
   private applyShake(realDt: number): void {
-    if (this.trauma <= 0) return;
+    if (this.trauma <= 0 && this.impulseTimer <= 0) return;
     this.shakeTime += realDt;
     const s = data.shake;
-    const amt = this.trauma * this.trauma * this.shakeScale;
     const t = this.shakeTime * s.frequency;
-    // 多個不同頻率的正弦疊加，近似平滑噪聲
     const n1 = Math.sin(t * 1.0) * 0.6 + Math.sin(t * 2.3 + 1.3) * 0.4;
     const n2 = Math.sin(t * 1.3 + 4.1) * 0.6 + Math.sin(t * 2.9 + 0.7) * 0.4;
     const n3 = Math.sin(t * 0.9 + 2.2) * 0.6 + Math.sin(t * 2.1 + 5.1) * 0.4;
-    this.camera.rotateX(n1 * s.maxAngle * amt);
-    this.camera.rotateY(n2 * s.maxAngle * amt);
-    this.camera.rotateZ(n3 * s.maxAngle * amt * 0.6);
-    this.camera.position.y += n2 * s.maxOffset * amt * 0.5;
-    this.trauma = Math.max(0, this.trauma - s.decay * realDt);
+    if (this.trauma > 0) {
+      const amt = this.trauma * this.trauma * this.shakeScale;
+      this.camera.rotateX(n1 * s.maxAngle * amt);
+      this.camera.rotateY(n2 * s.maxAngle * amt);
+      this.camera.rotateZ(n3 * s.maxAngle * amt * 0.6);
+      this.camera.position.y += n2 * s.maxOffset * amt * 0.5;
+      this.trauma = Math.max(0, this.trauma - s.decay * realDt);
+    }
+    if (this.impulseTimer > 0) {
+      const ratio = this.impulseTimer / Math.max(0.01, this.impulseDur);
+      const disp = this.impulseAmp * ratio * ratio * this.shakeScale;
+      this.camera.position.x += n1 * disp * 0.55;
+      this.camera.position.y += n2 * disp;
+      this.camera.rotateZ(n3 * disp * 0.045);
+      this.impulseTimer = Math.max(0, this.impulseTimer - realDt);
+    }
   }
 
   /** 鏡頭水平前方（供角色移動使用） */

@@ -69,6 +69,10 @@ export interface BossPoseInput {
   readonly turnDelta: number;
   /** 受擊抖動強度（0..1） */
   readonly hitIntensity: number;
+  /** 細傷害局部岩石抖動權重（0..1，不打斷動作） */
+  readonly minorHitWeight?: number;
+  /** 弱點受擊後退半步權重（0..1） */
+  readonly weakPointRecoil?: number;
   readonly leftArmBroken: boolean;
   readonly rightArmBroken: boolean;
   /** 慣用手（重拳與掃擊用，若斷臂則自動切換至完好一側） */

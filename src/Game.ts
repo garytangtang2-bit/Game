@@ -227,13 +227,21 @@ export class Game {
     this.scene.add(this.opponent.root, this.opponent.worldDebrisGroup);
     this.opponent.onStomp = (footPos) => {
       const dist = footPos.distanceTo(this.player.position);
-      if (dist < 28) this.camera.addTrauma(Math.max(0.04, (1 - dist / 28) * 0.24));
+      if (dist < 34) {
+        const falloff = Math.max(0.08, 1 - dist / 34);
+        // 腳步震動：距離越近越大，最大約 0.25 m，0.25 s 衰減
+        this.camera.addImpulseShake(0.25 * falloff, 0.25);
+        this.camera.addTrauma(falloff * 0.16);
+      }
     };
     this.opponent.onImpact = (kind, pos, radius) => {
       const dist = pos.distanceTo(this.player.position);
-      const scale = Math.max(0.18, 1 - dist / Math.max(18, radius * 4));
-      const base = kind === 'smash' || kind === 'death' ? 0.58 : kind === 'enrage' ? 0.45 : 0.32;
+      const scale = Math.max(0.22, 1 - dist / Math.max(22, radius * 4.5));
+      const base = kind === 'smash' || kind === 'death' ? 0.62 : kind === 'enrage' ? 0.48 : 0.34;
       this.camera.addTrauma(base * scale);
+      if (kind === 'smash' || kind === 'death' || kind === 'enrage') {
+        this.camera.addImpulseShake((kind === 'smash' ? 0.44 : 0.38) * scale, 0.34);
+      }
     };
     this.skills = new SkillManager(
       physics, this.time, this.camera, this.pipeline, this.player,
@@ -310,9 +318,10 @@ export class Game {
     this.skills.prewarmCharge(this.pipeline.renderer, this.camera.camera, this.scene);
     this.pipeline.prewarmImpactFrame();
 
-    // 預熱 Boss 碎片池、投石巨岩與地形裂縫變形路徑（CraterEjecta＋DeformableTerrainMaterial＋Rapier 地形塊）
+    // 預熱 Boss 碎片池、塵土碎石火星池、投石巨岩與地形裂縫變形路徑（CraterEjecta＋DeformableTerrainMaterial＋Rapier 地形塊）
     const warmupPos = new Vector3(0, sampleIslandHeight(0, -14), -14);
     this.opponent.debris.setWarmupVisible(true, warmupPos);
+    this.opponent.effects.setWarmupVisible(true, warmupPos);
     this.level.terrain.deformer.stamp('fissure', warmupPos, 3.6, 1.35, new Vector3(0, 0, 1), { length: 10.5 });
     this.level.terrain.deformer.stamp('scorch', warmupPos, 2.2, 0.25);
     this.level.terrain.update(0.016, 0.016, this.camera.camera);
@@ -322,6 +331,7 @@ export class Game {
     // 實際跑過一次完整後處理與陰影管線，強制驅動完成 PSO 連結與 InstancedMesh/Points 緩衝上傳，消除首次施法卡頓
     this.pipeline.render(0);
     this.opponent.debris.setWarmupVisible(false);
+    this.opponent.effects.setWarmupVisible(false);
     this.level.reset();
     this.vfx.reset();
     this.skills.reset();
@@ -761,6 +771,7 @@ export class Game {
       this.enemyMarker.update(
         this.camera.camera, this.opponent.position,
         this.opponent.hp, this.opponent.maxHp, this.opponent.alive,
+        15.8, this.uiState.bossTelegraphProgress, this.uiState.bossEnraged,
       );
       this.syncHud();
       this.helpOverlay.update(realDt, this.uiState, this.state === 'playing');

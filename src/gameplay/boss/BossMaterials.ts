@@ -8,9 +8,13 @@ export interface BossMaterialUniforms {
   readonly uRuneColor: { value: Color };
   readonly uRunePower: { value: number };
   readonly uHitFlash: { value: number };
+  readonly uWeakPointFlash: { value: number };
   readonly uCoreCharge: { value: number };
   readonly uFistBoost: { value: number };
   readonly uEnrageFactor: { value: number };
+  /** 死亡符文自下而上熄滅掃描高度（相對腳底公尺；< 0 表示未死亡） */
+  readonly uDeathSweep: { value: number };
+  readonly uBossBaseY: { value: number };
   readonly uSunDir: { value: Vector3 };
 }
 
@@ -76,9 +80,12 @@ export function createBossMaterials(sunDir: Vector3): BossMaterialSet {
     uRuneColor: { value: RUNE_COLOR_NORMAL.clone() },
     uRunePower: { value: 1.0 },
     uHitFlash: { value: 0 },
+    uWeakPointFlash: { value: 0 },
     uCoreCharge: { value: 0 },
     uFistBoost: { value: 0 },
     uEnrageFactor: { value: 0 },
+    uDeathSweep: { value: -2.0 },
+    uBossBaseY: { value: 0 },
     uSunDir: { value: sunDir.clone().normalize() },
   };
 
@@ -157,7 +164,7 @@ vBossWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`);
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-uniform float uBossTime, uRunePower, uHitFlash, uFistBoost, uEnrageFactor;
+uniform float uBossTime, uRunePower, uHitFlash, uFistBoost, uEnrageFactor, uDeathSweep, uBossBaseY;
 uniform vec3 uRuneColor, uSunDir;
 varying vec4 vStoneMeta;
 varying vec3 vBossLocalPos, vBossWorldPos, vBossWorldNormal;
@@ -214,7 +221,10 @@ ${BOSS_NOISE_GLSL}`)
   float pulseSpeed = mix(2.0, 5.2, uEnrageFactor);
   float wave = 0.76 + 0.24 * sin(uBossTime * pulseSpeed + vBossLocalPos.y * 1.9 + vBossLocalPos.x * 1.1);
   float fistCharge = vStoneMeta.z * uFistBoost * 1.95;
-  float runeRaw = channel * (1.15 + fistCharge) * wave * uRunePower;
+  // 死亡階段由腳底向頭頂逐段熄滅符文（smoothstep 2.2 m 過渡帶）
+  float relH = vBossWorldPos.y - uBossBaseY;
+  float deathMask = uDeathSweep < 0.0 ? 1.0 : smoothstep(uDeathSweep - 0.8, uDeathSweep + 1.6, relH);
+  float runeRaw = channel * (1.15 + fistCharge) * wave * uRunePower * deathMask;
   // 防過曝壓縮（VISUAL_STANDARD §4：1 - exp(-x)）
   vec3 runeCol = mix(uRuneColor, vec3(1.0, 0.93, 0.72), clamp(runeRaw * 0.32, 0.0, 0.62));
   vec3 runeLight = runeCol * (1.0 - exp(-runeRaw * 1.35)) * 2.45;
@@ -286,7 +296,7 @@ vCoreLocal = position;`);
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-uniform float uBossTime, uRunePower, uHitFlash, uCoreCharge, uEnrageFactor;
+uniform float uBossTime, uRunePower, uHitFlash, uWeakPointFlash, uCoreCharge, uEnrageFactor, uDeathSweep;
 uniform vec3 uRuneColor;
 varying vec3 vCoreLocal;
 ${BOSS_NOISE_GLSL}`)
@@ -294,10 +304,11 @@ ${BOSS_NOISE_GLSL}`)
 {
   float swirl = bFbm3(vCoreLocal * 2.8 + vec3(0.0, -uBossTime * 1.35, uBossTime * 0.75));
   float pulse = 0.82 + 0.18 * sin(uBossTime * mix(3.2, 7.2, uEnrageFactor));
-  float power = (1.35 + uCoreCharge * 2.9) * pulse * uRunePower;
+  float deathFade = uDeathSweep < 0.0 ? 1.0 : smoothstep(13.5, 9.5, uDeathSweep);
+  float power = (1.35 + uCoreCharge * 2.9) * pulse * uRunePower * deathFade;
   vec3 hot = mix(uRuneColor, vec3(1.0, 0.96, 0.80), clamp(0.38 + swirl * 0.44 + uCoreCharge * 0.45, 0.0, 1.0));
   vec3 glow = hot * (1.0 - exp(-power * 1.2)) * 3.4;
-  totalEmissiveRadiance = glow + vec3(1.0) * uHitFlash * 2.5;
+  totalEmissiveRadiance = glow + vec3(1.0) * (uHitFlash * 2.2 + uWeakPointFlash * 4.5);
 }`);
   }, 'boss-core-glow-v2');
 }

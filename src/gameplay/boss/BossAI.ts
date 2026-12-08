@@ -31,6 +31,8 @@ export class BossAI {
   activeAttack: BossAttackKind | null = null;
   activeArm: BossArmSide = 'right';
   private globalGapTimer = 0.8;
+  /** 破土升起完成後的開局寬限（2.5 秒內不出招，避免玩家於開場 40 m 外即食傷） */
+  private postRiseGraceTimer = 0;
   private readonly skillCooldowns: Record<BossAttackKind, number> = {
     smash: 0,
     sweep: 0,
@@ -46,6 +48,7 @@ export class BossAI {
     this.activeAttack = null;
     this.activeArm = 'right';
     this.globalGapTimer = 0.85;
+    this.postRiseGraceTimer = startRising ? 2.5 : 0;
     this.skillCooldowns.smash = 0;
     this.skillCooldowns.sweep = 0;
     this.skillCooldowns.throw = 0;
@@ -93,6 +96,7 @@ export class BossAI {
       this.activeAttack = null;
       return true;
     }
+    this.postRiseGraceTimer = 0;
     this.pickAvailableArm(leftArmBroken, rightArmBroken);
     this.startAttack(action, enraged);
     return true;
@@ -139,6 +143,9 @@ export class BossAI {
     if (this.globalGapTimer > 0 && !this.activeAttack) {
       this.globalGapTimer = Math.max(0, this.globalGapTimer - dt);
     }
+    if (this.state !== 'rise' && this.postRiseGraceTimer > 0) {
+      this.postRiseGraceTimer = Math.max(0, this.postRiseGraceTimer - dt);
+    }
 
     const dx = playerPos.x - bossPos.x;
     const dz = playerPos.z - bossPos.z;
@@ -179,8 +186,8 @@ export class BossAI {
       return this.pack(false, desiredYaw, turnDelta);
     }
 
-    // 3) 依距離、玩家飛行高度與雙臂存續挑選招式（同招最少隔 6 s）
-    if (this.globalGapTimer <= 0) {
+    // 3) 依距離、玩家飛行高度與雙臂存續挑選招式（同招最少隔 6 s，升起後寬限 2.5 s 不出招）
+    if (this.globalGapTimer <= 0 && this.postRiseGraceTimer <= 0) {
       const chosen = this.chooseAttack(horizDist, playerAlt, leftArmBroken, rightArmBroken);
       if (chosen) {
         this.pickAvailableArm(leftArmBroken, rightArmBroken);

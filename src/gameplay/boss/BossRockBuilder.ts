@@ -1,5 +1,5 @@
 import {
-  BufferAttribute, BufferGeometry, Color, CylinderGeometry, IcosahedronGeometry, Matrix4, Quaternion, Vector3,
+  BoxGeometry, BufferAttribute, BufferGeometry, Color, CylinderGeometry, IcosahedronGeometry, Matrix4, Quaternion, Vector3,
 } from 'three';
 
 /** 固定種子偽隨機數（mulberry32，確保每次載入石魔像輪廓與裂面一致） */
@@ -29,8 +29,10 @@ export interface RockChunkSpec {
   readonly fistWeight?: number;
   /** 頂部青苔權重（0..1） */
   readonly mossTop?: number;
-  /** 幾何形態：預設為劈面稜岩，可選八角雕環、拳關節方稜塊或窄符文條 */
-  readonly shape?: 'angular' | 'carvedBand' | 'knuckle' | 'runeStrip' | 'coreFrame';
+  /** 上下梯形收窄係數（>0 上寬下窄如胸／前臂，<0 下寬上窄如腳／底座） */
+  readonly taperY?: number;
+  /** 幾何形態：monolith 巨型劈面石柱（預設主體）、angular 嵌石、carvedBand 雕環、knuckle 指節、runeStrip 窄符文、coreFrame 核心框、jointCore 關節符文石縫 */
+  readonly shape?: 'monolith' | 'angular' | 'carvedBand' | 'knuckle' | 'runeStrip' | 'coreFrame' | 'jointCore';
 }
 
 // 深暖灰褐古岩色盤（對齊夕陽古堡石雕與 angular-rock 風化層次）
@@ -79,10 +81,17 @@ function sculptAngularVertices(
 ): Float32Array {
   const count = posAttr.count;
   const edgeWear = new Float32Array(count);
+  const isMonolith = spec.shape === 'monolith' || spec.shape === undefined;
   const isKnuckle = spec.shape === 'knuckle';
-  const planes = makeCutPlanes(rng, isKnuckle ? 7 : 9, isKnuckle ? 0.56 : 0.62, isKnuckle ? 0.78 : 0.86);
-  // 額外 3 道銳利崩角切面（chipped corners）
-  const chipPlanes = makeCutPlanes(rng, 3, 0.72, 0.88);
+  // 主石體採用大斜切劈面（6 道斜切＋3 道銳利崩角），徹底去除圓球感
+  const planes = makeCutPlanes(
+    rng,
+    isMonolith ? 6 : isKnuckle ? 6 : 7,
+    isMonolith ? 0.62 : isKnuckle ? 0.56 : 0.60,
+    isMonolith ? 0.86 : isKnuckle ? 0.76 : 0.82,
+  );
+  const chipPlanes = makeCutPlanes(rng, 3, 0.70, 0.88);
+  const taper = spec.taperY ?? 0;
   const sSeed = spec.seed * 0.83;
   const sx = spec.scale[0], sy = spec.scale[1], sz = spec.scale[2];
 
@@ -91,42 +100,47 @@ function sculptAngularVertices(
     let y = posAttr.getY(i);
     let z = posAttr.getZ(i);
 
-    // 輕微結構不對稱（保持大面平坦，不做圓潤海綿波紋）
-    const macro = 1 + Math.sin(x * 3.1 + sSeed) * Math.cos(z * 2.8 - y * 2.4) * 0.085;
+    // 梯形輪廓收窄（營造寬肩窄腰、粗前臂、厚底座的巨人剪影）
+    if (Math.abs(taper) > 1e-3) {
+      const wMul = Math.max(0.55, 1 + y * taper);
+      x *= wMul;
+      z *= 1 + y * taper * 0.65;
+    }
+
+    // 輕微鑿面不對稱（保留大片硬直岩面）
+    const macro = 1 + Math.sin(x * 2.4 + sSeed) * Math.cos(z * 2.2 - y * 1.9) * (isMonolith ? 0.055 : 0.075);
     x *= macro;
-    y *= 1 + (macro - 1) * 0.7;
     z *= macro;
 
-    // 主劈裂面硬切（完全壓平至平面，並在邊界留下細微倒角帶）
     let nearEdges = 0;
     for (const [px, py, pz, dist] of planes) {
       const d = x * px + y * py + z * pz;
       if (d > dist) {
         const excess = d - dist;
-        // 強平面投影（0.96）保留硬朗塊面與極窄自然倒角
-        const push = excess * 0.96;
+        const push = excess * 0.99;
         x -= px * push;
         y -= py * push;
         z -= pz * push;
-        if (excess < 0.14) nearEdges += 1;
-      } else if (dist - d < 0.075) {
-        nearEdges += 0.7;
+        if (excess < 0.16) nearEdges += 1.0;
+      } else if (dist - d < 0.09) {
+        nearEdges += 0.75;
       }
     }
-    // 崩角小切面
     for (const [px, py, pz, dist] of chipPlanes) {
       const d = x * px + y * py + z * pz;
       if (d > dist) {
-        const push = (d - dist) * 0.94;
+        const push = (d - dist) * 0.97;
         x -= px * push;
         y -= py * push;
         z -= pz * push;
-        nearEdges += 0.9;
+        nearEdges += 0.95;
       }
     }
 
+    // 棱線倒角判定：靠近盒角亦提升磨損高光
+    const boxEdge = Math.max(0, Math.abs(x) + Math.abs(y) + Math.abs(z) - 1.55) * 0.9;
     posAttr.setXYZ(i, x * sx, y * sy, z * sz);
-    edgeWear[i] = Math.min(1, nearEdges * 0.42);
+    edgeWear[i] = Math.min(1, nearEdges * 0.45 + boxEdge);
   }
   return edgeWear;
 }
@@ -175,15 +189,20 @@ function buildSpecialShapeRaw(spec: RockChunkSpec): BufferGeometry {
     geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
     return geo;
   }
-  if (spec.shape === 'runeStrip') {
-    // 狹窄雕刻符文溝條（微凸於接縫，僅佔表面極小比例）
-    const g = new CylinderGeometry(sx * 0.5, sx * 0.5, sy, 5, 1, false);
+  if (spec.shape === 'runeStrip' || spec.shape === 'jointCore') {
+    // 狹窄雕刻符文溝條或關節內嵌符文石縫核（封閉關節空隙並滲出微光）
+    const segs = spec.shape === 'jointCore' ? 7 : 5;
+    const g = new CylinderGeometry(sx * (spec.shape === 'jointCore' ? 0.92 : 0.5), sx * (spec.shape === 'jointCore' ? 0.88 : 0.5), sy, segs, 1, false);
     g.scale(1, 1, sz / Math.max(0.01, sx));
     const nonIdx = g.toNonIndexed();
     g.dispose();
     return nonIdx;
   }
-  const raw = new IcosahedronGeometry(1.0, spec.detail ?? 2);
+  // 主石體使用 2×2×2 細分方柱（天然六大硬直面＋清晰斜切稜線），點綴小岩才用低細分多面體
+  const isMonolith = spec.shape === 'monolith' || spec.shape === undefined;
+  const raw = isMonolith
+    ? new BoxGeometry(1.76, 1.84, 1.76, 2, 2, 2)
+    : new IcosahedronGeometry(1.0, 1);
   const geo = raw.index ? raw.toNonIndexed() : raw;
   if (raw !== geo) raw.dispose();
   return geo;
@@ -197,7 +216,8 @@ function buildSpecialShapeRaw(spec: RockChunkSpec): BufferGeometry {
  */
 export function buildAngularRockGeo(spec: RockChunkSpec): BufferGeometry {
   const rng = createSeededRng(spec.seed);
-  const isSpecial = spec.shape === 'carvedBand' || spec.shape === 'coreFrame' || spec.shape === 'runeStrip';
+  const isSpecial = spec.shape === 'carvedBand' || spec.shape === 'coreFrame'
+    || spec.shape === 'runeStrip' || spec.shape === 'jointCore';
   const geo = buildSpecialShapeRaw(spec);
   const posAttr = geo.getAttribute('position') as BufferAttribute;
   const count = posAttr.count;
@@ -210,7 +230,7 @@ export function buildAngularRockGeo(spec: RockChunkSpec): BufferGeometry {
   const meta = new Float32Array(count * 4);
 
   const tone = spec.tone ?? (0.86 + rng() * 0.22);
-  const isRune = spec.isRuneChannel === true || spec.shape === 'runeStrip';
+  const isRune = spec.isRuneChannel === true || spec.shape === 'runeStrip' || spec.shape === 'jointCore';
   const fistBase = spec.fistWeight ?? 0;
   const mossTop = spec.mossTop ?? 0;
   const sx = Math.max(0.05, spec.scale[0]);

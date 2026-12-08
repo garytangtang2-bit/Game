@@ -57,99 +57,97 @@ export function buildShoulderBackDecorGeo(): BufferGeometry {
     geo.dispose();
   };
 
-  // 1) 斷裂古堡石柱碎件與切石拱塊（斜插於雙肩與背脊）
-  const pillarStone = new Color('#6d645d');
-  const trimStone = new Color('#7c7269');
+  // 1) 斷裂古堡石柱碎件與切石拱塊（放大尺度確保 20 m 外清楚可見）
+  const pillarStone = new Color('#7f756b');
+  const trimStone = new Color('#968b7e');
   const pillarSpecs: readonly [number, number, number, number, number, number, number, number][] = [
-    [-2.45, 2.35, -0.55, 0.24, 0.35, 0.38, 0.44, 2.3],
-    [2.35, 2.15, -0.95, -0.22, -0.45, -0.42, 0.38, 1.95],
-    [-1.05, 2.55, -1.45, -0.32, 0.18, 0.16, 0.34, 1.65],
-    [0.95, 1.75, -1.75, -0.45, -0.30, -0.22, 0.30, 1.35],
+    [-3.15, 3.25, 0.35, 0.22, 0.35, 0.42, 0.68, 3.65],
+    [3.05, 3.05, 0.15, -0.20, -0.45, -0.44, 0.62, 3.25],
+    [-1.45, 3.55, 1.05, -0.28, 0.18, 0.18, 0.56, 2.95],
+    [1.35, 2.85, 1.35, -0.38, -0.30, -0.22, 0.52, 2.55],
   ];
   for (const [x, y, z, rx, ry, rz, rad, h] of pillarSpecs) {
-    pushGeo(new CylinderGeometry(rad * 0.88, rad, h, 8), x, y, z, rx, ry, rz, pillarStone, 0);
+    pushGeo(new CylinderGeometry(rad * 0.86, rad, h, 8), x, y, z, rx, ry, rz, pillarStone, 0);
     // 柱頭石盤與斷口凸緣（stone-arch 風格）
-    pushGeo(new CylinderGeometry(rad * 1.26, rad * 1.12, 0.24, 8), x, y - h * 0.36, z, rx, ry, rz, trimStone, 0);
-    pushGeo(new BoxGeometry(rad * 2.1, 0.26, rad * 2.1), x, y - h * 0.48, z, rx, ry, rz, pillarStone, 0);
+    pushGeo(new CylinderGeometry(rad * 1.32, rad * 1.15, 0.34, 8), x, y - h * 0.34, z, rx, ry, rz, trimStone, 0);
+    pushGeo(new BoxGeometry(rad * 2.25, 0.38, rad * 2.25), x, y - h * 0.48, z, rx, ry, rz, pillarStone, 0);
   }
-  // 2) 半埋於肩背的古堡雕刻石環（斷裂石拱圈橫跨肩後）
-  const ringStone = new Color('#655c56');
-  const archRing = new TorusGeometry(2.35, 0.28, 6, 16, Math.PI * 1.28);
-  pushGeo(archRing, 0.0, 2.25, 0.85, 0.28, 0.08, -0.42, ringStone, 0);
-  // 石環外緣 5 塊楔形拱石（voussoirs）
-  for (let i = 0; i < 5; i++) {
-    const a = 0.22 + (i / 4) * (Math.PI * 0.85);
-    const vx = Math.cos(a) * 2.38;
-    const vy = 2.25 + Math.sin(a) * 2.38;
-    pushGeo(new BoxGeometry(0.46, 0.62, 0.62), vx, vy, 0.85, 0.28, 0, a - Math.PI * 0.5, trimStone, 0);
+  // 2) 半埋於肩背的古堡雕刻石環（粗壯斷裂石拱圈高聳出肩線，遠距剪影明確）
+  const ringStone = new Color('#776d64');
+  const archRing = new TorusGeometry(2.95, 0.42, 6, 16, Math.PI * 1.26);
+  pushGeo(archRing, 0.0, 2.65, 1.05, 0.24, 0.06, -0.38, ringStone, 0);
+  for (let i = 0; i < 6; i++) {
+    const a = 0.18 + (i / 5) * (Math.PI * 0.88);
+    const vx = Math.cos(a) * 2.98;
+    const vy = 2.65 + Math.sin(a) * 2.98;
+    pushGeo(new BoxGeometry(0.66, 0.86, 0.84), vx, vy, 1.05, 0.24, 0, a - Math.PI * 0.5, trimStone, 0);
   }
 
-  // 3) 肩背與背脊青苔塊＋小灌木叢（多層稜角葉簇）
-  const mossA = new Color('#47652c');
-  const mossB = new Color('#5e7e34');
-  const bushDark = new Color('#365425');
-  const bushBright = new Color('#5a7e32');
-  for (let i = 0; i < 12; i++) {
+  // 3) 肩背與背脊厚青苔毯＋灌木叢（加大體積與翠綠明度，20 m 外一眼可辨）
+  const mossA = new Color('#4c762e');
+  const mossB = new Color('#6a9838');
+  const bushDark = new Color('#365f24');
+  const bushBright = new Color('#649634');
+  for (let i = 0; i < 14; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    const x = side * (0.85 + rng() * 2.55);
-    const y = 1.55 + rng() * 0.95;
-    const z = -1.25 + rng() * 2.3;
-    const g = new IcosahedronGeometry(0.42 + rng() * 0.28, 1);
-    g.scale(1.3, 0.34, 1.15);
-    pushGeo(g, x, y, z, (rng() - 0.5) * 0.35, rng() * 6.28, (rng() - 0.5) * 0.35, i % 3 === 0 ? mossB : mossA, 0);
+    const x = side * (0.95 + rng() * 3.15);
+    const y = 2.15 + rng() * 1.15;
+    const z = -1.25 + rng() * 2.65;
+    const g = new IcosahedronGeometry(0.68 + rng() * 0.42, 1);
+    g.scale(1.45, 0.42, 1.25);
+    pushGeo(g, x, y, z, (rng() - 0.5) * 0.32, rng() * 6.28, (rng() - 0.5) * 0.32, i % 3 === 0 ? mossB : mossA, 0);
   }
-  // 小灌木叢（6 處肩頂與背脊，由 3 團錯落稜角葉冠組成）
   const bushAnchors: readonly [number, number, number][] = [
-    [-2.7, 2.25, 0.25], [2.65, 2.20, 0.10], [-1.45, 2.45, 0.95],
-    [1.40, 2.35, 1.05], [-0.35, 2.55, 1.35], [2.15, 2.05, 1.15],
+    [-3.45, 2.75, 0.25], [3.35, 2.70, 0.15], [-1.75, 3.05, 1.15],
+    [1.70, 2.95, 1.20], [-0.30, 3.20, 1.55], [2.65, 2.55, 1.35],
   ];
   for (let b = 0; b < bushAnchors.length; b++) {
     const [bx, by, bz] = bushAnchors[b]!;
     for (let k = 0; k < 3; k++) {
-      const r = 0.36 + rng() * 0.22;
+      const r = 0.58 + rng() * 0.32;
       const g = new IcosahedronGeometry(r, 1);
-      g.scale(1.15, 0.85, 1.1);
+      g.scale(1.22, 0.92, 1.15);
       pushGeo(
         g,
-        bx + (rng() - 0.5) * 0.55,
-        by + k * 0.16 + rng() * 0.14,
-        bz + (rng() - 0.5) * 0.5,
+        bx + (rng() - 0.5) * 0.72,
+        by + k * 0.24 + rng() * 0.18,
+        bz + (rng() - 0.5) * 0.65,
         (rng() - 0.5) * 0.5, rng() * 6.28, (rng() - 0.5) * 0.5,
         k === 2 ? bushBright : bushDark,
-        0.35,
+        0.38,
       );
     }
   }
 
-  // 4) 細草簇（尖葉草叢，隨風搖曳 aWindWeight = 1）
-  const grassCol = new Color('#628a32');
-  for (let i = 0; i < 30; i++) {
-    const x = (rng() - 0.5) * 6.0;
-    const y = 1.65 + rng() * 0.95;
-    const z = -1.15 + rng() * 2.45;
-    const blade = new CylinderGeometry(0.014, 0.085, 0.52 + rng() * 0.45, 4);
-    blade.translate(0, 0.26, 0);
+  // 4) 細草簇（加高草葉，隨風搖曳 aWindWeight = 1）
+  const grassCol = new Color('#6fa138');
+  for (let i = 0; i < 32; i++) {
+    const x = (rng() - 0.5) * 7.6;
+    const y = 2.25 + rng() * 1.15;
+    const z = -1.15 + rng() * 2.75;
+    const blade = new CylinderGeometry(0.024, 0.135, 0.85 + rng() * 0.68, 4);
+    blade.translate(0, 0.42, 0);
     pushGeo(blade, x, y, z, (rng() - 0.5) * 0.55, rng() * 6.28, (rng() - 0.5) * 0.55, grassCol, 1.0);
   }
 
-  // 5) 垂掛樹根與藤蔓（CatmullRom 曲線管體由肩背垂落，末端隨風微擺）
-  const rootCol = new Color('#4d3828');
-  const vineCol = new Color('#3b5927');
-  for (let i = 0; i < 12; i++) {
+  // 5) 粗壯垂掛樹根與藤蔓（自肩背垂落 2.5–4.4 m，20 m 外清楚可見剪影）
+  const rootCol = new Color('#5c412b');
+  const vineCol = new Color('#3f6e28');
+  for (let i = 0; i < 14; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    const x0 = side * (1.1 + rng() * 2.55);
-    const y0 = 1.45 + rng() * 0.95;
-    const z0 = -0.8 + rng() * 2.1;
-    const len = 1.6 + rng() * 1.9;
+    const x0 = side * (1.35 + rng() * 3.15);
+    const y0 = 2.05 + rng() * 1.05;
+    const z0 = -0.9 + rng() * 2.5;
+    const len = 2.5 + rng() * 2.2;
     const curve = new CatmullRomCurve3([
       new Vector3(x0, y0, z0),
-      new Vector3(x0 + side * (0.25 + rng() * 0.25), y0 - len * 0.35, z0 + (rng() - 0.5) * 0.45),
-      new Vector3(x0 + side * (0.12 + rng() * 0.35), y0 - len * 0.72, z0 + (rng() - 0.5) * 0.55),
-      new Vector3(x0 + side * (0.20 + rng() * 0.30), y0 - len, z0 + (rng() - 0.5) * 0.40),
+      new Vector3(x0 + side * (0.35 + rng() * 0.35), y0 - len * 0.35, z0 + (rng() - 0.5) * 0.55),
+      new Vector3(x0 + side * (0.20 + rng() * 0.45), y0 - len * 0.72, z0 + (rng() - 0.5) * 0.65),
+      new Vector3(x0 + side * (0.28 + rng() * 0.38), y0 - len, z0 + (rng() - 0.5) * 0.50),
     ]);
-    const isVine = i >= 6;
-    const tube = new TubeGeometry(curve, 8, isVine ? 0.045 : 0.075, 5, false);
-    pushGeo(tube, 0, 0, 0, 0, 0, 0, isVine ? vineCol : rootCol, isVine ? 0.55 : 0.28, true);
+    const isVine = i >= 7;
+    const tube = new TubeGeometry(curve, 8, isVine ? 0.11 : 0.16, 5, false);
+    pushGeo(tube, 0, 0, 0, 0, 0, 0, isVine ? vineCol : rootCol, isVine ? 0.58 : 0.30, true);
   }
 
   const out = new BufferGeometry();
@@ -186,13 +184,13 @@ export function buildTwinEyesGeo(): BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
   for (const side of [-1, 1] as const) {
-    // 斜角菱形扁條眼縫：寬 0.58 m、高 0.13 m、微向內眉心下傾
-    const slit = new BoxGeometry(0.56, 0.13, 0.18);
+    // 斜角菱形扁條眼縫：配合收細頭部位置，嵌入眉岩之下
+    const slit = new BoxGeometry(0.46, 0.12, 0.16);
     const g = slit.toNonIndexed();
     slit.dispose();
     const m = new Matrix4().compose(
-      new Vector3(side * 0.56, 0.14, -1.16),
-      new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), side * 0.16),
+      new Vector3(side * 0.42, 0.14, -0.96),
+      new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), side * 0.18),
       new Vector3(1, 1, 1),
     );
     const p = g.getAttribute('position');

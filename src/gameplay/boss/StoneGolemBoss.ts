@@ -14,6 +14,7 @@ import { BossAI, type BossAiDecision } from './BossAI';
 import { BossAttacks, type BossAttackRuntimeContext } from './BossAttacks';
 import { BossColliders } from './BossColliders';
 import { BossDebrisPool } from './BossDebrisPool';
+import { BossEffects } from './BossEffects';
 import {
   createBossMaterials, RUNE_COLOR_ENRAGED, RUNE_COLOR_NORMAL, type BossMaterialSet,
 } from './BossMaterials';
@@ -37,6 +38,7 @@ export class StoneGolemBoss implements BossEvents {
   readonly rig: BossRig;
   readonly colliders: BossColliders;
   readonly debris: BossDebrisPool;
+  readonly effects = new BossEffects();
   readonly ai = new BossAI();
   readonly attacks: BossAttacks;
   readonly position = new Vector3();
@@ -74,16 +76,22 @@ export class StoneGolemBoss implements BossEvents {
   private elapsed = 0;
   private hitFlashTimer = 0;
   private hitIntensity = 0;
+  private minorHitTimer = 0;
+  private weakPointFlashTimer = 0;
+  private weakPointRecoilTimer = 0;
+  private sparkTimer = 0;
+  private riseDustTimer = 0;
   private slowTimer = 0;
   private crushCheckTimer = 0;
   private enrageBlend = 0;
   private lastDecision: BossAiDecision | null = null;
+  private readonly tmpSparkPos = new Vector3();
 
   constructor(
     physics: PhysicsWorld,
     sunDir: Vector3,
     private readonly bossVfx: BossVfx,
-    private readonly vfx: VfxManager,
+    _vfx: VfxManager,
     private readonly destruction: DestructionSystem,
     terrainDeformer: TerrainDeformer,
     startPos: Vector3,
@@ -94,6 +102,7 @@ export class StoneGolemBoss implements BossEvents {
     this.rig = new BossRig(this.materials);
     this.colliders = new BossColliders(physics, this.rig);
     this.debris = new BossDebrisPool(physics, this.materials);
+    this.debris.group.add(this.effects.group);
     this.attacks = new BossAttacks(this.rig, bossVfx, this.debris, destruction, terrainDeformer);
 
     this.root.add(this.rig.root, this.groundRing.group);
@@ -115,6 +124,7 @@ export class StoneGolemBoss implements BossEvents {
   reset(startPos: Vector3, facePos: Vector3, playRise = true): void {
     this.attacks.cancel();
     this.debris.reset();
+    this.effects.reset();
     this.hp = this.maxHp;
     this.leftArmHp = BOSS_CONST.armMaxHp;
     this.rightArmHp = BOSS_CONST.armMaxHp;
@@ -124,6 +134,11 @@ export class StoneGolemBoss implements BossEvents {
     this.enrageBlend = 0;
     this.hitFlashTimer = 0;
     this.hitIntensity = 0;
+    this.minorHitTimer = 0;
+    this.weakPointFlashTimer = 0;
+    this.weakPointRecoilTimer = 0;
+    this.sparkTimer = 0;
+    this.riseDustTimer = 0;
     this.slowTimer = 0;
     this.walkPhase = 0;
     this.yawRate = 0;
@@ -149,11 +164,16 @@ export class StoneGolemBoss implements BossEvents {
     this.materials.uniforms.uRuneColor.value.copy(RUNE_COLOR_NORMAL);
     this.materials.uniforms.uEnrageFactor.value = 0;
     this.materials.uniforms.uHitFlash.value = 0;
+    this.materials.uniforms.uWeakPointFlash.value = 0;
+    this.materials.uniforms.uDeathSweep.value = -2.0;
+    this.materials.uniforms.uBossBaseY.value = this.position.y;
 
     if (playRise) {
-      // 破土登場：黑暗光柱爆發（以較高速率對齊 2.6 s 升起節奏）
+      // 破土登場：黑暗光柱爆發＋塵土圈與碎石彈起
       this.bossVfx.rise(this.position, 2.0, 2.6);
       this.debris.spawnBurst(this.position, 12, 6.5, 0.5, 1.15);
+      this.effects.spawnDustRing(this.position, 14, 2.4, 5.2, 1.35);
+      this.effects.spawnPebbles(this.position, 14, 5.8, 1.15);
     }
   }
 
@@ -187,7 +207,18 @@ export class StoneGolemBoss implements BossEvents {
       enraged: this.enraged,
       activeArm: dec.activeArm,
       onDamage,
-      onImpact: (kind, pos, radius) => this.onImpact?.(kind, pos, radius),
+      onImpact: (kind, pos, radius) => {
+        if (kind === 'smash') {
+          this.effects.spawnDustRing(pos, 18, 2.2, 7.8, 1.55);
+          this.effects.spawnPebbles(pos, 14, 7.2, 1.15);
+        } else if (kind === 'throw') {
+          this.effects.spawnDustRing(pos, 14, 1.8, 6.4, 1.35);
+          this.effects.spawnPebbles(pos, 10, 6.4, 1.05);
+        } else if (kind === 'sweep') {
+          this.effects.spawnDustRing(pos, 12, 2.0, 6.0, 1.15);
+        }
+        this.onImpact?.(kind, pos, radius);
+      },
     };
     if (dec.attackStarted && dec.attackKind) {
       this.attacks.begin(dec.attackKind, attackCtx);
@@ -265,6 +296,9 @@ export class StoneGolemBoss implements BossEvents {
     this.elapsed += dt;
     this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
     this.hitIntensity = Math.max(0, this.hitIntensity - dt * 2.5);
+    this.minorHitTimer = Math.max(0, this.minorHitTimer - dt);
+    this.weakPointFlashTimer = Math.max(0, this.weakPointFlashTimer - dt);
+    this.weakPointRecoilTimer = Math.max(0, this.weakPointRecoilTimer - dt);
 
     const hSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     if (this.ai.state === 'walk') {
@@ -283,6 +317,8 @@ export class StoneGolemBoss implements BossEvents {
         enraged: this.enraged,
         turnDelta: this.lastDecision?.turnDelta ?? 0,
         hitIntensity: this.hitIntensity,
+        minorHitWeight: Math.min(1, this.minorHitTimer / 0.16),
+        weakPointRecoil: Math.sin(Math.min(1, this.weakPointRecoilTimer / 0.34) * Math.PI),
         leftArmBroken: this.leftArmBroken,
         rightArmBroken: this.rightArmBroken,
         activeArm: this.ai.activeArm,
@@ -292,17 +328,41 @@ export class StoneGolemBoss implements BossEvents {
         this.rig.root.updateMatrixWorld(true);
         this.rig.getFootWorldPos(footSide, this.tmpFootPos);
         this.tmpFootPos.y = sampleIslandHeight(this.tmpFootPos.x, this.tmpFootPos.z) + 0.05;
-        this.vfx.spawn('presets/smoke-puff', { position: this.tmpFootPos, size: 1.05, color: '#cfc4b4' });
+        // 步踏塵土圈＋細碎石彈起（物件池，零額外配置，不共用玩家特效）
+        this.effects.spawnDustRing(this.tmpFootPos, 10, 1.25, 4.0, 0.92);
+        this.effects.spawnPebbles(this.tmpFootPos, 7, 4.2, 0.85);
         this.onStomp?.(this.tmpFootPos.clone());
       },
     );
 
-    // 死亡階段：符文熄滅並逐塊崩塌成碎片與塵雲
+    // 升起期間持續噴出地面塵土與碎石
+    if (this.ai.state === 'rise') {
+      this.riseDustTimer -= dt;
+      if (this.riseDustTimer <= 0) {
+        this.riseDustTimer = 0.28;
+        this.effects.spawnDustRing(this.position, 8, 2.8, 4.2, 1.1);
+        this.effects.spawnPebbles(this.position, 6, 4.8, 0.95);
+      }
+    }
+
+    // 狂暴狀態：岩縫持續噴出火星（取胸口核心與肩部世界座標）
+    if (this.enraged && this.alive) {
+      this.sparkTimer -= dt;
+      if (this.sparkTimer <= 0) {
+        this.sparkTimer = 0.09;
+        this.rig.getCoreWorldPos(this.tmpSparkPos);
+        this.effects.spawnCreviceSparks(this.tmpSparkPos, 3, 4.6);
+      }
+    }
+
+    // 死亡階段：符文由腳向頭逐段熄滅（uDeathSweep 0 -> 17.5 m），然後岩石逐塊鬆脫跌落成塵雲
     const u = this.materials.uniforms;
     u.uBossTime.value = this.elapsed;
     u.uHitFlash.value = Math.min(1, this.hitFlashTimer / 0.14);
+    u.uWeakPointFlash.value = Math.min(1, this.weakPointFlashTimer / 0.22);
     u.uFistBoost.value = this.attacks.fistChargeBoost;
     u.uCoreCharge.value = this.attacks.coreChargeBoost;
+    u.uBossBaseY.value = this.position.y;
 
     this.enrageBlend += ((this.enraged ? 1 : 0) - this.enrageBlend) * Math.min(1, dt * 4.5);
     u.uEnrageFactor.value = this.enrageBlend;
@@ -310,18 +370,22 @@ export class StoneGolemBoss implements BossEvents {
 
     if (!this.alive) {
       const dp = this.lastDecision?.progress ?? 1;
-      u.uRunePower.value = Math.max(0, 1 - dp * 2.2);
+      u.uDeathSweep.value = Math.min(18.0, dp * 26.0);
+      u.uRunePower.value = Math.max(0, 1 - Math.max(0, dp - 0.45) * 2.0);
       const dropped = this.rig.collapsePiecesByProgress(dp, this.deathDropped);
       for (const wp of dropped) {
         this.debris.spawnBurst(wp, 3, 6.2, 0.75, 1.45);
-        this.vfx.spawn('presets/smoke-puff', { position: wp, size: 1.55, color: '#bdb2a4' });
+        this.effects.spawnDustRing(wp, 6, 0.9, 3.2, 1.25);
+        this.effects.spawnPebbles(wp, 5, 4.5, 0.9);
       }
     } else {
+      u.uDeathSweep.value = -2.0;
       u.uRunePower.value = 1.0;
     }
 
     this.groundRing.update(dt, this.attacks.telegraphProgress);
     this.debris.update(dt);
+    this.effects.update(dt);
   }
 
   /**
@@ -342,6 +406,12 @@ export class StoneGolemBoss implements BossEvents {
     this.hp = Math.max(0, this.hp - finalDamage);
     this.hitFlashTimer = 0.14;
     this.hitIntensity = Math.min(1, finalDamage / 320);
+    // 細傷害觸發局部岩石抖動；弱點命中觸發核心閃白與身體退半步
+    this.minorHitTimer = 0.16;
+    if (isWeakPoint) {
+      this.weakPointFlashTimer = 0.24;
+      this.weakPointRecoilTimer = 0.34;
+    }
     if (slowSec > 0) this.slowTimer = Math.max(this.slowTimer, slowSec * 0.65);
 
     // 檢查獨立手臂耐久
@@ -376,7 +446,7 @@ export class StoneGolemBoss implements BossEvents {
     const rockPositions = this.rig.setArmIntact(side, false);
     for (const wp of rockPositions) {
       this.debris.spawnBurst(wp, 3, 7.2, 0.85, 1.5);
-      this.vfx.spawn('presets/smoke-puff', { position: wp, size: 1.4, color: '#c8bfb2' });
+      this.effects.spawnDustRing(wp, 6, 0.8, 3.6, 1.15);
     }
     const center = rockPositions[0] ?? this.position;
     this.onImpact?.('armBreak', center, 4.0);
@@ -435,7 +505,18 @@ export class StoneGolemBoss implements BossEvents {
         enraged: this.enraged,
         activeArm: this.ai.activeArm,
         onDamage,
-        onImpact: (kind, pos, radius) => this.onImpact?.(kind, pos, radius),
+        onImpact: (kind, pos, radius) => {
+        if (kind === 'smash') {
+          this.effects.spawnDustRing(pos, 18, 2.2, 7.8, 1.55);
+          this.effects.spawnPebbles(pos, 14, 7.2, 1.15);
+        } else if (kind === 'throw') {
+          this.effects.spawnDustRing(pos, 14, 1.8, 6.4, 1.35);
+          this.effects.spawnPebbles(pos, 10, 6.4, 1.05);
+        } else if (kind === 'sweep') {
+          this.effects.spawnDustRing(pos, 12, 2.0, 6.0, 1.15);
+        }
+        this.onImpact?.(kind, pos, radius);
+      },
       });
     }
     return true;
@@ -472,6 +553,7 @@ export class StoneGolemBoss implements BossEvents {
     this.attacks.cancel();
     this.colliders.dispose();
     this.debris.dispose();
+    this.effects.dispose();
     this.groundRing.dispose();
     this.rig.dispose();
     this.materials.dispose();
