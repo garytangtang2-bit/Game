@@ -241,7 +241,45 @@
   place-items: center;
 }
 .hud-ult-ring.ready {
-  box-shadow: 0 0 26px rgba(255, 198, 76, 0.85), 0 0 14px rgba(255, 92, 214, 0.7);
+  border-color: #fff3b0;
+  box-shadow: 0 0 28px rgba(255, 214, 92, 0.95), 0 0 46px rgba(255, 178, 42, 0.72), inset 0 0 18px rgba(255, 245, 190, 0.55);
+  animation: hudUltPulse 1.05s ease-in-out infinite;
+}
+.hud-ult-ring.ready .hud-ult-core {
+  border-color: #fff7cf;
+  box-shadow: inset 0 0 22px rgba(255, 224, 118, 0.65);
+}
+@keyframes hudUltPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 24px rgba(255, 210, 82, 0.85), 0 0 40px rgba(255, 168, 36, 0.58);
+  }
+  50% {
+    transform: scale(1.08);
+    box-shadow: 0 0 38px rgba(255, 242, 168, 1), 0 0 64px rgba(255, 198, 64, 0.88);
+  }
+}
+.hud-ult-key {
+  position: absolute;
+  top: -10px;
+  right: -4px;
+  min-width: 26px;
+  padding: 1px 7px;
+  text-align: center;
+  font-size: clamp(12px, 1vw, 16px);
+  font-weight: 800;
+  color: #241404;
+  background: linear-gradient(180deg, #fff6c2, #ffc442);
+  border: 2px solid #fffbe6;
+  border-radius: 5px;
+  box-shadow: 0 0 14px rgba(255, 222, 108, 0.95);
+  opacity: 0;
+  transform: scale(0.8);
+  transition: opacity 0.2s, transform 0.2s;
+}
+.hud-ult-ring.ready .hud-ult-key {
+  opacity: 1;
+  transform: scale(1);
 }
 .hud-ult-core {
   width: 100%;
@@ -291,7 +329,9 @@
 .dmg-num.fire { color: #ffba49; }
 .dmg-num.ice { color: #8cf3ff; }
 .dmg-num.lightning { color: #dfb2ff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 12px rgba(176, 86, 255, 0.85); }
+.dmg-num.wind { color: #b6fbff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 12px rgba(120, 245, 255, 0.85); }
 .dmg-num.earth { color: #ff9c42; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 12px rgba(255, 118, 28, 0.85); }
+.dmg-num.ultimate { color: #fff099; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 16px rgba(255, 208, 64, 0.95); }
 .dmg-num.player-hit { color: #ff5b5b; }
 
 /* 全畫面元素閃光（雷龍保持飽和紫色不泛白／隕石精簡暖橙邊暈不霧化畫面） */
@@ -308,6 +348,9 @@
 }
 .screen-flash.earth {
   background: radial-gradient(circle at 50% 48%, rgba(255, 176, 68, 0.44) 0%, rgba(226, 98, 22, 0.60) 52%, rgba(154, 34, 8, 0.32) 100%);
+}
+.screen-flash.ultimate {
+  background: radial-gradient(circle at 50% 44%, rgba(255, 252, 225, 0.88) 0%, rgba(255, 214, 96, 0.72) 48%, rgba(212, 134, 24, 0.36) 100%);
 }
 
 .countdown-banner {

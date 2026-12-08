@@ -27,6 +27,7 @@ export class OpponentAI {
   fireCooldown = 0;
   iceCooldown = 0;
   lightningCooldown = 0;
+  windCooldown = 0;
   earthCooldown = 0;
 
   private strafeSign = 1;
@@ -53,6 +54,7 @@ export class OpponentAI {
     this.fireCooldown = 0.6;
     this.iceCooldown = 0.6;
     this.lightningCooldown = 1.4;
+    this.windCooldown = 1.0;
     this.earthCooldown = 2.0;
     this.strafeSign = Math.random() < 0.5 ? 1 : -1;
     this.strafeFlipTimer = 2.2;
@@ -69,6 +71,7 @@ export class OpponentAI {
     dashReady: boolean,
     grounded: boolean,
     hazards: readonly SkillHazard[],
+    ultReady = false,
   ): AiDecision {
     const st = this.skillTuning;
     const lowHp = hpRatio < 0.4;
@@ -76,6 +79,7 @@ export class OpponentAI {
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     this.iceCooldown = Math.max(0, this.iceCooldown - dt);
     this.lightningCooldown = Math.max(0, this.lightningCooldown - dt);
+    this.windCooldown = Math.max(0, this.windCooldown - dt);
     this.earthCooldown = Math.max(0, this.earthCooldown - dt);
     this.dodgeCheckTimer = Math.max(0, this.dodgeCheckTimer - dt);
     this.dodgeCooldownGuard = Math.max(0, this.dodgeCooldownGuard - dt);
@@ -137,14 +141,16 @@ export class OpponentAI {
     // 3) 簡單 raycast 避障與島嶼邊緣防墜（超出 maxDist 時絕不反向逃離玩家）
     const wantJump = this.applyObstacleAvoidance(selfPos, grounded, dist > maxDist);
 
-    // 4) 有視線＋冷卻／能量足夠就依距離選招施法（遠距隕石、中距雷龍、近中距火／冰）
+    // 4) 有視線＋冷卻／能量足夠就依距離選招施法（大招儲滿優先施放，並於中近距加入風刃旋風）
     let castElement: CombatSkillKind | null = null;
     this.castThinkTimer -= dt * this.aiTuning.castFrequency * (lowHp ? 1.32 : 1.0);
     if (!wantDash && this.castThinkTimer <= 0 && dist <= st.earthRange && this.hasLineOfSight(selfPos, playerPos)) {
-      castElement = this.tryPickSkill(dist);
+      castElement = ultReady && dist <= 32 ? 'ultimate' : this.tryPickSkill(dist);
       if (castElement) {
         this.state = 'cast';
-        this.castThinkTimer = Math.max(0.35, this.aiTuning.reactionTime + 0.55 + Math.random() * 0.55);
+        this.castThinkTimer = castElement === 'ultimate'
+          ? 2.2
+          : Math.max(0.35, this.aiTuning.reactionTime + 0.55 + Math.random() * 0.55);
       } else {
         this.castThinkTimer = 0.25;
       }
@@ -164,33 +170,36 @@ export class OpponentAI {
     };
   }
 
-  /** 依與玩家距離選招：遠距優先隕石、中距優先雷龍、近中距混用火龍捲與冰川突刺 */
+  /** 依與玩家距離選招：遠距優先隕石、中距混用雷龍／風刃旋風、近中距混用風／冰／火 */
   private tryPickSkill(dist: number): CombatSkillKind | null {
     const st = this.skillTuning;
     const canFire = this.fireCooldown <= 0 && this.energy >= st.fireCost && dist <= st.fireRange;
     const canIce = this.iceCooldown <= 0 && this.energy >= st.iceCost && dist <= st.iceRange;
     const canLightning = this.lightningCooldown <= 0 && this.energy >= st.lightningCost && dist <= st.lightningRange;
+    const canWind = this.windCooldown <= 0 && this.energy >= st.windCost && dist <= Math.min(st.windRange, 21);
     const canEarth = this.earthCooldown <= 0 && this.energy >= st.earthCost && dist <= st.earthRange;
 
     let pick: CombatSkillKind | null = null;
     if (dist >= 17.5) {
-      if (canEarth && Math.random() < 0.72) pick = 'earth';
-      else if (canLightning && Math.random() < 0.65) pick = 'lightning';
+      if (canEarth && Math.random() < 0.65) pick = 'earth';
+      else if (canLightning && Math.random() < 0.60) pick = 'lightning';
+      else if (canWind && Math.random() < 0.45) pick = 'wind';
       else if (canFire) pick = 'fire';
       else if (canEarth) pick = 'earth';
       else if (canLightning) pick = 'lightning';
     } else if (dist >= 12.5) {
-      if (canLightning && Math.random() < 0.56) pick = 'lightning';
-      else if (canFire && Math.random() < 0.55) pick = 'fire';
+      if (canWind && Math.random() < 0.46) pick = 'wind';
+      else if (canLightning && Math.random() < 0.50) pick = 'lightning';
+      else if (canFire && Math.random() < 0.50) pick = 'fire';
       else if (canIce) pick = 'ice';
-      else if (canEarth && Math.random() < 0.4) pick = 'earth';
-      else if (canLightning) pick = 'lightning';
-      else if (canFire) pick = 'fire';
+      else if (canWind) pick = 'wind';
+      else if (canEarth && Math.random() < 0.35) pick = 'earth';
     } else {
-      if (canIce && Math.random() < 0.58) pick = 'ice';
+      if (canWind && Math.random() < 0.52) pick = 'wind';
+      else if (canIce && Math.random() < 0.55) pick = 'ice';
       else if (canFire) pick = 'fire';
+      else if (canWind) pick = 'wind';
       else if (canLightning) pick = 'lightning';
-      else if (canIce) pick = 'ice';
       else if (canEarth) pick = 'earth';
     }
     if (!pick) return null;
@@ -198,6 +207,7 @@ export class OpponentAI {
     if (pick === 'fire') { this.energy -= st.fireCost; this.fireCooldown = st.fireCooldown; }
     else if (pick === 'ice') { this.energy -= st.iceCost; this.iceCooldown = st.iceCooldown; }
     else if (pick === 'lightning') { this.energy -= st.lightningCost; this.lightningCooldown = st.lightningCooldown; }
+    else if (pick === 'wind') { this.energy -= st.windCost; this.windCooldown = st.windCooldown; }
     else { this.energy -= st.earthCost; this.earthCooldown = st.earthCooldown; }
     return pick;
   }
@@ -206,8 +216,8 @@ export class OpponentAI {
     for (const h of hazards) {
       const rx = selfPos.x - h.pos.x;
       const rz = selfPos.z - h.pos.z;
-      // 雷龍俯衝與隕石法陣為圓形範圍威脅，檢查自身是否處於落點半徑內
-      if (h.kind === 'earth' || h.kind === 'lightning') {
+      // 雷龍、隕石與天降光柱為圓形範圍威脅，檢查自身是否處於落點半徑內
+      if (h.kind === 'earth' || h.kind === 'lightning' || h.kind === 'ultimate') {
         if (rx * rx + rz * rz <= (h.radius + 1.4) * (h.radius + 1.4)) return h;
         continue;
       }
@@ -222,7 +232,7 @@ export class OpponentAI {
   private pickSafeDodgeDir(selfPos: Vector3, playerPos: Vector3, hazard: SkillHazard): Vector3 {
     const candA = new Vector3();
     const candB = new Vector3();
-    if (hazard.kind === 'earth' || hazard.kind === 'lightning') {
+    if (hazard.kind === 'earth' || hazard.kind === 'lightning' || hazard.kind === 'ultimate') {
       const awayX = selfPos.x - hazard.pos.x;
       const awayZ = selfPos.z - hazard.pos.z;
       const len = Math.hypot(awayX, awayZ);

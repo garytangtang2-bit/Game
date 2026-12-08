@@ -166,12 +166,12 @@ export class MeteorRockDebrisPool {
   private readonly sc = new Vector3();
 
   constructor() {
-    const geo = new DodecahedronGeometry(0.54, 0);
+    const geo = new DodecahedronGeometry(0.32, 0);
     this.mat = new MeshStandardMaterial({
-      color: '#5a3830',
-      emissive: '#ff520a',
-      emissiveIntensity: 1.55,
-      roughness: 0.85,
+      color: '#3a2d28',
+      emissive: '#6e1d06',
+      emissiveIntensity: 0.34,
+      roughness: 0.92,
       metalness: 0.04,
       flatShading: true,
     });
@@ -186,9 +186,9 @@ export class MeteorRockDebrisPool {
         rotAxis: new Vector3(1, 0, 0), rotAngle: 0, rotSpeed: 4, size: 1, age: 0, life: 2.2,
       });
       this.mesh.setMatrixAt(i, this.zero);
-      // 交替混搭熾熱熔岩碎石與暗黑焦岩
-      if (i % 3 === 0) col.setHSL(0.07 + (i % 4) * 0.015, 0.92, 0.52);
-      else col.setHSL(0.05 + (i % 5) * 0.01, 0.25, 0.22 + (i % 4) * 0.05);
+      // 焦黑火山岩與微帶暗紅餘燼的深色碎石（避免平色亮橙多邊形感）
+      if (i % 4 === 0) col.setHSL(0.04 + (i % 3) * 0.012, 0.45, 0.24);
+      else col.setHSL(0.05 + (i % 5) * 0.01, 0.16, 0.14 + (i % 4) * 0.035);
       this.mesh.setColorAt(i, col);
     }
     this.mesh.instanceMatrix.needsUpdate = true;
@@ -209,7 +209,7 @@ export class MeteorRockDebrisPool {
       r.rotAxis.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
       r.rotAngle = Math.random() * Math.PI * 2;
       r.rotSpeed = 3.5 + Math.random() * 9.0;
-      r.size = 0.65 + Math.random() * 1.45;
+      r.size = 0.55 + Math.random() * 0.95;
       r.age = 0;
       r.life = 2.0 + Math.random() * 1.4;
     }

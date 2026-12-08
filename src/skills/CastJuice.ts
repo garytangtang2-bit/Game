@@ -18,7 +18,8 @@ export class CastJuice {
   private skyDarkenHold = 0;
   private skyDarkenVal = 0;
   private skyDarkenCb: ((amount: number) => void) | null = null;
-  private screenFlashCb: ((intensity: number, kind: 'lightning' | 'earth') => void) | null = null;
+  private ultDimCb: ((amount: number) => void) | null = null;
+  private screenFlashCb: ((intensity: number, kind: 'lightning' | 'earth' | 'ultimate') => void) | null = null;
 
   constructor(
     private readonly time: Time,
@@ -27,13 +28,20 @@ export class CastJuice {
     private readonly tuning: SkillTuning,
   ) {}
 
-  /** 綁定大氣天空壓暗與全畫面閃光回呼 */
+  /** 綁定大氣天空壓暗、大招微暗與全畫面閃光回呼 */
   setVisualHooks(
     onSkyDarken: (amount: number) => void,
-    onScreenFlash: (intensity: number, kind: 'lightning' | 'earth') => void,
+    onScreenFlash: (intensity: number, kind: 'lightning' | 'earth' | 'ultimate') => void,
+    onUltDim?: (amount: number) => void,
   ): void {
     this.skyDarkenCb = onSkyDarken;
     this.screenFlashCb = onScreenFlash;
+    this.ultDimCb = onUltDim ?? null;
+  }
+
+  /** 大招讀條期間全畫面輕微變暗（0..1） */
+  setUltDim(amount: number): void {
+    this.ultDimCb?.(amount);
   }
 
   /** 雷龍施放：天空迅速壓暗變紫並維持指定秒數（預設 0.3 秒）後平順恢復 */
@@ -43,8 +51,8 @@ export class CastJuice {
     this.skyDarkenCb?.(this.skyDarkenVal);
   }
 
-  /** 全畫面元素閃光（白紫電閃／金橙衝擊閃） */
-  triggerScreenFlash(intensity: number, kind: 'lightning' | 'earth'): void {
+  /** 全畫面元素閃光（白紫電閃／金橙衝擊閃／大招金白閃光） */
+  triggerScreenFlash(intensity: number, kind: 'lightning' | 'earth' | 'ultimate'): void {
     this.screenFlashCb?.(intensity, kind);
   }
 
@@ -125,6 +133,7 @@ export class CastJuice {
     this.skyDarkenHold = 0;
     this.skyDarkenVal = 0;
     this.skyDarkenCb?.(0);
+    this.ultDimCb?.(0);
     this.pipeline.setBloomBoost(0);
     this.time.timeScale = this.baseTimeScale;
   }

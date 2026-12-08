@@ -69,6 +69,27 @@ float fbm(vec2 p) {
 }
 `;
 
+const NOISE3D = /* glsl */ `
+float hash3(vec3 p) {
+  return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+}
+float noise3(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  float n00 = mix(hash3(i), hash3(i + vec3(1.0, 0.0, 0.0)), u.x);
+  float n10 = mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), u.x);
+  float n01 = mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), u.x);
+  float n11 = mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), u.x);
+  return mix(mix(n00, n10, u.y), mix(n01, n11, u.y), u.z);
+}
+float fbm3(vec3 p) {
+  float v = 0.0; float a = 0.54;
+  for (int i = 0; i < 3; i++) { v += a * noise3(p); p *= 2.04; a *= 0.5; }
+  return v;
+}
+`;
+
 const DOME_VERT = /* glsl */ `
 uniform float uTime;
 attribute float aAlpha;
@@ -78,26 +99,32 @@ varying float vAlpha;
 varying float vProgress;
 varying vec3 vNormal;
 varying vec3 vViewPos;
+varying vec3 vLocal;
 varying float vBump;
+${NOISE3D}
 void main() {
   vUv = uv;
   vAlpha = aAlpha;
   vProgress = aProgress;
-  // 明顯翻滾鼓包噪聲位移，塑造有實感的立體火球輪廓邊緣
-  float rollA = sin(position.x * 6.5 + uTime * 8.0) * cos(position.z * 6.5 - uTime * 7.2) * sin(position.y * 5.2 - uTime * 6.0);
-  float rollB = sin((position.x - position.z) * 11.0 + uTime * 12.0) * cos((position.y + position.x) * 9.0 - uTime * 9.5);
-  float env = smoothstep(0.0, 0.22, uv.y);
-  float bump = (rollA * 0.15 + rollB * 0.075) * env;
+  vec3 dir = normalize(position);
+  vLocal = dir;
+  // 3D 多重翻滾噪聲鼓包位移，呈現真實氣體翻騰邊緣而非平色多邊形
+  vec3 flow = dir * 2.8 + vec3(0.0, -uTime * 1.65 - aProgress * 1.4, uTime * 0.45);
+  float b1 = fbm3(flow);
+  float b2 = noise3(dir * 5.6 - vec3(uTime * 0.9, uTime * 2.4, 0.0));
+  float env = smoothstep(0.0, 0.24, max(0.0, dir.y));
+  float bump = ((b1 - 0.46) * 0.30 + (b2 - 0.5) * 0.12) * env;
   vBump = bump;
   vec3 p = position * (1.0 + bump);
-  vNormal = normalize(normalMatrix * mat3(instanceMatrix) * normal);
+  vec3 nPerturb = normalize(normal + vec3(b2 - 0.5, (b1 - 0.5) * 0.5, b1 - 0.5) * 0.42);
+  vNormal = normalize(normalMatrix * mat3(instanceMatrix) * nPerturb);
   vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
   vViewPos = -mv.xyz;
   gl_Position = projectionMatrix * mv;
 }
 `;
 
-// 隕石落地實感半球火球（白黃核心 → 飽和橙 → 深紅邊 → 翻滾轉為深灰啡濃煙，明暗對比強烈）
+// 隕石落地體積感火球：中心亮黃白 → 飽和橙 → Fresnel 深紅邊緣 → 翻滾噪聲轉深灰啡煙
 const FIREBALL_OUTER_FRAG = /* glsl */ `
 uniform float uTime;
 varying vec2 vUv;
@@ -105,58 +132,97 @@ varying float vAlpha;
 varying float vProgress;
 varying vec3 vNormal;
 varying vec3 vViewPos;
+varying vec3 vLocal;
 varying float vBump;
-${NOISE2D}
+${NOISE3D}
 void main() {
   if (vAlpha <= 0.01) discard;
   vec3 n = normalize(vNormal);
   vec3 v = normalize(vViewPos);
-  float ndv = max(abs(dot(n, v)), 0.0);
-  float edgeTerm = pow(1.0 - ndv, 1.45);
+  float ndv = clamp(dot(n, v), 0.0, 1.0);
+  float fresnel = pow(1.0 - ndv, 1.55);
 
-  vec2 uv = vec2(vUv.x * 6.5, vUv.y * 4.8 - uTime * 2.6);
-  float warp = fbm(uv * 1.35 + vec2(0.0, -uTime * 1.4));
-  float f = fbm(uv + vec2(warp * 1.15, -uTime * 1.9));
-  // 翻滾噪聲邊緣裁切：後期自外圍翻捲破散成濃煙塊
-  float cut = smoothstep(vProgress * 0.88 - 0.16, vProgress * 0.88 + 0.12, f + 0.34 * (1.0 - vProgress) + vBump * 0.6);
-  if (cut < 0.08) discard;
+  // 3D 域扭曲翻滾噪聲：無接縫氣團膨脹＋細裂紋火光
+  vec3 sampleP = vLocal * 3.4 + vec3(0.0, -uTime * 1.45 - vProgress * 1.6, uTime * 0.35);
+  float w = fbm3(sampleP * 1.2 + vec3(2.1, -uTime * 0.9, 1.4));
+  float f = fbm3(sampleP + vec3(w * 0.85, -w * 0.55, w * 0.65));
+  float detail = noise3(sampleP * 2.8 - vec3(0.0, uTime * 2.2, 0.0));
 
-  // 隨時間與輪廓邊緣降溫：前期白黃→橙→深紅，中後期轉為深灰啡濃煙與內裂火光對比
-  float cool = smoothstep(0.18, 0.78, vProgress) * 0.82 + edgeTerm * 0.42;
-  float heat = clamp(f * 1.05 + (1.0 - vProgress) * 0.55 + vBump * 0.8 - cool, 0.0, 1.15);
+  // 噪聲翻滾軟邊緣＋深度／Fresnel 漸變，消除硬多邊形剪影
+  float erode = smoothstep(vProgress * 0.92 - 0.18, vProgress * 0.92 + 0.16, f * 0.88 + detail * 0.24 + 0.32 * (1.0 - vProgress));
+  float rimSoft = smoothstep(0.03, 0.38, ndv + (f - 0.45) * 0.48);
+  if (erode * rimSoft < 0.04) discard;
 
-  float sunLit = max(dot(n, normalize(vec3(-0.55, 0.65, 0.52))), 0.0);
-  vec3 cDarkSmoke = mix(vec3(0.055, 0.042, 0.040), vec3(0.19, 0.135, 0.11), sunLit * 0.65 + f * 0.35);
-  vec3 cDeepRed = vec3(1.05, 0.11, 0.015);
-  vec3 cOrange = vec3(2.25, 0.74, 0.06);
-  vec3 cWhiteYellow = vec3(3.15, 2.55, 1.05);
+  // 體積明暗溫度場：中心面對鏡頭與凹縫最炙熱（亮黃白），鼓包外側與 Fresnel 邊緣急降為深紅→深灰啡煙
+  float coreMask = pow(ndv, 1.25) * (1.0 - vProgress * 0.78);
+  float billowCool = clamp(vBump * 2.1 + 0.28, 0.0, 1.0);
+  float smokePhase = smoothstep(0.22, 0.86, vProgress);
+  float heat = clamp(
+    coreMask * 0.72 + (1.0 - billowCool) * 0.36 + (f - 0.35) * 0.55
+    - fresnel * 0.68 - smokePhase * 0.86,
+    0.0, 1.15
+  );
 
-  vec3 col = mix(cDarkSmoke, cDeepRed, smoothstep(0.10, 0.32, heat));
-  col = mix(col, cOrange, smoothstep(0.32, 0.64, heat));
-  col = mix(col, cWhiteYellow, smoothstep(0.66, 0.98, heat));
+  // 體積光暗色階：深灰啡煙（帶太陽方向受光層次）→ 深紅邊 → 濃橙 → 中心亮黃白
+  float sunLit = clamp(dot(n, normalize(vec3(-0.52, 0.68, 0.50))) * 0.5 + 0.5, 0.0, 1.0);
+  vec3 cSmokeDark = vec3(0.06, 0.045, 0.042);
+  vec3 cSmokeWarm = vec3(0.22, 0.16, 0.13);
+  vec3 cSmoke = mix(cSmokeDark, cSmokeWarm, sunLit * 0.65 + detail * 0.35);
+  vec3 cDeepRed = vec3(0.76, 0.065, 0.014);
+  vec3 cOrange = vec3(1.92, 0.54, 0.045);
+  vec3 cYellowWhite = vec3(2.95, 2.48, 1.25);
 
-  float baseFade = smoothstep(0.0, 0.05, vUv.y);
-  float alpha = clamp(smoothstep(0.08, 0.38, cut) * baseFade * vAlpha * 0.98, 0.0, 0.98);
+  vec3 col = mix(cSmoke, cDeepRed, smoothstep(0.08, 0.28, heat));
+  col = mix(col, cOrange, smoothstep(0.30, 0.62, heat));
+  col = mix(col, cYellowWhite, smoothstep(0.66, 0.96, heat));
+
+  // 底部貼地柔和過渡（模擬深度漸變，避免火球與地面硬切線）
+  float groundGrad = smoothstep(0.0, 0.15, max(0.0, vLocal.y));
+  float alpha = clamp(erode * rimSoft * groundGrad * vAlpha * 0.96, 0.0, 0.96);
   gl_FragColor = vec4(col, alpha);
 }
 `;
 
-// 隕石落地火球中心白黃熱核高光（僅聚焦正中央小範圍並於 0.25 秒收束，保留外圍橙紅與深煙邊緣）
+// 隕石落地火球中心亮黃白核（前段短促耀眼核心，快速讓位予深紅翻滾與灰啡濃煙）
 const FIREBALL_CORE_FRAG = /* glsl */ `
-varying vec2 vUv;
 varying float vAlpha;
 varying float vProgress;
 varying vec3 vNormal;
 varying vec3 vViewPos;
+varying vec3 vLocal;
 void main() {
   if (vAlpha <= 0.01) discard;
   vec3 n = normalize(vNormal);
   vec3 v = normalize(vViewPos);
-  float facing = pow(max(abs(dot(n, v)), 0.0), 3.4);
-  float baseFade = smoothstep(0.0, 0.08, vUv.y);
-  vec3 col = mix(vec3(2.55, 1.15, 0.16), vec3(3.35, 2.85, 1.45), clamp(1.0 - vProgress * 2.2, 0.0, 1.0));
-  float alpha = clamp(facing * baseFade * vAlpha, 0.0, 0.92);
+  float facing = pow(clamp(dot(n, v), 0.0, 1.0), 3.6);
+  float baseFade = smoothstep(0.0, 0.12, max(0.0, vLocal.y));
+  vec3 col = mix(vec3(2.35, 1.05, 0.18), vec3(3.2, 2.85, 1.75), clamp(1.0 - vProgress * 2.0, 0.0, 1.0));
+  float alpha = clamp(facing * baseFade * vAlpha, 0.0, 0.90);
   if (alpha < 0.015) discard;
+  gl_FragColor = vec4(col, alpha);
+}
+`;
+
+// 外層 Additive 光暈殼（Fresnel 柔光輝暈＋微噪聲翻湧，令火球周圍泛出立體熱光而不洗白本體）
+const FIREBALL_HALO_FRAG = /* glsl */ `
+uniform float uTime;
+varying float vAlpha;
+varying float vProgress;
+varying vec3 vNormal;
+varying vec3 vViewPos;
+varying vec3 vLocal;
+${NOISE3D}
+void main() {
+  if (vAlpha <= 0.01) discard;
+  vec3 n = normalize(vNormal);
+  vec3 v = normalize(vViewPos);
+  float ndv = clamp(abs(dot(n, v)), 0.0, 1.0);
+  // 中間微亮、外緣平滑衰減至 0 的柔和氣態光暈，絕無硬邊
+  float halo = pow(ndv, 1.65) * (0.65 + 0.35 * fbm3(vLocal * 2.6 - vec3(0.0, uTime * 1.8, 0.0)));
+  float baseFade = smoothstep(0.0, 0.14, max(0.0, vLocal.y));
+  vec3 col = mix(vec3(1.15, 0.20, 0.03), vec3(2.15, 0.95, 0.24), clamp(1.0 - vProgress * 1.45, 0.0, 1.0));
+  float alpha = clamp(halo * baseFade * vAlpha * 0.42, 0.0, 0.55);
+  if (alpha < 0.01) discard;
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -244,7 +310,7 @@ export function createWarningCircleMaterial(): ShaderMaterial {
 export function createFireballOuterMaterial(): ShaderMaterial {
   return new ShaderMaterial({
     vertexShader: DOME_VERT, fragmentShader: FIREBALL_OUTER_FRAG,
-    transparent: true, depthWrite: true, blending: NormalBlending, side: FrontSide,
+    transparent: true, depthWrite: false, blending: NormalBlending, side: FrontSide,
     uniforms: { uTime: { value: 0 } },
   });
 }
@@ -252,6 +318,14 @@ export function createFireballOuterMaterial(): ShaderMaterial {
 export function createFireballCoreMaterial(): ShaderMaterial {
   return new ShaderMaterial({
     vertexShader: DOME_VERT, fragmentShader: FIREBALL_CORE_FRAG,
+    transparent: true, depthWrite: false, blending: AdditiveBlending, side: FrontSide,
+    uniforms: { uTime: { value: 0 } },
+  });
+}
+
+export function createFireballHaloMaterial(): ShaderMaterial {
+  return new ShaderMaterial({
+    vertexShader: DOME_VERT, fragmentShader: FIREBALL_HALO_FRAG,
     transparent: true, depthWrite: false, blending: AdditiveBlending, side: FrontSide,
     uniforms: { uTime: { value: 0 } },
   });

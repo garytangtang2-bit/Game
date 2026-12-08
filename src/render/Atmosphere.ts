@@ -87,6 +87,7 @@ export class Atmosphere {
   private readonly stormHemiGround = new Color('#190a36');
   private readonly stormFogColor = new Color('#3c1b66');
   private skyDarken = 0;
+  private ultDim = 0;
   /** 已套用 shader 修補的受光材質 */
   private readonly patchedMaterials = new Set<Material>();
 
@@ -261,18 +262,30 @@ export class Atmosphere {
     this.applyDarkenState();
   }
 
+  /** 大招讀條期間全畫面輕微壓暗（保留暖金天空氛圍，不轉紫雷暴） */
+  setUltDim(amount: number): void {
+    const k = Math.max(0, Math.min(1, amount));
+    if (Math.abs(k - this.ultDim) < 1e-4) return;
+    this.ultDim = k;
+    this.applyDarkenState();
+  }
+
   private applyDarkenState(): void {
     const k = this.skyDarken;
+    const u = this.ultDim;
     if (this.proceduralSkyMat) {
-      this.proceduralSkyMat.uniforms['uDarken']!.value = k;
+      this.proceduralSkyMat.uniforms['uDarken']!.value = Math.max(k, u * 0.35);
     }
-    // 壓低曝光約 36%、主光 58%、環境光 45%，霧色與補光轉深紫雷暴氛圍
-    this.renderer.toneMappingExposure = this.baseExposure * (1 - k * 0.36);
-    this.sunLight.intensity = this.baseSunIntensity * (1 - k * 0.58);
-    this.scene.environmentIntensity = this.baseEnvIntensity * (1 - k * 0.45);
+    // 雷龍壓暗 36%；大招讀條輕微變暗約 26%，令天空金白法陣與光柱成為全場焦點
+    const expMul = (1 - k * 0.36) * (1 - u * 0.26);
+    const sunMul = (1 - k * 0.58) * (1 - u * 0.32);
+    const envMul = (1 - k * 0.45) * (1 - u * 0.28);
+    this.renderer.toneMappingExposure = this.baseExposure * expMul;
+    this.sunLight.intensity = this.baseSunIntensity * sunMul;
+    this.scene.environmentIntensity = this.baseEnvIntensity * envMul;
     this.hemiLight.color.copy(this.baseHemiSky).lerp(this.stormHemiSky, k * 0.85);
     this.hemiLight.groundColor.copy(this.baseHemiGround).lerp(this.stormHemiGround, k * 0.85);
-    this.hemiLight.intensity = this.baseHemiIntensity * (1 - k * 0.28);
+    this.hemiLight.intensity = this.baseHemiIntensity * (1 - k * 0.28) * (1 - u * 0.22);
     if (this.scene.fog instanceof FogExp2) {
       this.scene.fog.color.copy(this.baseFogColor).lerp(this.stormFogColor, k * 0.82);
     }

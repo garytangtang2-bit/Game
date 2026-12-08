@@ -21,6 +21,9 @@ export class ThirdPersonCamera {
   shakeScale = 1;
   /** 額外距離（戰鬥中依 Boss 距離拉遠，里程碑 3–4 使用） */
   extraDistance = 0;
+  /** 大招鏡頭演出權重（0..1：平滑拉遠並略微仰望天空法陣與光柱） */
+  private ultWeight = 0;
+  private ultTargetWeight = 0;
   /** 過肩鏡頭參數（可於 ?debug 調參面板即時修改） */
   shoulderOffset = data.shoulderOffset;
   pivotHeight = data.pivotHeight;
@@ -45,12 +48,19 @@ export class ThirdPersonCamera {
     this.trauma = clamp(this.trauma + amount, 0, 1);
   }
 
+  /** 設定大招演出鏡頭拉遠與略仰目標權重（0..1） */
+  setUltFraming(weight: number): void {
+    this.ultTargetWeight = clamp(weight, 0, 1);
+  }
+
   /** 直接設定朝向（重新開始、過場用） */
   reset(yaw: number, pitch = data.defaultPitch): void {
     this.yaw = yaw;
     this.pitch = pitch;
     this.initialized = false;
     this.trauma = 0;
+    this.ultWeight = 0;
+    this.ultTargetWeight = 0;
   }
 
   /**
@@ -85,16 +95,18 @@ export class ThirdPersonCamera {
       this.shoulderPivot.z += rz * this.shoulderOffset * 0.62;
     }
 
-    // 鏡頭方向：從過肩樞軸指向略微偏右後方之鏡頭（約 14–15° 俯角）
-    const cp = Math.cos(this.pitch);
-    this.dir.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
+    // 大招演出平滑拉遠 +4.2 m、略微仰角以同時收錄浮空主角與 20 m 天空法陣
+    this.ultWeight += (this.ultTargetWeight - this.ultWeight) * damp(5.5, realDt);
+    const effPitch = clamp(this.pitch - this.ultWeight * 0.24, data.pitchMin, data.pitchMax);
+    const cp = Math.cos(effPitch);
+    this.dir.set(Math.sin(this.yaw) * cp, Math.sin(effPitch), Math.cos(this.yaw) * cp);
     if (this.shoulderOffset !== 0) {
       // 額外微側偏讓角色露出側面輪廓與伸出施法的手
       this.dir.x += rx * (this.shoulderOffset * 0.13);
       this.dir.z += rz * (this.shoulderOffset * 0.13);
       this.dir.normalize();
     }
-    const desired = this.distance + this.extraDistance;
+    const desired = this.distance + this.extraDistance + this.ultWeight * 4.2;
     const allowed = this.probe(desired);
     const k = allowed < this.currentDistance ? damp(data.collisionPullIn, realDt) : damp(data.collisionEaseOut, realDt);
     this.currentDistance += (allowed - this.currentDistance) * k;
@@ -103,7 +115,8 @@ export class ThirdPersonCamera {
 
     const cam = this.camera;
     cam.position.copy(this.shoulderPivot).addScaledVector(this.dir, this.currentDistance);
-    cam.lookAt(this.shoulderPivot);
+    const lookY = this.shoulderPivot.y + this.ultWeight * 2.1;
+    cam.lookAt(this.shoulderPivot.x, lookY, this.shoulderPivot.z);
     this.applyShake(realDt);
   }
 

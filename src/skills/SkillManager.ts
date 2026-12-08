@@ -19,6 +19,8 @@ import { GlacierSpikeSkill } from './GlacierSpikeSkill';
 import { LightningDragonSkill } from './LightningDragonSkill';
 import { MagicCircle } from './MagicCircle';
 import { MeteorFallSkill } from './MeteorFallSkill';
+import { UltimatePillarSkill } from './UltimatePillarSkill';
+import { WindCycloneSkill } from './WindCycloneSkill';
 import {
   ELEMENT_META, ELEMENT_ORDER, type AimResult, type ElementId, type HandSide,
   type SkillEffect, type SkillsHudSnapshot,
@@ -44,6 +46,7 @@ export class SkillManager {
   private readonly aim: AimRaycaster;
   private readonly magicCircle = new MagicCircle();
   private readonly skills = new Map<ElementId, SkillEffect>();
+  readonly ultimate: UltimatePillarSkill;
   private readonly leftHand: HandSlot = { element: 'fire', cooldown: 0, cooldownMax: 2.2 };
   private readonly rightHand: HandSlot = { element: 'ice', cooldown: 0, cooldownMax: 2.0 };
   private readonly tmpHandPos = new Vector3();
@@ -74,15 +77,18 @@ export class SkillManager {
     const fire = new FireTornadoSkill(this.sparks);
     const ice = new GlacierSpikeSkill(this.sparks);
     const lightning = new LightningDragonSkill(this.sparks);
+    const wind = new WindCycloneSkill(this.sparks);
     const earth = new MeteorFallSkill(this.sparks);
+    this.ultimate = new UltimatePillarSkill(this.sparks);
     this.skills.set('fire', fire);
     this.skills.set('ice', ice);
     this.skills.set('lightning', lightning);
+    this.skills.set('wind', wind);
     this.skills.set('earth', earth);
 
     this.group.add(
       this.sparks.points, this.magicCircle.mesh,
-      fire.group, ice.group, lightning.group, earth.group,
+      fire.group, ice.group, lightning.group, wind.group, earth.group, this.ultimate.group,
     );
     this.syncHandColors();
   }
@@ -110,6 +116,8 @@ export class SkillManager {
     this.sparks.update(gameDt);
     const camPos = this.camera.camera.position;
     for (const s of this.skills.values()) s.update(gameDt, elapsed, camPos);
+    // 大招三階段演出以 realDt 推進，確保 0–1 秒 0.5× 慢動作只減慢其他物件
+    this.ultimate.update(realDt, elapsed);
   }
 
   /** 登記可受擊角色清單與傷害回呼（由 Game 初始化時注入） */
@@ -122,17 +130,42 @@ export class SkillManager {
   getIncomingHazards(forFighter: FighterId): readonly SkillHazard[] {
     this.hazards.length = 0;
     for (const s of this.skills.values()) s.collectHazards?.(this.hazards);
+    this.ultimate.collectHazards(this.hazards);
     return this.hazards.filter((h) => h.casterId !== forFighter);
   }
 
-  /** 對手 AI 施放技能（共用同一套火／冰／雷龍／隕石效果與建築破壞） */
-  castForOpponent(element: CombatSkillKind, casterPos: Vector3, handPos: Vector3, targetPos: Vector3): void {
-    const effect = this.skills.get(element);
-    if (!effect) return;
+  /** 對手 AI 施放技能（共用同一套火／冰／雷龍／風刃旋風／隕石／天降光柱大招效果） */
+  castForOpponent(
+    element: CombatSkillKind,
+    casterPos: Vector3,
+    handPos: Vector3,
+    targetPos: Vector3,
+    onCasterFloat?: (height: number, raising: boolean) => void,
+  ): void {
     const flat = new Vector3(targetPos.x - casterPos.x, 0, targetPos.z - casterPos.z);
     const dist = Math.max(0.01, flat.length());
     flat.divideScalar(dist);
     const dir = targetPos.clone().sub(handPos).normalize();
+    if (element === 'ultimate') {
+      this.magicCircle.trigger(casterPos, '#ffe48a', 1.6, 4.6);
+      this.ultimate.cast({
+        casterId: 'opponent',
+        hand: 'right',
+        casterPos: casterPos.clone(),
+        handPos: handPos.clone(),
+        aim: { point: targetPos.clone(), direction: dir, flatDirection: flat, hit: true, distance: dist },
+        destruction: this.destruction,
+        tuning: this.tuning,
+        targets: this.targets,
+        onImpact: (b, t, bl) => this.juice.triggerImpact(b, t * 0.65, bl * 0.6),
+        onDamage: this.damageHandler,
+        onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt * 0.55, kind),
+        onCasterFloat: onCasterFloat ?? (() => {}),
+      });
+      return;
+    }
+    const effect = this.skills.get(element);
+    if (!effect) return;
     const oppColor = ELEMENT_META[element].glowColor;
     this.magicCircle.trigger(casterPos, oppColor, 1.15, 3.6);
     const castSpot = casterPos.clone().addScaledVector(flat, 2.4);
@@ -140,7 +173,7 @@ export class SkillManager {
     this.magicCircle.trigger(castSpot, oppColor, 0.95, 2.8);
     effect.cast({
       casterId: 'opponent',
-      hand: element === 'fire' || element === 'lightning' ? 'left' : 'right',
+      hand: element === 'fire' || element === 'lightning' || element === 'wind' ? 'left' : 'right',
       casterPos: casterPos.clone(),
       handPos: handPos.clone(),
       aim: { point: targetPos.clone(), direction: dir, flatDirection: flat, hit: true, distance: dist },
@@ -153,6 +186,38 @@ export class SkillManager {
       onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt * 0.55, kind),
       onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
     });
+  }
+
+  /** 玩家施放大招「天降光柱」（F 鍵，需外部驗證 ultCharge >= 100 並清零） */
+  castPlayerUltimate(): AimResult {
+    const aim = this.samplePlayerAim(this.camera.camera);
+    this.aimHit = aim.hit;
+    this.aimLocked = Boolean(aim.locked);
+    const faceYaw = Math.atan2(-aim.flatDirection.x, -aim.flatDirection.z);
+    this.player.faceYaw(faceYaw);
+    this.avatar.pulseHandGlow('left', 3.0);
+    this.avatar.pulseHandGlow('right', 3.0);
+    this.magicCircle.trigger(this.avatar.root.position, '#ffe48a', 1.6, 5.2, this.avatar.root.position);
+    this.avatar.getHandWorldPosition('right', this.tmpHandPos);
+    this.juice.triggerCast(0.32, 0.72);
+    this.ultimate.cast({
+      casterId: 'player',
+      hand: 'right',
+      casterPos: this.player.position,
+      handPos: this.tmpHandPos.clone(),
+      aim,
+      destruction: this.destruction,
+      tuning: this.tuning,
+      targets: this.targets,
+      onImpact: (b, t, bl) => this.juice.triggerImpact(b, t, bl),
+      onDamage: this.damageHandler,
+      onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt, kind),
+      onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
+      onCasterFloat: (h, raising) => this.avatar.setUltFloat(h, raising),
+      onCameraFraming: (w) => this.camera.setUltFraming(w),
+      onUltDim: (w) => this.juice.setUltDim(w),
+    });
+    return aim;
   }
 
   /** 切換指定手部裝備至下一個已開放元素 */
@@ -286,9 +351,10 @@ export class SkillManager {
     });
   }
 
-  /** 除錯驗證用：無視魔力與冷卻，透過正式玩家瞄準輔助管線施放指定技能 */
+  /** 除錯驗證用：無視魔力與冷卻，透過正式玩家瞄準輔助管線施放指定技能（含 wind 與 ultimate） */
   castDemoSkill(element: CombatSkillKind): AimResult {
-    const hand: HandSide = element === 'fire' || element === 'lightning' ? 'left' : 'right';
+    if (element === 'ultimate') return this.castPlayerUltimate();
+    const hand: HandSide = element === 'fire' || element === 'lightning' || element === 'wind' ? 'left' : 'right';
     const slot = hand === 'left' ? this.leftHand : this.rightHand;
     slot.element = element;
     this.syncHandColors();
@@ -299,10 +365,10 @@ export class SkillManager {
     return aim;
   }
 
-  /** 除錯效能測試：無視冷卻與能量，在 2 秒內輪流連放 10 招（含火／冰／雷龍／隕石）壓測 FPS */
+  /** 除錯效能測試：無視冷卻與能量，在 2 秒內輪流連放 10 招（含火／冰／雷龍／風／隕石）壓測 FPS */
   triggerBurstTest(camera: PerspectiveCamera): void {
     const token = this.castGen;
-    const elems: readonly CombatSkillKind[] = ['fire', 'ice', 'lightning', 'earth'];
+    const elems: readonly ElementId[] = ['fire', 'ice', 'lightning', 'wind', 'earth'];
     for (let i = 0; i < 10; i++) {
       window.setTimeout(() => {
         if (token !== this.castGen) return;
@@ -332,6 +398,7 @@ export class SkillManager {
       case 'fire': return { cost: this.tuning.fireCost, cd: this.tuning.fireCooldown };
       case 'ice': return { cost: this.tuning.iceCost, cd: this.tuning.iceCooldown };
       case 'lightning': return { cost: this.tuning.lightningCost, cd: this.tuning.lightningCooldown };
+      case 'wind': return { cost: this.tuning.windCost, cd: this.tuning.windCooldown };
       case 'earth': return { cost: this.tuning.earthCost, cd: this.tuning.earthCooldown };
       default: return { cost: 30, cd: 3.0 };
     }
@@ -385,6 +452,7 @@ export class SkillManager {
     this.sparks.spawn(anchor.x, anchor.y + 1.2, anchor.z, 0, 2, 0, new Color(2.0, 1.4, 2.5), 0.4, 0.5, 1, 1);
     this.sparks.update(0.02);
     for (const s of this.skills.values()) s.warmup?.(anchor, camPos);
+    this.ultimate.warmup(anchor);
   }
 
   reset(): void {
@@ -398,6 +466,7 @@ export class SkillManager {
     this.magicCircle.reset();
     this.sparks.reset();
     for (const s of this.skills.values()) s.reset();
+    this.ultimate.reset();
     this.syncHandColors();
   }
 
@@ -406,5 +475,6 @@ export class SkillManager {
     this.magicCircle.dispose();
     this.sparks.dispose();
     for (const s of this.skills.values()) s.dispose();
+    this.ultimate.dispose();
   }
 }

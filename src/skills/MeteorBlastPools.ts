@@ -3,8 +3,8 @@ import {
   Quaternion, SphereGeometry, Vector3,
 } from 'three';
 import {
-  buildMushroomCloudGeometry, createFireballCoreMaterial, createFireballOuterMaterial,
-  createMushroomCloudMaterial, createWarningCircleMaterial,
+  buildMushroomCloudGeometry, createFireballCoreMaterial, createFireballHaloMaterial,
+  createFireballOuterMaterial, createMushroomCloudMaterial, createWarningCircleMaterial,
 } from './MeteorBlastShaders';
 
 const UP = new Vector3(0, 1, 0);
@@ -118,22 +118,27 @@ interface BlastSlot {
 }
 
 /**
- * 隕石落地雙層半球火球爆炸池（外層橙黃翻捲火球＋內層白熱閃芯 = 2 draw calls，零每幀 GC）：
- * 0.62 秒內急速膨脹至半徑 9.6 m（15 m 外過肩鏡頭高度 ≥ 40% 畫面）後消散。
+ * 隕石落地三層體積火球爆炸池（外層體積明暗翻滾火球→深灰啡煙＋內層白黃核＋最外 Additive 光暈 = 3 draw calls）：
+ * 1.25 秒內由耀眼火球膨脹至半徑 9.6 m，經深紅邊緣過渡為深灰啡翻滾濃煙。
  */
 export class MeteorFireballPool {
   readonly group = new Group();
   private readonly outerMesh: InstancedMesh;
   private readonly coreMesh: InstancedMesh;
+  private readonly haloMesh: InstancedMesh;
   private readonly outerMat = createFireballOuterMaterial();
   private readonly coreMat = createFireballCoreMaterial();
+  private readonly haloMat = createFireballHaloMaterial();
   private readonly outerAlphas = new Float32Array(MAX_SLOTS);
   private readonly coreAlphas = new Float32Array(MAX_SLOTS);
+  private readonly haloAlphas = new Float32Array(MAX_SLOTS);
   private readonly progresses = new Float32Array(MAX_SLOTS);
   private readonly outerAlphaAttr: InstancedBufferAttribute;
   private readonly coreAlphaAttr: InstancedBufferAttribute;
+  private readonly haloAlphaAttr: InstancedBufferAttribute;
   private readonly outerProgAttr: InstancedBufferAttribute;
   private readonly coreProgAttr: InstancedBufferAttribute;
+  private readonly haloProgAttr: InstancedBufferAttribute;
   private readonly slots: BlastSlot[] = [];
   private cursor = 0;
   private readonly m4 = new Matrix4();
@@ -142,7 +147,7 @@ export class MeteorFireballPool {
   private readonly sc = new Vector3();
 
   constructor() {
-    const outerGeo = new SphereGeometry(1, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    const outerGeo = new SphereGeometry(1, 36, 22, 0, Math.PI * 2, 0, Math.PI * 0.54);
     this.outerAlphaAttr = new InstancedBufferAttribute(this.outerAlphas, 1);
     this.outerProgAttr = new InstancedBufferAttribute(this.progresses, 1);
     outerGeo.setAttribute('aAlpha', this.outerAlphaAttr);
@@ -160,14 +165,25 @@ export class MeteorFireballPool {
     this.coreMesh.frustumCulled = false;
     this.coreMesh.renderOrder = 8;
 
-    this.group.add(this.outerMesh, this.coreMesh);
+    const haloGeo = new SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.54);
+    this.haloAlphaAttr = new InstancedBufferAttribute(this.haloAlphas, 1);
+    this.haloProgAttr = new InstancedBufferAttribute(this.progresses, 1);
+    haloGeo.setAttribute('aAlpha', this.haloAlphaAttr);
+    haloGeo.setAttribute('aProgress', this.haloProgAttr);
+    this.haloMesh = new InstancedMesh(haloGeo, this.haloMat, MAX_SLOTS);
+    this.haloMesh.frustumCulled = false;
+    this.haloMesh.renderOrder = 9;
+
+    this.group.add(this.outerMesh, this.coreMesh, this.haloMesh);
     for (let i = 0; i < MAX_SLOTS; i++) {
-      this.slots.push({ active: false, pos: new Vector3(), age: 0, duration: 0.62, maxRadius: 9.6, yaw: 0 });
+      this.slots.push({ active: false, pos: new Vector3(), age: 0, duration: 1.25, maxRadius: 9.6, yaw: 0 });
       this.outerMesh.setMatrixAt(i, this.zero);
       this.coreMesh.setMatrixAt(i, this.zero);
+      this.haloMesh.setMatrixAt(i, this.zero);
     }
     this.outerMesh.instanceMatrix.needsUpdate = true;
     this.coreMesh.instanceMatrix.needsUpdate = true;
+    this.haloMesh.instanceMatrix.needsUpdate = true;
   }
 
   spawn(x: number, y: number, z: number, maxRadius = 9.6, duration = 0.62): void {
@@ -184,6 +200,7 @@ export class MeteorFireballPool {
   update(dt: number, elapsed: number): void {
     this.outerMat.uniforms['uTime']!.value = elapsed;
     this.coreMat.uniforms['uTime']!.value = elapsed;
+    this.haloMat.uniforms['uTime']!.value = elapsed;
     let dirty = false;
     for (let i = 0; i < MAX_SLOTS; i++) {
       const s = this.slots[i]!;
@@ -194,35 +211,47 @@ export class MeteorFireballPool {
         s.active = false;
         this.outerAlphas[i] = 0;
         this.coreAlphas[i] = 0;
+        this.haloAlphas[i] = 0;
         this.outerMesh.setMatrixAt(i, this.zero);
         this.coreMesh.setMatrixAt(i, this.zero);
+        this.haloMesh.setMatrixAt(i, this.zero);
         continue;
       }
       const p = s.age / s.duration;
-      const easeOut = 1 - Math.pow(1 - p, 3.0);
+      const easeOut = 1 - Math.pow(1 - p, 2.8);
       const r = 2.0 + (s.maxRadius - 2.0) * easeOut;
       this.quat.setFromAxisAngle(UP, s.yaw + p * 0.9);
-      this.sc.set(r, r * (1.02 + p * 0.12), r);
+      this.sc.set(r, r * (1.02 + p * 0.14), r);
       this.m4.compose(s.pos, this.quat, this.sc);
       this.outerMesh.setMatrixAt(i, this.m4);
 
-      // 中心白黃熱核包覆於外球前表（1.02x），僅靠高次 Fresnel 聚焦中心並於前 0.35 進度快速收束
-      const coreR = r * 1.02;
+      // 中心亮黃白熱核（前 0.35 快速收束，讓位給體積橙紅與深煙）
+      const coreR = r * 0.96;
       this.sc.set(coreR, coreR * (1.02 + p * 0.12), coreR);
       this.m4.compose(s.pos, this.quat, this.sc);
       this.coreMesh.setMatrixAt(i, this.m4);
 
+      // 外層 1.32x Additive 光暈殼（跟隨爆炎膨脹，轉煙時自然消退）
+      const haloR = r * 1.32;
+      this.sc.set(haloR, haloR * (1.06 + p * 0.12), haloR);
+      this.m4.compose(s.pos, this.quat, this.sc);
+      this.haloMesh.setMatrixAt(i, this.m4);
+
       this.progresses[i] = p;
-      this.outerAlphas[i] = Math.min(1, p * 16.0) * Math.pow(1 - p, 0.55);
-      this.coreAlphas[i] = Math.pow(Math.max(0, 1 - p * 2.5), 1.35) * 0.92;
+      this.outerAlphas[i] = Math.min(1, p * 16.0) * Math.pow(1 - p, 0.45);
+      this.coreAlphas[i] = Math.pow(Math.max(0, 1 - p * 2.7), 1.45) * 0.88;
+      this.haloAlphas[i] = Math.min(1, p * 12.0) * Math.pow(Math.max(0, 1 - p * 1.35), 1.25);
     }
     if (dirty) {
       this.outerMesh.instanceMatrix.needsUpdate = true;
       this.coreMesh.instanceMatrix.needsUpdate = true;
+      this.haloMesh.instanceMatrix.needsUpdate = true;
       this.outerAlphaAttr.needsUpdate = true;
       this.coreAlphaAttr.needsUpdate = true;
+      this.haloAlphaAttr.needsUpdate = true;
       this.outerProgAttr.needsUpdate = true;
       this.coreProgAttr.needsUpdate = true;
+      this.haloProgAttr.needsUpdate = true;
     }
   }
 
@@ -231,20 +260,26 @@ export class MeteorFireballPool {
       this.slots[i]!.active = false;
       this.outerAlphas[i] = 0;
       this.coreAlphas[i] = 0;
+      this.haloAlphas[i] = 0;
       this.outerMesh.setMatrixAt(i, this.zero);
       this.coreMesh.setMatrixAt(i, this.zero);
+      this.haloMesh.setMatrixAt(i, this.zero);
     }
     this.outerMesh.instanceMatrix.needsUpdate = true;
     this.coreMesh.instanceMatrix.needsUpdate = true;
+    this.haloMesh.instanceMatrix.needsUpdate = true;
     this.outerAlphaAttr.needsUpdate = true;
     this.coreAlphaAttr.needsUpdate = true;
+    this.haloAlphaAttr.needsUpdate = true;
   }
 
   dispose(): void {
     this.outerMesh.geometry.dispose();
     this.coreMesh.geometry.dispose();
+    this.haloMesh.geometry.dispose();
     this.outerMat.dispose();
     this.coreMat.dispose();
+    this.haloMat.dispose();
   }
 }
 

@@ -285,8 +285,8 @@ export class MeteorFallSkill implements SkillEffect {
     const preset = EXPLOSION_PRESETS.ultimate;
     const broken = ctx.destruction.explode(hit, preset.radius, 13.0, 0.45);
 
-    // 實感翻滾火球（0.85s：白黃→橙→深紅→深灰啡濃煙）＋單條高光衝擊波圈＋3D 暗濃煙蘑菇雲
-    this.fireballs.spawn(hit.x, hit.y, hit.z, 9.6, 0.85);
+    // 體積感翻滾火球（1.25s：中心亮黃白→深紅邊＋外層 Additive 光暈→深灰啡濃煙）＋單條高光衝擊波圈＋蘑菇雲
+    this.fireballs.spawn(hit.x, hit.y, hit.z, 9.6, 1.25);
     this.shockwaves.spawn(hit.x, hit.y + 0.34, hit.z, 3.6, 29.0, 0.68, 0.4, 1.05);
     this.mushrooms.spawn(hit.x, hit.y, hit.z, 15.0, 3.0);
     this.craters.spawn(hit.x, hit.y + 0.09, hit.z, 15.0, 16.8, CRATER_SEC, 0, 1.05);

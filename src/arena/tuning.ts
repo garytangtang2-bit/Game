@@ -127,6 +127,14 @@ export interface SkillTuning {
   lightningCost: number;
   /** 雷龍射程（m） */
   lightningRange: number;
+  /** 風刃旋風冷卻（秒） */
+  windCooldown: number;
+  /** 風刃旋風能量消耗 */
+  windCost: number;
+  /** 風刃旋風射程（m） */
+  windRange: number;
+  /** 風刃旋風飛行速度（m/s） */
+  windSpeed: number;
   /** 隕石墜落冷卻（秒） */
   earthCooldown: number;
   /** 隕石墜落能量消耗 */
@@ -266,6 +274,10 @@ export const DEFAULT_TUNING: Readonly<ArenaTuning> = {
     lightningCooldown: 6.0,
     lightningCost: 35,
     lightningRange: 30,
+    windCooldown: 4.0,
+    windCost: 25,
+    windRange: 25,
+    windSpeed: 18,
     earthCooldown: 8.0,
     earthCost: 45,
     earthRange: 38,

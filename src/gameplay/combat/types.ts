@@ -3,8 +3,8 @@ import type { Vector3 } from 'three';
 /** 戰鬥參與者識別（用以區分施法者，避免技能命中自身） */
 export type FighterId = 'player' | 'opponent';
 
-/** 技能元素傷害類型 */
-export type CombatSkillKind = 'fire' | 'ice' | 'lightning' | 'earth';
+/** 技能元素傷害類型（含風刃旋風與天降光柱大招） */
+export type CombatSkillKind = 'fire' | 'ice' | 'lightning' | 'wind' | 'earth' | 'ultimate';
 
 /** 技能命中事件參數 */
 export interface DamageEvent {
@@ -66,7 +66,22 @@ export const COMBAT_CONST = {
   meteorBlastRadius: 7.0,
   meteorKnockbackXZ: 12.0,
   meteorKnockbackY: 9.2,
+  /** 風刃旋風：3 段連擊每段 150、擊飛約 4 m */
+  windHitDamage: 150,
+  windHitCount: 3,
+  windHitInterval: 0.12,
+  windHitRadius: 2.3,
+  windKnockbackXZ: 11.5,
+  windKnockbackY: 5.8,
+  /** 大招「天降光柱」：持續 2 秒每 0.25 秒一次傷害（8 段 × 225 = 1800） */
+  ultTickDamage: 225,
+  ultTickInterval: 0.25,
+  ultPillarRadius: 3.4,
+  ultFinisherRadius: 7.5,
+  ultKnockbackXZ: 10.5,
+  ultKnockbackY: 8.0,
   hitFlashSec: 0.1,
-  /** 造成滿 2400 傷害即可儲滿大招條（100%） */
+  /** 造成滿 2400 傷害或受傷折算即可儲滿大招條（100%） */
   ultChargeDamageScale: 100 / 2400,
+  ultChargeTakenScale: 100 / 3200,
 } as const;

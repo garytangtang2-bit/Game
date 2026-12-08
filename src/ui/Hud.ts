@@ -40,6 +40,7 @@ export class Hud {
   private readonly skillSlots = new Map<ElementId, HTMLDivElement>();
   private readonly energySegs: HTMLDivElement[] = [];
   private readonly ultRing: HTMLDivElement;
+  private readonly ultKeyBadge: HTMLSpanElement;
   private readonly ultPctText: HTMLSpanElement;
 
   constructor(parent: HTMLElement) {
@@ -71,10 +72,11 @@ export class Hud {
       segWrap.append(seg);
     }
 
+    this.ultKeyBadge = h('span', { class: 'hud-ult-key' }, 'F');
     this.ultPctText = h('span', { class: 'hud-ult-pct' }, '0%');
     const ultCore = h('div', { class: 'hud-ult-core' });
     ultCore.innerHTML = ULT_SVG;
-    this.ultRing = h('div', { class: 'hud-ult-ring' }, ultCore, this.ultPctText);
+    this.ultRing = h('div', { class: 'hud-ult-ring' }, ultCore, this.ultKeyBadge, this.ultPctText);
 
     this.el = h(
       'div',
@@ -89,7 +91,7 @@ export class Hud {
         h('div', { class: 'hud-energy-frame' }, segWrap),
       ),
       h('div', { class: 'hud-bottom-right' }, this.ultRing),
-      h('div', { class: 'hud-hint-bar' }, 'WASD 移動 ｜ Space 跳／懸浮 ｜ Shift 衝刺 ｜ 左／右鍵 施法 ｜ Q／E 切換元素 ｜ Esc 暫停'),
+      h('div', { class: 'hud-hint-bar' }, 'WASD 移動 ｜ Space 跳／懸浮 ｜ Shift 衝刺 ｜ 左／右鍵 施法 ｜ Q／E 切換元素 ｜ F 大招 ｜ Esc 暫停'),
     );
     parent.append(this.el);
   }
@@ -150,9 +152,10 @@ export class Hud {
     }
 
     const ult = Math.max(0, Math.min(100, s.ultCharge));
+    const ready = ult >= 100;
     this.ultRing.style.setProperty('--ult-deg', `${(ult * 3.6).toFixed(1)}deg`);
-    this.ultRing.classList.toggle('ready', ult >= 100);
-    this.ultPctText.textContent = ult >= 100 ? 'MAX' : `${Math.floor(ult)}%`;
+    this.ultRing.classList.toggle('ready', ready);
+    this.ultPctText.textContent = ready ? 'F 大招' : `${Math.floor(ult)}%`;
   }
 
   private updateOrb(orb: OrbDom, elem: ElementId, cd: number, cdMax: number): void {

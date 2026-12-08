@@ -35,8 +35,8 @@ export const ELEMENT_META: Readonly<Record<ElementId, ElementMeta>> = {
     color: '#a855ff', glowColor: '#d9b2ff', unlocked: true, castKind: 'long',
   },
   wind: {
-    id: 'wind', name: '風', skillName: '颶風（未開放）',
-    color: '#5cf2b8', glowColor: '#b5ffe2', unlocked: false, castKind: 'channel',
+    id: 'wind', name: '風', skillName: '風刃旋風',
+    color: '#8ff5ff', glowColor: '#e8ffff', unlocked: true, castKind: 'shoot',
   },
   earth: {
     id: 'earth', name: '土', skillName: '隕石墜落',
@@ -69,7 +69,7 @@ export interface SkillCastContext {
   readonly onImpact: (bricksBroken: number, trauma: number, bloomBoost: number) => void;
   readonly onDamage: (ev: DamageEvent) => void;
   readonly onSkyDarken?: (durationSec: number) => void;
-  readonly onScreenFlash?: (intensity: number, kind: 'lightning' | 'earth') => void;
+  readonly onScreenFlash?: (intensity: number, kind: 'lightning' | 'earth' | 'ultimate') => void;
   readonly onSlowMo?: (durationSec: number, scale?: number) => void;
 }
 

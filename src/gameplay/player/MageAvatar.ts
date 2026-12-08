@@ -43,6 +43,8 @@ export class MageAvatar {
   private handBoostR = 0;
   private arcHoldTimer = 0;
   private forcedArcLevel = 0;
+  private ultFloatHeight = 0;
+  private ultRaising = false;
   private readonly tmpArcPos = new Vector3();
 
   constructor() {
@@ -118,6 +120,18 @@ export class MageAvatar {
     this.arcHoldTimer = Math.max(this.arcHoldTimer, 1.15);
   }
 
+  /** 大招讀條專用：浮空高度（m）與雙手高舉施法姿勢 */
+  setUltFloat(height: number, raising: boolean): void {
+    this.ultFloatHeight = Math.max(0, height);
+    if (raising && !this.ultRaising) {
+      this.anim?.cancelCast();
+      this.anim?.play('Spellcast_Raise', CROSSFADE.fast, true);
+      this.handBoostL = Math.max(this.handBoostL, 2.8);
+      this.handBoostR = Math.max(this.handBoostR, 2.8);
+    }
+    this.ultRaising = raising;
+  }
+
   /** 截圖展示用：強制維持左手紫色電弧強度與指定動畫姿勢 */
   setShowcaseArcs(level: number, animName?: string): void {
     this.forcedArcLevel = level;
@@ -166,6 +180,8 @@ export class MageAvatar {
     this.handBoostR = 0;
     this.arcHoldTimer = 0;
     this.forcedArcLevel = 0;
+    this.ultFloatHeight = 0;
+    this.ultRaising = false;
     this.modelHolder.position.set(0, 0, 0);
     this.hoverRingMat.opacity = 0;
     this.hitFlash.reset();
@@ -178,15 +194,19 @@ export class MageAvatar {
     const speed = Math.hypot(state.velocity.x, state.velocity.z);
     this.phase += dt * (state.hovering ? 4.2 : 2.6);
 
-    // 懸浮微上下浮動，其餘狀態腳底嚴格貼地
-    const targetY = state.hovering ? 0.08 + Math.sin(this.phase) * 0.055 : 0;
+    // 大招浮空 2 m 或懸浮微上下浮動，其餘狀態腳底嚴格貼地
+    const baseY = state.hovering ? 0.08 + Math.sin(this.phase) * 0.055 : 0;
+    const targetY = this.ultFloatHeight > 0.01
+      ? this.ultFloatHeight + Math.sin(this.phase * 1.4) * 0.07
+      : baseY;
     this.modelHolder.position.y += (targetY - this.modelHolder.position.y) * Math.min(1, dt * 10);
 
     // 懸浮光環與雙手魔光
-    const targetRing = state.hovering ? 0.72 : 0;
+    const targetRing = this.ultFloatHeight > 0.05 ? 0.95 : state.hovering ? 0.72 : 0;
     this.hoverRingMat.opacity += (targetRing - this.hoverRingMat.opacity) * Math.min(1, dt * 10);
-    this.hoverRing.rotation.z += dt * 2.4;
-    const glowTarget = this.anim?.isCasting ? 1.15 : state.hovering ? 0.72 : state.dashing ? 0.55 : 0.18;
+    this.hoverRing.position.y = Math.max(0.04, this.modelHolder.position.y + 0.04);
+    this.hoverRing.rotation.z += dt * (this.ultFloatHeight > 0.05 ? 5.2 : 2.4);
+    const glowTarget = this.ultRaising ? 2.1 : this.anim?.isCasting ? 1.15 : state.hovering ? 0.72 : state.dashing ? 0.55 : 0.18;
     this.handBoostL = Math.max(0, this.handBoostL - dt * 2.4);
     this.handBoostR = Math.max(0, this.handBoostR - dt * 2.4);
     this.arcHoldTimer = Math.max(0, this.arcHoldTimer - dt);
@@ -223,7 +243,7 @@ export class MageAvatar {
     this.jumpStartTimer = Math.max(0, this.jumpStartTimer - dt);
     this.landTimer = Math.max(0, this.landTimer - dt);
     this.hitTimer = Math.max(0, this.hitTimer - dt);
-    if (anim.isCasting || this.hitTimer > 0 || this.forcedArcLevel > 0) return;
+    if (anim.isCasting || this.hitTimer > 0 || this.forcedArcLevel > 0 || this.ultRaising) return;
 
     // 計算相對角色面向的本地前後／左右分量（前 = -Z，右 = +X）
     const fx = -Math.sin(state.yaw);

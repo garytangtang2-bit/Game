@@ -311,6 +311,50 @@ export class DestructionSystem {
   }
 
   /**
+   * 檢查指定球體半徑內是否存在未破壞的靜止建築磚塊（供風刃旋風精準觸發撞擊爆破）。
+   */
+  hasStaticBrickInRadius(center: Vector3, radius: number): boolean {
+    const r2 = radius * radius;
+    for (let i = 0; i < this.bricks.length; i++) {
+      const br = this.bricks[i]!;
+      if (br.state !== 0) continue;
+      const s = br.spec;
+      const dx = s.x - center.x;
+      const dy = s.y - center.y;
+      const dz = s.z - center.z;
+      if (dx * dx + dy * dy + dz * dz <= r2) return true;
+    }
+    return false;
+  }
+
+  /**
+   * 向前推進半徑內的動態碎磚（供風刃旋風撞建築時將碎片順風向推出並捲升）。
+   */
+  pushDebris(center: Vector3, radius: number, dir: Vector3, forwardSpeed: number, upSpeed = 2.6): void {
+    const r2 = radius * radius;
+    const safeR = Math.max(0.01, radius);
+    for (const rec of this.activeDebris) {
+      if (!rec.body) continue;
+      const t = rec.body.translation();
+      const dx = t.x - center.x;
+      const dy = t.y - center.y;
+      const dz = t.z - center.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > r2) continue;
+      const falloff = Math.max(0.25, 1 - Math.sqrt(d2) / safeR);
+      const cur = rec.body.linvel();
+      this.tmpVec.set(
+        cur.x + dir.x * forwardSpeed * falloff,
+        cur.y + upSpeed * falloff,
+        cur.z + dir.z * forwardSpeed * falloff,
+      );
+      this.clampDebrisVelocity(this.tmpVec);
+      rec.body.wakeUp();
+      rec.body.setLinvel({ x: this.tmpVec.x, y: this.tmpVec.y, z: this.tmpVec.z }, true);
+    }
+  }
+
+  /**
    * 沿線段切割破壞 API（供「冰川突刺」、「天降光柱」與 ?debug 右鍵測試使用）。
    * @param force 切割向外初速基準（單位：m/s，內部限制上限 14 m/s）
    */

@@ -16,6 +16,7 @@ export type OpponentCastCallback = (
   casterPos: Vector3,
   handPos: Vector3,
   targetPos: Vector3,
+  onCasterFloat?: (height: number, raising: boolean) => void,
 ) => void;
 
 /**
@@ -36,10 +37,14 @@ export class Opponent {
   private readonly hitFlash = new HitFlashController();
   private readonly tmpPos = new Vector3();
   private readonly tmpHand = new Vector3();
+  private readonly modelHolder = new Group();
   private pendingCmd: OpponentMoveCmd | null = null;
   private hitTimer = 0;
   private hitToggle = false;
   private castGen = 0;
+  private ultFloatHeight = 0;
+  private ultRaising = false;
+  ultCharge = 0;
 
   constructor(
     physics: PhysicsWorld,
@@ -50,6 +55,7 @@ export class Opponent {
     aiTuning: AiTuning,
   ) {
     this.root.name = 'opponentMage';
+    this.root.add(this.modelHolder);
     this.mover = new OpponentMover(physics, startPos, moveTuning);
     this.ai = new OpponentAI(physics, skillTuning, aiTuning);
     physics.bind(this.mover.body, this.root);
@@ -85,7 +91,7 @@ export class Opponent {
     (model.getObjectByName('hand.l') ?? model).add(this.handGlow.left);
     (model.getObjectByName('hand.r') ?? model).add(this.handGlow.right);
 
-    this.root.add(model);
+    this.modelHolder.add(model);
     this.hitFlash.bind(model);
     this.anim = new CharacterAnimController(model, gltf.animations);
     this.anim.play('Idle', 0);
@@ -101,14 +107,22 @@ export class Opponent {
     const dec = this.ai.decide(
       dt, selfPos, playerPos, this.hp / Math.max(1, this.maxHp),
       this.mover.dashCooldownTimer <= 0, this.mover.grounded, hazards,
+      this.ultCharge >= 100 && !this.ultRaising,
     );
     this.pendingCmd = dec.cmd;
 
     if (dec.castElement && this.anim && this.hitTimer <= 0) {
       const elem = dec.castElement;
-      const meta = ELEMENT_META[elem];
       const aimTarget = playerPos.clone();
-      const hand = elem === 'fire' || elem === 'lightning' ? 'left' : 'right';
+      if (elem === 'ultimate') {
+        // 對手大招儲滿立即施放：落點鎖定當下玩家位置並顯示 1 秒預警圈供玩家閃避
+        this.ultCharge = 0;
+        this.getHandWorldPos('right', this.tmpHand);
+        onCast('ultimate', this.position, this.tmpHand, aimTarget, (h, raising) => this.setUltFloat(h, raising));
+        return;
+      }
+      const meta = ELEMENT_META[elem];
+      const hand = elem === 'fire' || elem === 'lightning' || elem === 'wind' ? 'left' : 'right';
       const token = this.castGen;
       const maxRel = elem === 'lightning' ? 0.30 : undefined;
       void this.anim.cast(meta.castKind, maxRel).then(() => {
@@ -117,6 +131,22 @@ export class Opponent {
         onCast(elem, this.position, this.tmpHand, aimTarget);
       });
     }
+  }
+
+  /** 對手大招讀條浮空 2 m 與雙手舉高演出 */
+  setUltFloat(height: number, raising: boolean): void {
+    this.ultFloatHeight = Math.max(0, height);
+    if (raising && !this.ultRaising) {
+      this.anim?.cancelCast();
+      this.anim?.play('Spellcast_Raise', CROSSFADE.fast, true);
+    }
+    this.ultRaising = raising;
+  }
+
+  /** 對手充能（造成傷害或受傷） */
+  addUltCharge(amount: number): void {
+    if (!this.alive || amount <= 0) return;
+    this.ultCharge = Math.min(100, this.ultCharge + amount);
   }
 
   /** 物理固定步長更新 */
@@ -152,6 +182,10 @@ export class Opponent {
   reset(startPos: Vector3, facePos: Vector3): void {
     this.castGen++;
     this.hp = this.maxHp;
+    this.ultCharge = 0;
+    this.ultFloatHeight = 0;
+    this.ultRaising = false;
+    this.modelHolder.position.y = 0;
     this.hitTimer = 0;
     this.pendingCmd = null;
     this.mover.reset(startPos, this.yawToward(startPos, facePos));
@@ -165,11 +199,12 @@ export class Opponent {
     if (dt <= 0) return;
     this.hitTimer = Math.max(0, this.hitTimer - dt);
     this.hitFlash.update(dt);
+    this.modelHolder.position.y += (this.ultFloatHeight - this.modelHolder.position.y) * Math.min(1, dt * 10);
     const speed = Math.hypot(this.mover.velocity.x, this.mover.velocity.z);
     this.cape?.update(dt, speed, this.mover.verticalSpeed, this.mover.dashing);
-    this.handGlow?.update(dt, this.alive ? (this.anim?.isCasting ? 1.15 : 0.25) : 0);
+    this.handGlow?.update(dt, this.alive ? (this.ultRaising ? 2.2 : this.anim?.isCasting ? 1.15 : 0.25) : 0);
     if (this.anim) {
-      if (this.alive && !this.anim.isCasting && this.hitTimer <= 0) {
+      if (this.alive && !this.anim.isCasting && !this.ultRaising && this.hitTimer <= 0) {
         this.updateLocomotion(speed);
       }
       this.anim.update(dt);

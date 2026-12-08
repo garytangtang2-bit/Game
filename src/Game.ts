@@ -159,6 +159,7 @@ export class Game {
     this.skills.juice.setVisualHooks(
       (amt) => this.atmosphere.setSkyDarken(amt),
       (intensity, kind) => this.triggerScreenFlash(intensity, kind),
+      (amt) => this.atmosphere.setUltDim(amt),
     );
     this.matchOverlay = new MatchOverlay(ui);
     this.debug = debugMode ? new DebugPanel(ui) : null;
@@ -355,18 +356,28 @@ export class Game {
         this.skillDemoWatch.hitCount++;
         this.skillDemoWatch.totalDamage += ev.amount;
       }
-      this.ultCharge = Math.min(100, this.ultCharge + ev.amount * COMBAT_CONST.ultChargeDamageScale);
+      if (ev.kind !== 'ultimate') {
+        this.ultCharge = Math.min(100, this.ultCharge + ev.amount * COMBAT_CONST.ultChargeDamageScale);
+        this.opponent.addUltCharge(ev.amount * COMBAT_CONST.ultChargeTakenScale);
+      }
       this.damageNumbers.spawn(ev.hitPos, ev.amount, ev.kind, false);
-      const hitTrauma = ev.kind === 'earth' ? 0.42 : ev.kind === 'lightning' ? 0.30 : ev.kind === 'ice' ? 0.22 : 0.1;
+      const hitTrauma = ev.kind === 'ultimate' ? 0.34 : ev.kind === 'earth' ? 0.42
+        : ev.kind === 'lightning' ? 0.30 : ev.kind === 'ice' ? 0.22 : ev.kind === 'wind' ? 0.18 : 0.1;
       this.camera.addTrauma(hitTrauma);
       if (!this.opponent.alive) this.beginMatchEnd(true);
     } else {
       if (this.playerHp <= 0) return;
       this.playerHp = Math.max(0, this.playerHp - ev.amount);
+      if (ev.kind !== 'ultimate') {
+        // 受傷亦會累積玩家大招能量，同時替對手累積造成傷害的大招能量
+        this.ultCharge = Math.min(100, this.ultCharge + ev.amount * COMBAT_CONST.ultChargeTakenScale);
+        this.opponent.addUltCharge(ev.amount * COMBAT_CONST.ultChargeDamageScale);
+      }
       this.player.applyKnockback(ev.knockback);
       if (ev.slowSec > 0) this.player.applySlow(ev.slowSec);
       this.damageNumbers.spawn(ev.hitPos, ev.amount, ev.kind, true);
-      const hurtTrauma = ev.kind === 'earth' ? 0.52 : ev.kind === 'lightning' ? 0.38 : ev.kind === 'ice' ? 0.34 : 0.16;
+      const hurtTrauma = ev.kind === 'ultimate' ? 0.48 : ev.kind === 'earth' ? 0.52
+        : ev.kind === 'lightning' ? 0.38 : ev.kind === 'ice' ? 0.34 : ev.kind === 'wind' ? 0.24 : 0.16;
       this.camera.addTrauma(hurtTrauma);
       if (this.playerHp === 0) {
         this.avatar.triggerDeath();
@@ -446,8 +457,8 @@ export class Game {
     if (simulating) {
       if (this.state === 'playing' && this.endDelayTimer < 0) {
         const hazards = this.skills.getIncomingHazards('opponent');
-        this.opponent.think(gameDt, this.player.position, hazards, (elem, cPos, hPos, tPos) => {
-          this.skills.castForOpponent(elem, cPos, hPos, tPos);
+        this.opponent.think(gameDt, this.player.position, hazards, (elem, cPos, hPos, tPos, onFloat) => {
+          this.skills.castForOpponent(elem, cPos, hPos, tPos, onFloat);
         });
       }
       for (let i = 0; i < steps; i++) {
@@ -501,8 +512,13 @@ export class Game {
       this.input.consumeLook(this.look);
       this.frameHook?.(realDt);
       this.camera.update(realDt, this.look, this.avatar.root.position);
+      // 大招（F 鍵，禁 Cmd 組合鍵已由 Input 攔截）：能量滿 100% 時施放並清零
+      if (this.endDelayTimer < 0 && this.ultCharge >= 100 && this.input.consumePress('skill4', 0.16)) {
+        this.ultCharge = 0;
+        this.skills.castPlayerUltimate();
+      }
       this.skills.update(gameDt, realDt, this.time.elapsed, this.input, this.endDelayTimer < 0);
-      this.updateSkillDemoWatch(gameDt);
+      this.updateSkillDemoWatch(realDt);
       this.damageNumbers.update(realDt, this.camera.camera);
       this.syncHud();
     } else if (this.state === 'title' || this.state === 'loading') {
@@ -519,10 +535,10 @@ export class Game {
     this.input.endFrame();
   };
 
-  /** 全畫面元素閃光：雷龍峰值限制於 0.35–0.45（≤0.15s）、隕石 ≤0.40（≤0.20s），避免洗白畫面 */
-  private triggerScreenFlash(intensity: number, kind: 'lightning' | 'earth'): void {
-    const cap = kind === 'lightning' ? 0.45 : 0.40;
-    const dur = kind === 'lightning' ? 0.14 : 0.18;
+  /** 全畫面元素閃光：雷龍峰值 ≤0.45、隕石 ≤0.40、大招金白閃光峰值 ≤0.50 */
+  private triggerScreenFlash(intensity: number, kind: 'lightning' | 'earth' | 'ultimate'): void {
+    const cap = kind === 'ultimate' ? 0.50 : kind === 'lightning' ? 0.45 : 0.40;
+    const dur = kind === 'ultimate' ? 0.24 : kind === 'lightning' ? 0.14 : 0.18;
     const clamped = Math.min(cap, Math.max(0, intensity));
     this.screenFlashPeak = Math.max(this.screenFlashAlpha, clamped);
     this.screenFlashAlpha = this.screenFlashPeak;
@@ -670,10 +686,17 @@ export class Game {
 
     const hpBefore = this.opponent.hp;
     const dist = Math.hypot(oPos.x - pPos.x, oPos.z - pPos.z);
+    if (skill === 'ultimate') {
+      // 大招 demo 自動充滿 100% 能量並於施放後清零
+      this.ultCharge = 100;
+      this.syncHud();
+    }
     const aim = this.skills.castDemoSkill(skill);
+    if (skill === 'ultimate') this.ultCharge = 0;
     this.syncHud();
 
-    const watchSec = skill === 'earth' ? 2.6 : skill === 'fire' ? 2.8 : skill === 'lightning' ? 2.0 : 1.7;
+    const watchSec = skill === 'ultimate' ? 3.9 : skill === 'earth' ? 2.6
+      : skill === 'fire' ? 2.8 : skill === 'wind' ? 2.2 : skill === 'lightning' ? 2.0 : 1.7;
     return new Promise<SkillDemoResult>((resolve) => {
       this.skillDemoWatch = {
         skill,
