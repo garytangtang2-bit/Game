@@ -14,6 +14,7 @@ import {
   measureBossGlowRatio, runBossFirstUseTest, StoneGolemBoss,
   type BossDebugAction, type BossFirstUseReport, type FirstUseProgramsReport,
 } from './gameplay/boss';
+import { LightCountMonitor, type LightCountReport } from './gameplay/boss/BossFirstUseDebug';
 import { COMBAT_CONST, type CombatSkillKind, type CombatTarget, type DamageEvent } from './gameplay/combat/types';
 import { runDebugClipTest, type ClipTestReport } from './gameplay/player/ClipTestRunner';
 import { MageAvatar } from './gameplay/player/MageAvatar';
@@ -178,6 +179,7 @@ export class Game {
   private wasPlayerDashing = false;
   private skillDemoWatch: SkillDemoWatch | null = null;
   private lastFirstUsePrograms: FirstUseProgramsReport | null = null;
+  private readonly lightMonitor = new LightCountMonitor();
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -216,7 +218,7 @@ export class Game {
       this.avatar.triggerLandingCushion(1.05);
       this.vfx.spawn('presets/smoke-puff', { position: this.player.position, size: 0.42, color: '#cfc7be' });
     });
-    this.vfx = new VfxManager();
+    this.vfx = new VfxManager(settings.quality);
     this.bossVfx = new BossVfx(this.vfx);
     this.scene.add(this.vfx.group);
     // 開局 Boss 位於玩家前方約 35 m（北側高台軸線）由地面破土組裝升起
@@ -293,6 +295,8 @@ export class Game {
     this.atmosphere.registerScene(this.scene);
     this.applyQuality();
     this.applySettings();
+    // 於全部預熱前鎖定固定燈池基準（包含 Atmosphere 主光＋半球光、CastCharge 點光源與 VfxManager 固定燈池）
+    this.lightMonitor.record(this.scene, this.camera.camera, 0);
 
     progress(0.75, '編譯著色器與預熱技能物件池');
     await nextFrame();
@@ -344,6 +348,7 @@ export class Game {
     this.skills.reset();
     this.avatar.reset();
     this.camera.reset(this.level.playerStartYaw);
+    this.lightMonitor.record(this.scene, this.camera.camera, 0);
 
     if (this.debugMode && this.debug) {
       this.setupDebugGui(this.debug);
@@ -792,6 +797,7 @@ export class Game {
     this.atmosphere.update();
     this.updateScreenFlash(realDt);
     if (this.physicsDebug) this.physics.updateDebug();
+    this.lightMonitor.record(this.scene, this.camera.camera, this.time.realElapsed);
     this.pipeline.render(realDt);
     if (simulating) this.pipeline.dynamicRes.update(realDt);
     this.updateDebugStats(realDt);
@@ -1484,6 +1490,25 @@ export class Game {
       this.opponent.position,
       this.opponent.yaw,
     );
+  }
+
+  /**
+   * 除錯場景可見燈數監控（window.__game.debugLightCount()）：
+   * 回傳目前場景對主鏡頭的可見燈數（按類型）及自載入以來是否曾變動與變動紀錄。
+   */
+  debugLightCount(): LightCountReport {
+    const report = this.lightMonitor.report(
+      this.scene,
+      this.camera.camera,
+      this.vfx.lightPoolSize,
+      this.vfx.activeProxyCount,
+    );
+    const c = report.current;
+    console.log(
+      `[debugLightCount] total=${c.total} (dir=${c.directional}, point=${c.point}, spot=${c.spot}, hemi=${c.hemisphere}) | 燈池=${report.poolSize} | 活躍代理燈=${report.activeProxyLights} | 曾變動: ${report.changed ? '是' : '否'} (已檢 ${report.framesChecked} 幀)`,
+      report,
+    );
+    return report;
   }
 
   /** 巨型石魔像 Boss 別名（與 opponent 指向同一實例，方便 T9c2 與外部檢視） */

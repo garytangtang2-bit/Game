@@ -1,8 +1,41 @@
-import { Line, Mesh, Points, type Material, type Object3D, type Scene, type WebGLProgram, type WebGLRenderer } from 'three';
+import {
+  AmbientLight, DirectionalLight, HemisphereLight, Light, Line, Mesh, PointLight, Points,
+  RectAreaLight, SpotLight,
+  type Camera, type Material, type Object3D, type Scene, type WebGLProgram, type WebGLRenderer,
+} from 'three';
 import type { BossAttackKind } from './types';
+
+export interface LightCountByType {
+  readonly directional: number;
+  readonly point: number;
+  readonly spot: number;
+  readonly hemisphere: number;
+  readonly ambient: number;
+  readonly rectArea: number;
+  readonly other: number;
+  readonly total: number;
+}
+
+export interface LightCountChange {
+  readonly timeSec: number;
+  readonly frame: number;
+  readonly from: LightCountByType;
+  readonly to: LightCountByType;
+}
+
+export interface LightCountReport {
+  readonly current: LightCountByType;
+  readonly baseline: LightCountByType;
+  readonly changed: boolean;
+  readonly framesChecked: number;
+  readonly changes: readonly LightCountChange[];
+  readonly poolSize: number;
+  readonly activeProxyLights: number;
+}
 
 export interface FirstUseProgramEntry {
   readonly name: string;
+  readonly cacheKey: string;
   readonly objects: readonly string[];
 }
 
@@ -129,6 +162,7 @@ function collectNewPrograms(
     const paths = [...(progToPaths.get(p) ?? [])];
     return {
       name: p.name || 'WebGLProgram',
+      cacheKey: p.cacheKey ?? '',
       objects: paths.length > 0 ? paths : ['(depth/shadow or internal program)'],
     };
   });
@@ -191,4 +225,118 @@ export async function runBossFirstUseTest(
   if (newPrograms.newProgramCount > 0) console.table(newPrograms.programs);
   console.groupEnd();
   return report;
+}
+
+const MAX_LIGHT_CHANGE_LOGS = 64;
+
+/**
+ * 場景可見燈光監控器（供 window.__game.debugLightCount() 使用）：
+ * 依照 three.js WebGLRenderer.projectObject 相同規則（跳過 visible=false 子樹並檢查 layers.test）
+ * 每幀零配置統計各類型可見燈數；一旦較載入基準發生變動即記錄時間與前後數字。
+ */
+export class LightCountMonitor {
+  private baseline: LightCountByType | null = null;
+  private prev: LightCountByType | null = null;
+  private framesChecked = 0;
+  private readonly changes: LightCountChange[] = [];
+
+  private curDir = 0;
+  private curPoint = 0;
+  private curSpot = 0;
+  private curHemi = 0;
+  private curAmbient = 0;
+  private curRect = 0;
+  private curOther = 0;
+
+  /** 每幀記錄一次場景對主鏡頭的可見燈數，無變化時零記憶體配置 */
+  record(scene: Scene, camera: Camera, timeSec: number): void {
+    this.countIntoFields(scene, camera);
+    this.framesChecked++;
+    const p = this.prev;
+    if (!p) {
+      const snap = this.snapshot();
+      this.baseline = snap;
+      this.prev = snap;
+      return;
+    }
+    if (
+      p.directional !== this.curDir
+      || p.point !== this.curPoint
+      || p.spot !== this.curSpot
+      || p.hemisphere !== this.curHemi
+      || p.ambient !== this.curAmbient
+      || p.rectArea !== this.curRect
+      || p.other !== this.curOther
+    ) {
+      const next = this.snapshot();
+      if (this.changes.length < MAX_LIGHT_CHANGE_LOGS) {
+        this.changes.push({
+          timeSec: Number(timeSec.toFixed(3)),
+          frame: this.framesChecked,
+          from: p,
+          to: next,
+        });
+      }
+      this.prev = next;
+    }
+  }
+
+  /** 立即取樣當前可見燈數並回報自載入以來是否曾變動 */
+  report(scene: Scene, camera: Camera, poolSize: number, activeProxyLights: number): LightCountReport {
+    this.countIntoFields(scene, camera);
+    const current = this.snapshot();
+    const baseline = this.baseline ?? current;
+    return {
+      current,
+      baseline,
+      changed: this.changes.length > 0,
+      framesChecked: this.framesChecked,
+      changes: [...this.changes],
+      poolSize,
+      activeProxyLights,
+    };
+  }
+
+  private countIntoFields(scene: Scene, camera: Camera): void {
+    this.curDir = 0;
+    this.curPoint = 0;
+    this.curSpot = 0;
+    this.curHemi = 0;
+    this.curAmbient = 0;
+    this.curRect = 0;
+    this.curOther = 0;
+    this.walk(scene, camera);
+  }
+
+  private walk(obj: Object3D, camera: Camera): void {
+    if (!obj.visible) return;
+    if (obj instanceof Light && obj.layers.test(camera.layers)) {
+      if (obj instanceof DirectionalLight) this.curDir++;
+      else if (obj instanceof PointLight) this.curPoint++;
+      else if (obj instanceof SpotLight) this.curSpot++;
+      else if (obj instanceof HemisphereLight) this.curHemi++;
+      else if (obj instanceof AmbientLight) this.curAmbient++;
+      else if (obj instanceof RectAreaLight) this.curRect++;
+      else this.curOther++;
+    }
+    const children = obj.children;
+    for (let i = 0; i < children.length; i++) {
+      this.walk(children[i]!, camera);
+    }
+  }
+
+  private snapshot(): LightCountByType {
+    const total = this.curDir + this.curPoint + this.curSpot + this.curHemi
+      + this.curAmbient + this.curRect + this.curOther;
+    return {
+      directional: this.curDir,
+      point: this.curPoint,
+      spot: this.curSpot,
+      hemisphere: this.curHemi,
+      ambient: this.curAmbient,
+      rectArea: this.curRect,
+      other: this.curOther,
+      total,
+    };
+  }
 }

@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, Color, DoubleSide, Group, InstancedBufferAttribute, InstancedBufferGeometry,
+  AdditiveBlending, Color, DoubleSide, Group, HalfFloatType, InstancedBufferAttribute, InstancedBufferGeometry,
   Mesh, PlaneGeometry, PointLight, ShaderMaterial, Vector3, WebGLRenderTarget,
   type Camera, type Scene, type WebGLRenderer,
 } from 'three';
@@ -122,9 +122,11 @@ export class CastCharge {
       uDarkInk: { value: new Color('#240602') },
     };
 
-    // 施法者元素脈動點光源（不投陰影，隨節拍閃爍照亮角色與周邊地板）
+    // 施法者元素脈動點光源（不投陰影；永遠常駐場景且 visible = true，只調整 intensity，確保場景可見燈數不變）
     this.light = new PointLight('#ff5e18', 0, 14, 1.8);
+    this.light.name = 'castChargeLight';
     this.light.castShadow = false;
+    this.light.visible = true;
     this.casterGroup.add(this.light);
 
     this.groundSigil = this.createGroundSigil(0);
@@ -496,18 +498,21 @@ export class CastCharge {
     return n;
   }
 
-  /** 載入時預熱全部元素與階段著色器（16×16 暫存 RenderTarget，避免首次施法編譯卡頓） */
-  prewarm(renderer: WebGLRenderer, camera: Camera, _scene?: Scene): void {
-    const scratch = new WebGLRenderTarget(16, 16);
+  /** 載入時預熱全部元素與階段著色器（以真實 scene 光照＋HalfFloatType 16×16 目標編譯，確保 cache key 與實戰一致） */
+  prewarm(renderer: WebGLRenderer, camera: Camera, scene?: Scene): void {
+    const scratch = new WebGLRenderTarget(16, 16, { type: HalfFloatType });
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
     const prevXr = renderer.xr.enabled;
+    const prevShadowAuto = renderer.shadowMap.autoUpdate;
     const kinds: readonly CastChargeKind[] = ['basic', 'fire', 'ice', 'lightning', 'wind', 'earth', 'ultimate'];
     const anchor = new Vector3(0, 0, -6);
     const hand = new Vector3(0.3, 1.2, -6.2);
     const target = new Vector3(0, 0, -14);
+    const renderRoot = scene ?? this.group;
     try {
       renderer.xr.enabled = false;
+      renderer.shadowMap.autoUpdate = false;
       renderer.setRenderTarget(scratch);
       renderer.autoClear = true;
       for (const k of kinds) {
@@ -515,12 +520,12 @@ export class CastCharge {
         this.start(k, 1.0);
         this.seek(0.55);
         this.group.updateWorldMatrix(true, true);
-        renderer.compile(this.group, camera);
-        renderer.render(this.group, camera);
+        renderer.compile(this.group, camera, scene);
+        renderer.render(renderRoot, camera);
         if (k === 'ultimate') {
           this.seek(1.08);
           this.group.updateWorldMatrix(true, true);
-          renderer.render(this.group, camera);
+          renderer.render(renderRoot, camera);
         }
       }
     } finally {
@@ -528,6 +533,7 @@ export class CastCharge {
       renderer.setRenderTarget(prevTarget);
       renderer.autoClear = prevAutoClear;
       renderer.xr.enabled = prevXr;
+      renderer.shadowMap.autoUpdate = prevShadowAuto;
       scratch.dispose();
     }
   }

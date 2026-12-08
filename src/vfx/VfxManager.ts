@@ -1,11 +1,14 @@
 import {
   type BufferGeometry, Group, HalfFloatType, InstancedBufferGeometry, InstancedMesh,
-  type Material, MathUtils, Mesh, Points, Line, Quaternion, Vector3, WebGLRenderTarget,
-  type Camera, type Object3D, type Scene, type WebGLRenderer,
+  Light, type Material, MathUtils, Mesh, PointLight, Points, Line, Quaternion, SpotLight,
+  Vector3, WebGLRenderTarget, type Camera, type Object3D, type Scene, type WebGLRenderer,
 } from 'three';
 import type { QualityLevel } from '../render/Quality';
 import type { VfxHandle, VfxId, VfxOptions, VfxPhase, VfxSpawnParams } from './types';
 import { VFX_IDS, VFX_LIBRARY, type VfxRegistryEntry } from './VfxLibrary';
+
+/** 代理燈專用隔離圖層：主鏡頭與陰影鏡頭不啟用此層，three.js 收集燈光時會跳過，但 matrixWorld 照常更新 */
+const PROXY_LIGHT_LAYER = 31;
 
 interface QualityProfile {
   readonly densityScale: number;
@@ -18,12 +21,14 @@ interface QualityProfile {
   readonly heavyCap: number;
   /** 對手／Boss 施放時的額外密度倍率 */
   readonly opponentScale: number;
+  /** 固定特效點光源池盞數（開局加入場景、全程常駐可見，避免 numPointLights 變動觸發 shader 重編譯） */
+  readonly lightPoolSize: number;
 }
 
 const QUALITY_PROFILES: Readonly<Record<QualityLevel, QualityProfile>> = {
-  low: { densityScale: 0.36, detailScale: 0.48, capScale: 0.45, globalCap: 14, heavyCap: 2, opponentScale: 0.55 },
-  medium: { densityScale: 0.68, detailScale: 0.80, capScale: 0.72, globalCap: 22, heavyCap: 4, opponentScale: 0.68 },
-  high: { densityScale: 1.0, detailScale: 1.0, capScale: 1.0, globalCap: 44, heavyCap: 8, opponentScale: 0.88 },
+  low: { densityScale: 0.36, detailScale: 0.48, capScale: 0.45, globalCap: 14, heavyCap: 2, opponentScale: 0.55, lightPoolSize: 2 },
+  medium: { densityScale: 0.68, detailScale: 0.80, capScale: 0.72, globalCap: 22, heavyCap: 4, opponentScale: 0.68, lightPoolSize: 3 },
+  high: { densityScale: 1.0, detailScale: 1.0, capScale: 1.0, globalCap: 44, heavyCap: 8, opponentScale: 0.88, lightPoolSize: 4 },
 };
 
 function isHeavyVfx(id: VfxId, meta: VfxRegistryEntry): boolean {
@@ -95,6 +100,15 @@ class VfxTicket implements VfxHandle {
  */
 export class VfxManager {
   readonly group = new Group();
+  /** 固定特效點光源池容器（永遠 visible = true，確保場景可見 PointLight 數全程固定） */
+  private readonly lightPoolGroup = new Group();
+  private readonly lightPool: PointLight[] = [];
+  /** 每個特效實例已收集並隔離至 layer 31 的代理燈清單（涵蓋建構期與延遲建構之燈光） */
+  private readonly handleProxyLights = new WeakMap<VfxHandle, Light[]>();
+  /** 本幀代理燈候選暫存（零每幀配置） */
+  private readonly lightCandidates: Light[] = [];
+  private readonly lightCandidateIntensities: number[] = [];
+  private activeProxyLightCount = 0;
   private readonly pools = new Map<VfxId, VfxHandle[]>();
   private readonly active: VfxTicket[] = [];
   private quality: QualityLevel = 'medium';
@@ -103,13 +117,18 @@ export class VfxManager {
   private readonly tmpNorm = new Vector3();
   private readonly tmpA = new Vector3();
   private readonly tmpB = new Vector3();
+  private readonly tmpLightPos = new Vector3();
   private readonly tmpQuat = new Quaternion();
   /** 上一幀鏡頭世界位置（供 spawn 依距離衰減遠處特效密度，近鏡維持 100% 細節） */
   private readonly lastCamPos = new Vector3();
   private hasCamPos = false;
 
-  constructor() {
+  constructor(initialQuality: QualityLevel = 'medium') {
+    this.quality = initialQuality;
     this.group.name = 'vfxManager';
+    this.lightPoolGroup.name = 'vfxLightPool';
+    this.group.add(this.lightPoolGroup);
+    this.ensureLightPoolSize(QUALITY_PROFILES[this.quality].lightPoolSize);
     for (const id of VFX_IDS) this.pools.set(id, []);
   }
 
@@ -117,9 +136,20 @@ export class VfxManager {
     return this.active.length;
   }
 
-  /** 套用畫質等級（density / detail 縮放、每 ID 與全域併發上限） */
+  /** 目前固定特效燈池的 PointLight 盞數 */
+  get lightPoolSize(): number {
+    return this.lightPool.length;
+  }
+
+  /** 上一幀所有活躍特效中有效亮度 > 0 的代理燈數量 */
+  get activeProxyCount(): number {
+    return this.activeProxyLightCount;
+  }
+
+  /** 套用畫質等級（density / detail 縮放、每 ID 與全域併發上限、燈池盞數） */
   applyQuality(level: QualityLevel): void {
     this.quality = level;
+    this.ensureLightPoolSize(QUALITY_PROFILES[level].lightPoolSize);
   }
 
   /** 生成一個特效實例；回傳的票據在特效播完或被淘汰後自動失效 */
@@ -152,6 +182,7 @@ export class VfxManager {
 
     g.visible = true;
     if (g.parent !== this.group) this.group.add(g);
+    this.harvestProxyLights(inner);
 
     const ticket = new VfxTicket(id, inner, params.realTime === true);
     this.active.push(ticket);
@@ -159,7 +190,7 @@ export class VfxManager {
   }
 
   /**
-   * 每幀推進全部活躍特效，播完即回收入池。
+   * 每幀推進全部活躍特效，播完即回收入池；尾段同步活躍特效代理燈至固定燈池。
    * @param dt 遊戲時間（受慢動作影響）
    * @param realDt 真實時間（realTime 特效用）
    * @param camera 主鏡頭（餵給需要面向鏡頭的特效）
@@ -181,8 +212,11 @@ export class VfxManager {
       if (camera && inner.setCamera) inner.setCamera(camera);
       else if (camPos && inner.setCameraPosition) inner.setCameraPosition(camPos);
       inner.update(t.realTime ? realDt : dt);
+      // 捕捉延遲建構（例如 hellfire-pillar 首次 showFrame()）加入的新燈光，立即隔離至 layer 31
+      this.harvestProxyLights(inner);
       if (inner.finished) this.releaseAt(i);
     }
+    this.syncLightPool();
   }
 
   /**
@@ -229,9 +263,11 @@ export class VfxManager {
         try {
           handle.reset();
           handle.setOptions(this.buildOptions(meta, { position: g.position }));
+          this.harvestProxyLights(handle);
           if (meta.useOwnPrewarm && handle.prewarm) {
             renderer.setRenderTarget(null);
             await handle.prewarm(renderer, camera, scene);
+            this.harvestProxyLights(handle);
           }
           const times = overrideTimes?.[id] ?? meta.prewarmTimes;
           this.prewarmWithScratchTarget(renderer, camera, scene, scratch, handle, meta, times);
@@ -251,9 +287,11 @@ export class VfxManager {
     }
   }
 
-  /** 清空全部活躍特效並歸還物件池（例如重開對戰） */
+  /** 清空全部活躍特效並歸還物件池（例如重開對戰），同時將燈池亮度歸零 */
   reset(): void {
     for (let i = this.active.length - 1; i >= 0; i--) this.releaseAt(i);
+    this.activeProxyLightCount = 0;
+    for (const light of this.lightPool) light.intensity = 0;
   }
 
   /** 釋放所有活躍與池內特效的幾何體、材質與貼圖 */
@@ -268,6 +306,9 @@ export class VfxManager {
       for (const h of pool) h.dispose();
       pool.length = 0;
     }
+    for (const light of this.lightPool) light.dispose();
+    this.lightPool.length = 0;
+    this.lightPoolGroup.clear();
     this.group.removeFromParent();
     this.group.clear();
   }
@@ -275,10 +316,11 @@ export class VfxManager {
   private createFreshHandle(meta: VfxRegistryEntry): VfxHandle {
     const handle = meta.factory({ ...meta.defaultOptions });
     handle.group.visible = false;
-    // 特效絕不投射陰影，避免無意義膨脹 shadow pass
+    // 特效絕不投射陰影，避免無意義膨脹 shadow pass；並即時隔離任何內建燈光至 layer 31
     handle.group.traverse((o) => {
       o.castShadow = false;
     });
+    this.harvestProxyLights(handle);
     this.group.add(handle.group);
     return handle;
   }
@@ -452,7 +494,8 @@ export class VfxManager {
         prevT = t;
         if (handle.setCamera) handle.setCamera(camera);
         else if (handle.setCameraPosition) handle.setCameraPosition(camPos);
-        // 每次推進後重掃子樹，捕捉延遲建構（hellfire-pillar／dark-pillar-burst／colorful-big-explosion 等）的新網格
+        // 每次推進後重掃子樹，捕捉延遲建構（hellfire-pillar／dark-pillar-burst／colorful-big-explosion 等）的新網格與燈光
+        this.harvestProxyLights(handle);
         disableCulling();
         handle.group.updateWorldMatrix(true, true);
         renderer.compile(handle.group, camera, scene);
@@ -494,6 +537,7 @@ export class VfxManager {
           }
         }
       });
+      this.harvestProxyLights(handle);
       disableCulling();
       handle.group.updateWorldMatrix(true, true);
       renderer.compile(handle.group, camera, scene);
@@ -508,6 +552,121 @@ export class VfxManager {
       renderer.setRenderTarget(null);
     }
   }
+
+  /**
+   * 調整固定特效點光源池的盞數（low=2 / medium=3 / high=4）：
+   * 燈池內全部 PointLight 永遠 visible = true、castShadow = false，閒置時 intensity = 0。
+   */
+  private ensureLightPoolSize(targetCount: number): void {
+    while (this.lightPool.length < targetCount) {
+      const idx = this.lightPool.length;
+      const light = new PointLight(0xffffff, 0, 24, 2);
+      light.name = `vfxPoolLight_${idx}`;
+      light.castShadow = false;
+      light.visible = true;
+      this.lightPool.push(light);
+      this.lightPoolGroup.add(light);
+    }
+    while (this.lightPool.length > targetCount) {
+      const removed = this.lightPool.pop()!;
+      this.lightPoolGroup.remove(removed);
+      removed.dispose();
+    }
+  }
+
+  /**
+   * 掃描特效實例 group 內的所有 Light，將其隔離至 layer 31（避免 three.js 收集燈光導致可見燈數變化），
+   * 並登記為代理燈供每幀同步至固定燈池；絕不改動 src/vfx/lib/** 原碼。
+   */
+  private harvestProxyLights(handle: VfxHandle): Light[] {
+    let list = this.handleProxyLights.get(handle);
+    if (!list) {
+      list = [];
+      this.handleProxyLights.set(handle, list);
+    }
+    handle.group.traverse((obj) => {
+      if (!(obj instanceof Light)) return;
+      obj.layers.set(PROXY_LIGHT_LAYER);
+      obj.castShadow = false;
+      if (!list.includes(obj)) list.push(obj);
+    });
+    return list;
+  }
+
+  /** 每幀挑出所有活躍特效中 intensity 最大的 N 盞代理燈，將世界座標、顏色與衰減抄入固定燈池 */
+  private syncLightPool(): void {
+    const candidates = this.lightCandidates;
+    const intensities = this.lightCandidateIntensities;
+    let count = 0;
+
+    for (let i = 0; i < this.active.length; i++) {
+      const t = this.active[i]!;
+      if (t.stoppedManually || !t.inner.group.visible) continue;
+      const proxies = this.handleProxyLights.get(t.inner);
+      if (!proxies || proxies.length === 0) continue;
+      t.inner.group.updateMatrixWorld(true);
+      for (let j = 0; j < proxies.length; j++) {
+        const light = proxies[j]!;
+        if (light.intensity <= 1e-4 || !isVisibleWithin(light, t.inner.group)) continue;
+        candidates[count] = light;
+        intensities[count] = light.intensity;
+        count++;
+      }
+    }
+    this.activeProxyLightCount = count;
+
+    const poolCount = this.lightPool.length;
+    for (let slot = 0; slot < poolCount; slot++) {
+      const dst = this.lightPool[slot]!;
+      dst.visible = true;
+      if (slot >= count) {
+        dst.intensity = 0;
+        continue;
+      }
+      // 局部選擇排序取第 slot 亮的代理燈（N ≤ 4，零配置）
+      let best = slot;
+      let bestVal = intensities[slot]!;
+      for (let k = slot + 1; k < count; k++) {
+        const val = intensities[k]!;
+        if (val > bestVal) {
+          bestVal = val;
+          best = k;
+        }
+      }
+      if (best !== slot) {
+        const tmpL = candidates[slot]!;
+        candidates[slot] = candidates[best]!;
+        candidates[best] = tmpL;
+        intensities[best] = intensities[slot]!;
+        intensities[slot] = bestVal;
+      }
+      const src = candidates[slot]!;
+      src.getWorldPosition(this.tmpLightPos);
+      dst.position.copy(this.tmpLightPos);
+      dst.color.copy(src.color);
+      dst.intensity = bestVal;
+      if (src instanceof PointLight || src instanceof SpotLight) {
+        dst.distance = src.distance;
+        dst.decay = src.decay;
+      } else {
+        dst.distance = 24;
+        dst.decay = 2;
+      }
+    }
+    candidates.length = 0;
+    intensities.length = 0;
+  }
+}
+
+/** 檢查物件自自身向上至 stopRoot（含）是否全段 visible = true */
+function isVisibleWithin(obj: Object3D, stopRoot: Object3D): boolean {
+  let cur: Object3D | null = obj;
+  while (cur) {
+    if (!cur.visible) return false;
+    if (cur === stopRoot) return true;
+    cur = cur.parent;
+  }
+  return true;
 }
 
 /** 把 +Y 軸轉到目標法線（處理法線近乎朝下的奇異點） */
