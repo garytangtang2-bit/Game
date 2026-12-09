@@ -75,14 +75,14 @@ export class ProceduralPoseRig {
   bind(model: Object3D): void {
     this.spine = model.getObjectByName('spine') ?? null;
     this.chest = model.getObjectByName('chest') ?? null;
-    this.upperArmL = model.getObjectByName('upperarm.l') ?? null;
-    this.lowerArmL = model.getObjectByName('lowerarm.l') ?? null;
-    this.upperArmR = model.getObjectByName('upperarm.r') ?? null;
-    this.lowerArmR = model.getObjectByName('lowerarm.r') ?? null;
-    this.upperLegL = model.getObjectByName('upperleg.l') ?? null;
-    this.lowerLegL = model.getObjectByName('lowerleg.l') ?? null;
-    this.upperLegR = model.getObjectByName('upperleg.r') ?? null;
-    this.lowerLegR = model.getObjectByName('lowerleg.r') ?? null;
+    this.upperArmL = model.getObjectByName('upperarml') ?? null;
+    this.lowerArmL = model.getObjectByName('lowerarml') ?? null;
+    this.upperArmR = model.getObjectByName('upperarmr') ?? null;
+    this.lowerArmR = model.getObjectByName('lowerarmr') ?? null;
+    this.upperLegL = model.getObjectByName('upperlegl') ?? null;
+    this.lowerLegL = model.getObjectByName('lowerlegl') ?? null;
+    this.upperLegR = model.getObjectByName('upperlegr') ?? null;
+    this.lowerLegR = model.getObjectByName('lowerlegr') ?? null;
   }
 
   /** 觸發降落屈膝緩衝（由落地或 onFlightExit 呼叫） */

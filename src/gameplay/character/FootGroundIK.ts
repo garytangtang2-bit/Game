@@ -15,6 +15,9 @@ const HIP_MIN = -0.24;
 const HIP_MAX = 0.08;
 /** 單腳最大抬升（m） */
 const LIFT_MAX = 0.32;
+/** IK 重複求解次數上限與收斂門檻（5 mm 的平方） */
+const IK_ITERATIONS = 4;
+const IK_TOLERANCE_SQ = 0.005 * 0.005;
 
 interface LegChain {
   readonly thigh: Object3D;
@@ -45,6 +48,7 @@ export class FootGroundIK {
   private readonly b = new Vector3();
   private readonly c = new Vector3();
   private readonly t = new Vector3();
+  private readonly target = new Vector3();
   private readonly v0 = new Vector3();
   private readonly v1 = new Vector3();
   private readonly axis0 = new Vector3();
@@ -59,9 +63,9 @@ export class FootGroundIK {
   bind(model: Object3D): void {
     this.legs = [];
     for (const side of ['l', 'r'] as const) {
-      const thigh = model.getObjectByName(`upperleg.${side}`);
-      const shin = model.getObjectByName(`lowerleg.${side}`);
-      const foot = model.getObjectByName(`foot.${side}`);
+      const thigh = model.getObjectByName(`upperleg${side}`);
+      const shin = model.getObjectByName(`lowerleg${side}`);
+      const foot = model.getObjectByName(`foot${side}`);
       if (thigh && shin && foot) this.legs.push({ thigh, shin, foot, groundY: 0, lift: 0 });
     }
   }
@@ -140,18 +144,26 @@ export class FootGroundIK {
     root.updateMatrixWorld(true);
     root.getWorldQuaternion(this.rootQuat);
     for (const leg of this.legs) {
-      if (leg.lift > 0.003) this.solveLeg(leg, leg.lift);
+      if (leg.lift <= 0.003) continue;
+      // 大腿被 HeroProportions 非均勻拉長（Y ×2），小腿喺被拉長嘅父空間入面轉會變形，
+      // 一次解析解會將屈膝角放大（實測要抬 4 cm 變咗抬 22 cm）。固定目標點重複解，直至腳踝誤差 < 5 mm
+      leg.foot.getWorldPosition(this.target);
+      this.target.y += leg.lift;
+      for (let iter = 0; iter < IK_ITERATIONS; iter++) {
+        this.solveLeg(leg, this.target);
+        leg.foot.getWorldPosition(this.c);
+        if (this.c.distanceToSquared(this.target) < IK_TOLERANCE_SQ) break;
+      }
     }
   }
 
-  /** 解析式兩骨 IK：把腳踝世界位置向上移動 lift，維持動畫腳掌朝向 */
-  private solveLeg(leg: LegChain, lift: number): void {
+  /** 解析式兩骨 IK：把腳踝移向世界座標 target，維持動畫腳掌朝向 */
+  private solveLeg(leg: LegChain, target: Vector3): void {
     const { thigh, shin, foot } = leg;
     thigh.getWorldPosition(this.a);
     shin.getWorldPosition(this.b);
     foot.getWorldPosition(this.c);
-    this.t.copy(this.c);
-    this.t.y += lift;
+    this.t.copy(target);
     thigh.getWorldQuaternion(this.aGr);
     shin.getWorldQuaternion(this.bGr);
     foot.getWorldQuaternion(this.footGr);

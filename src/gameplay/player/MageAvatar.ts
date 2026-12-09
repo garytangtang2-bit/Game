@@ -133,8 +133,8 @@ export class MageAvatar {
     const acc = createAccessoryDetailMaterial(PLAYER_CHAR_STYLE);
     this.accMat = acc.material;
     this.accTimeUniform = acc.timeUniform;
-    const handL = model.getObjectByName('hand.l') ?? model;
-    const handR = model.getObjectByName('hand.r') ?? model;
+    const handL = model.getObjectByName('handl') ?? model;
+    const handR = model.getObjectByName('handr') ?? model;
 
     const bodyAcc = buildBodyAccessoriesMesh(PLAYER_PART_PALETTE, acc.material, 11);
     const hoodAcc = buildHoodTrimMesh(PLAYER_PART_PALETTE, acc.material, 73);
@@ -154,8 +154,8 @@ export class MageAvatar {
     handR.add(this.rightHandAnchor);
     this.staffTipAnchor.position.set(STAFF_TIP_LOCAL_POS[0], STAFF_TIP_LOCAL_POS[1], STAFF_TIP_LOCAL_POS[2]);
     focusAcc.mesh.add(this.staffTipAnchor);
-    const footL = model.getObjectByName('foot.l') ?? model;
-    const footR = model.getObjectByName('foot.r') ?? model;
+    const footL = model.getObjectByName('footl') ?? model;
+    const footR = model.getObjectByName('footr') ?? model;
     footL.add(this.leftFootAnchor);
     footR.add(this.rightFootAnchor);
     this.handArcs = new HandLightningArcs();

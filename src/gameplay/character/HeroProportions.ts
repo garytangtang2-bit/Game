@@ -6,7 +6,7 @@ import { PLAYER_TARGET_HEIGHT } from './AnimConfig';
 export interface HeroProportionAnchors {
   /** 抵消 chest 非均勻縮放後的配件掛載節點（肩披、腰帶、披風共用） */
   readonly chestAcc: Object3D;
-  /** 抵消 hand.r 縮放後的法杖掛載節點 */
+  /** 抵消 handr 縮放後的法杖掛載節點 */
   readonly staffMount: Object3D;
   /** 頭部已均勻反向縮放至 0.56，兜帽飾邊直接貼合零變形 */
   readonly headAcc: Object3D;
@@ -108,8 +108,7 @@ export function applyHeroProportions(
     if (o.name) restPos.set(o.name, o.position.clone());
   });
 
-  // 注意：three.js 載入 glTF 會刪走骨骼名入面嘅「.」（upperleg.l → upperlegl），要用冇「.」嘅名先搵到。
-  // 手臂（upperarm.l 等）仍然係舊名、冇生效，係刻意保留：KayKit 手臂長度配新身形已經合理
+  // 注意：three.js 載入 glTF 會刪走骨骼名入面嘅「.」（upperleg.l → upperlegl），要用冇「.」嘅名先搵到
   const get = (name: string): Object3D | null => model.getObjectByName(name) ?? null;
   const pAcc = new Vector3();
 
@@ -189,13 +188,12 @@ function finalizeProportions(
   restPos: Map<string, Vector3>,
   boneScaleMap: Map<string, Vector3>,
 ): HeroProportionStats {
-  // 注意：three.js 載入 glTF 會刪走骨骼名入面嘅「.」（upperleg.l → upperlegl），要用冇「.」嘅名先搵到。
-  // 手臂（upperarm.l 等）仍然係舊名、冇生效，係刻意保留：KayKit 手臂長度配新身形已經合理
+  // 注意：three.js 載入 glTF 會刪走骨骼名入面嘅「.」（upperleg.l → upperlegl），要用冇「.」嘅名先搵到
   const get = (name: string): Object3D | null => model.getObjectByName(name) ?? null;
   const hips = get('hips');
   const chest = get('chest') ?? model;
   const head = get('head') ?? chest;
-  const handR = get('hand.r') ?? model;
+  const handR = get('handr') ?? model;
   const footL = get('footl');
 
   // 依腳底相對骨盆的拉長量抬升 hips，令原始待機／跑步腳底仍穩貼 y=0

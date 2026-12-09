@@ -24,12 +24,12 @@ export interface CastClipDefinition {
 
 export const UPPER_BODY_BONES = new Set<string>([
   'spine', 'chest', 'neck', 'head',
-  'shoulder.l', 'upperarm.l', 'lowerarm.l', 'wrist.l', 'hand.l',
-  'shoulder.r', 'upperarm.r', 'lowerarm.r', 'wrist.r', 'hand.r',
+  'shoulderl', 'upperarml', 'lowerarml', 'wristl', 'handl',
+  'shoulderr', 'upperarmr', 'lowerarmr', 'wristr', 'handr',
 ]);
 
 export const LOWER_BODY_BONES = new Set<string>([
-  'hips', 'upperleg.l', 'lowerleg.l', 'foot.l', 'upperleg.r', 'lowerleg.r', 'foot.r',
+  'hips', 'upperlegl', 'lowerlegl', 'footl', 'upperlegr', 'lowerlegr', 'footr',
 ]);
 
 interface RestBoneFrame {

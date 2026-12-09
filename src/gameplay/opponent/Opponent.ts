@@ -117,8 +117,8 @@ export class Opponent {
     this.accTimeUniform = acc.timeUniform;
     const chest = model.getObjectByName('chest') ?? model;
     const head = model.getObjectByName('head') ?? chest;
-    const handL = model.getObjectByName('hand.l') ?? model;
-    const handR = model.getObjectByName('hand.r') ?? model;
+    const handL = model.getObjectByName('handl') ?? model;
+    const handR = model.getObjectByName('handr') ?? model;
 
     const bodyAcc = buildBodyAccessoriesMesh(OPPONENT_PART_PALETTE, acc.material, 211);
     const hoodAcc = buildHoodTrimMesh(OPPONENT_PART_PALETTE, acc.material, 277);

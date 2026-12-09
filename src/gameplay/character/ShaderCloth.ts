@@ -417,9 +417,9 @@ export class ShaderCloth {
   bind(model: Object3D): void {
     this.legBones = [];
     for (const side of ['l', 'r'] as const) {
-      const thigh = model.getObjectByName(`upperleg.${side}`);
-      const shin = model.getObjectByName(`lowerleg.${side}`);
-      const foot = model.getObjectByName(`foot.${side}`);
+      const thigh = model.getObjectByName(`upperleg${side}`);
+      const shin = model.getObjectByName(`lowerleg${side}`);
+      const foot = model.getObjectByName(`foot${side}`);
       if (thigh && shin && foot) this.legBones.push({ thigh, shin, foot });
     }
   }
