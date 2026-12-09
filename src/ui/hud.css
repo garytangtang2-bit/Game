@@ -433,6 +433,12 @@
 .dmg-num.earth { color: #ff9c42; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 12px rgba(255, 118, 28, 0.85); }
 .dmg-num.ultimate { color: #fff099; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 16px rgba(255, 208, 64, 0.95); }
 .dmg-num.player-hit { color: #ff5b5b; }
+/* 大傷害（≥ 220，或合併累計超過）：更厚描邊同外發光，同普通數字拉開層次 */
+.dmg-num.big {
+  font-weight: 900;
+  -webkit-text-stroke: 1px rgba(40, 14, 0, 0.55);
+  filter: drop-shadow(0 0 6px currentColor);
+}
 
 /* 全畫面元素閃光（雷龍保持飽和紫色不泛白／隕石精簡暖橙邊暈不霧化畫面） */
 .screen-flash {

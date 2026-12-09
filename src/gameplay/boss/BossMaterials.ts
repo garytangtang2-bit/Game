@@ -19,6 +19,14 @@ export interface BossMaterialUniforms {
   readonly uDeathSweep: { value: number };
   readonly uBossBaseY: { value: number };
   readonly uSunDir: { value: Vector3 };
+  /** 元素命中狀態（BossElementStatus 寫入）：顏色、強度 0..1、模式（1 火 2 冰 3 雷 4 風 5 土 6 大招）、中心世界座標、半徑 */
+  readonly uElemColor: { value: Color };
+  readonly uElemAmt: { value: number };
+  readonly uElemMode: { value: number };
+  readonly uElemPos: { value: Vector3 };
+  readonly uElemRadius: { value: number };
+  /** 受擊閃光顏色（按元素染色，以前一律白色） */
+  readonly uHitTint: { value: Color };
 }
 
 /** 巨型石魔像全套共享材質（維持 4 種材質，0 額外 draw calls，確保全體 draw calls ≤ 25） */
@@ -50,6 +58,12 @@ export function createBossMaterials(sunDir: Vector3): BossMaterialSet {
     uDeathSweep: { value: -2.0 },
     uBossBaseY: { value: 0 },
     uSunDir: { value: sunDir.clone().normalize() },
+    uElemColor: { value: new Color(1, 0.4, 0.1) },
+    uElemAmt: { value: 0 },
+    uElemMode: { value: 0 },
+    uElemPos: { value: new Vector3() },
+    uElemRadius: { value: 1 },
+    uHitTint: { value: new Color(0.95, 0.92, 0.86) },
   };
 
   const stoneRune = new MeshStandardMaterial({

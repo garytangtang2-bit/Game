@@ -3,6 +3,8 @@ import {
   type WebGLRenderer, WebGLRenderTarget,
 } from 'three';
 import { gameAudio } from '../../audio';
+import type { CombatSkillKind } from '../combat/types';
+import { BossElementStatus } from './BossElementStatus';
 import { BossHitReaction } from './BossHitReaction';
 import type { DestructionSystem } from '../../arena/destruction/DestructionSystem';
 import { islandEdgeRadius, sampleIslandHeight } from '../../arena/islandGeo';
@@ -86,6 +88,8 @@ export class StoneGolemBoss implements BossEvents {
   private weakPointRecoilTimer = 0;
   /** 命中方向後仰＋被打岩塊凹入（手感 T13a） */
   private readonly hitReaction = new BossHitReaction();
+  /** 元素命中狀態（火焦痕、冰霜、雷紋、風紋、土塵、大招金光） */
+  private readonly elementStatus: BossElementStatus;
   /** 今次命中閃光峰值（0..1） */
   private hitFlashPeak = 0.5;
   private sparkTimer = 0;
@@ -108,6 +112,7 @@ export class StoneGolemBoss implements BossEvents {
   ) {
     this.root.name = 'stoneGolemBoss';
     this.materials = createBossMaterials(sunDir);
+    this.elementStatus = new BossElementStatus(this.materials.uniforms);
     this.rig = new BossRig(this.materials);
     this.colliders = new BossColliders(physics, this.rig);
     this.debris = new BossDebrisPool(physics, this.materials);
@@ -143,6 +148,7 @@ export class StoneGolemBoss implements BossEvents {
     this.enrageBlend = 0;
     this.hitFlashTimer = 0;
     this.hitIntensity = 0;
+    this.elementStatus.reset();
     this.minorHitTimer = 0;
     this.weakPointFlashTimer = 0;
     this.weakPointRecoilTimer = 0;
@@ -306,6 +312,7 @@ export class StoneGolemBoss implements BossEvents {
     if (dt <= 0) return;
     this.elapsed += dt;
     this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
+    this.elementStatus.update(dt, this.root);
     this.hitIntensity = Math.max(0, this.hitIntensity - dt * 2.5);
     this.minorHitTimer = Math.max(0, this.minorHitTimer - dt);
     this.weakPointFlashTimer = Math.max(0, this.weakPointFlashTimer - dt);
@@ -413,7 +420,7 @@ export class StoneGolemBoss implements BossEvents {
    * - HP ≤ 30% 進入狂暴（符文轉紅、速度 +25%、施放 dark-lightning）；
    * - HP 歸零進入死亡崩塌（施放 colorful-big-explosion）。
    */
-  takeHit(rawAmount: number, hitPos: Vector3, slowSec = 0): BossHitResult {
+  takeHit(rawAmount: number, hitPos: Vector3, slowSec = 0, kind: CombatSkillKind = 'fire'): BossHitResult {
     if (!this.alive || rawAmount <= 0) {
       return { part: 'chest', finalDamage: 0, isWeakPoint: false, armBroken: null, enragedNow: false, killed: false };
     }
@@ -433,8 +440,10 @@ export class StoneGolemBoss implements BossEvents {
     if (slowSec > 0) this.slowTimer = Math.max(this.slowTimer, slowSec * 0.65);
     // 手感：按命中方向推開上身、被打岩塊凹入；命中點噴碎石（重擊加塵環同大碎塊）
     this.hitReaction.onHit(this.rig, this.position, hitPos, finalDamage, isWeakPoint);
+    this.elementStatus.onHit(kind, hitPos, this.root, finalDamage);
     // 命中停頓期間 update 唔行，閃光要喺命中嗰格直接寫入 uniform，定格嗰幾幀先睇到閃
-    this.hitFlashPeak = MathUtils.clamp(0.22 + finalDamage / 420, 0.3, 0.65);
+    // 持續技能每跳（< 40）只輕輕閃：以前每 0.15 秒一跳都閃 0.3，旋風期間成隻 Boss 一直白晒
+    this.hitFlashPeak = finalDamage < 40 ? 0.12 : MathUtils.clamp(0.22 + finalDamage / 420, 0.3, 0.65);
     this.materials.uniforms.uHitFlash.value = this.hitFlashPeak;
     if (isWeakPoint) this.materials.uniforms.uWeakPointFlash.value = 1;
     const heavy = finalDamage >= 150 || isWeakPoint;

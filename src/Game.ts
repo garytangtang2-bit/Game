@@ -752,7 +752,7 @@ export class Game {
     if (this.state !== 'playing' || this.endDelayTimer >= 0) return;
     if (ev.targetId === 'opponent') {
       if (!this.opponent.alive) return;
-      const hitRes = this.opponent.takeHit(ev.amount, ev.hitPos, ev.slowSec);
+      const hitRes = this.opponent.takeHit(ev.amount, ev.hitPos, ev.slowSec, ev.kind);
       const dmg = hitRes.finalDamage;
       const hitKind = ev.isBasic ? 'basic' : 'skill';
       if (ev.attackerId === 'player') {

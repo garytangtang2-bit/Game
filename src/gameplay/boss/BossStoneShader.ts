@@ -33,11 +33,19 @@ vBossWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`);
       .replace('#include <common>', `#include <common>
 uniform float uBossTime, uRunePower, uHitFlash, uWeakPointFlash, uFistBoost, uCoreCharge, uEnrageFactor, uDeathSweep, uBossBaseY;
 uniform vec3 uRuneColor, uSunDir;
+uniform vec3 uElemColor, uElemPos, uHitTint;
+uniform float uElemAmt, uElemMode, uElemRadius;
 varying vec4 vStoneMeta, vRockTone;
 varying vec3 vBossLocalPos, vBossWorldPos, vBossWorldNormal;
 varying vec2 vRuneUv;
 ${BOSS_NOISE_GLSL}
-${BOSS_RUNE_CARVE_GLSL}`)
+${BOSS_RUNE_CARVE_GLSL}
+// 元素命中狀態範圍：以命中點為中心、邊緣用噪聲打散，強度隨時間由 TS 端遞減
+float bossElemMask(vec3 wp) {
+  if (uElemAmt <= 0.001) return 0.0;
+  float d = distance(wp, uElemPos) + (bNoise3(wp * 2.3) - 0.5) * uElemRadius * 0.6;
+  return uElemAmt * (1.0 - smoothstep(uElemRadius * 0.3, uElemRadius, d));
+}`)
       .replace('#include <color_fragment>', STONE_COLOR_FRAG)
       .replace('#include <roughnessmap_fragment>', STONE_ROUGH_FRAG)
       .replace('#include <lights_fragment_end>', STONE_CEL_LIGHTS_FRAG)
@@ -106,7 +114,21 @@ vec2 bossRuneRes = vec2(0.0);
   rgb = mix(rgb, vec3(0.08, 0.05, 0.04), clamp(vRockTone.z * 0.82, 0.0, 0.85));
   bossRuneRes = evalCarvedRune(lp, vRuneUv, vStoneMeta.y, vRockTone.w, uBossTime);
   rgb = mix(rgb, vec3(0.045, 0.032, 0.028), bossRuneRes.x * 0.90);
-  rgb = mix(rgb, vec3(0.95, 0.92, 0.86), uHitFlash * 0.36);
+  // 8) 元素命中狀態：火燒焦、冰結霜、土沾泥塵（雷／風只有自發光紋路）
+  {
+    float em = bossElemMask(vBossWorldPos);
+    if (em > 0.0) {
+      if (uElemMode < 1.5) {
+        rgb = mix(rgb, rgb * vec3(0.22, 0.17, 0.15), em * 0.82);
+      } else if (uElemMode < 2.5) {
+        float crystal = smoothstep(0.35, 0.75, bNoise3(vBossWorldPos * 6.5));
+        rgb = mix(rgb, vec3(0.86, 0.95, 1.0), em * (0.58 + crystal * 0.36));
+      } else if (uElemMode > 4.5 && uElemMode < 5.5) {
+        rgb = mix(rgb, vec3(0.46, 0.37, 0.27), em * 0.55);
+      }
+    }
+  }
+  rgb = mix(rgb, uHitTint, uHitFlash * 0.36);
   diffuseColor.rgb = rgb;
 }
 `;
@@ -149,7 +171,7 @@ const STONE_EMISSIVE_FRAG = /* glsl */ `
   // 刻入凹槽符文自發光（受擊時沿凹槽與分叉瞬間閃亮）
   float runeRaw = bossRuneRes.y * (0.85 + fistCharge + hitSurge) * wave * uRunePower * deathMask;
   vec3 warmPeak = mix(vec3(1.0, 0.84, 0.48), vec3(1.0, 0.40, 0.20), uEnrageFactor);
-  vec3 hitHot = vec3(1.0, 0.96, 0.82);
+  vec3 hitHot = uHitTint;
   vec3 runeCol = mix(uRuneColor, warmPeak, clamp(runeRaw * 0.25, 0.0, 0.42));
   runeCol = mix(runeCol, hitHot, clamp(hitSurge * 0.38, 0.0, 0.72));
   vec3 runeLight = runeCol * (1.0 - exp(-runeRaw * 1.10)) * 1.18;
@@ -167,6 +189,37 @@ const STONE_EMISSIVE_FRAG = /* glsl */ `
   float sunFace = smoothstep(-0.15, 0.85, dot(wnE, uSunDir));
   vec3 sunsetRim = vec3(0.95, 0.50, 0.18) * fr * (0.25 + 0.75 * sunFace) * 0.15;
 
-  totalEmissiveRadiance += runeLight + scorchGlow + sunsetRim + vec3(0.95, 0.90, 0.78) * uHitFlash * 0.48;
+  // 元素命中自發光：火＝裂縫餘燼閃爍、冰＝霜面閃點加冷光邊、雷＝跳動電紋、風＝橫向流紋、大招＝金光脈動
+  vec3 elemGlow = vec3(0.0);
+  {
+    float em = bossElemMask(vBossWorldPos);
+    if (em > 0.0) {
+      vec3 wp = vBossWorldPos;
+      if (uElemMode < 1.5) {
+        // 燒紅裂紋脈絡（噪聲等值線）＋上升火星點
+        float vein = 1.0 - smoothstep(0.0, 0.055, abs(bNoise3(wp * 2.6) - 0.5));
+        float vein2 = 1.0 - smoothstep(0.0, 0.04, abs(bNoise3(wp * 5.3 + vec3(3.1)) - 0.5));
+        float ember = step(0.9, bNoise3(wp * 14.0 + vec3(0.0, -uBossTime * 2.2, 0.0)));
+        float flick = 0.78 + 0.22 * sin(uBossTime * 23.0 + wp.x * 7.0);
+        vec3 hotCol = mix(uElemColor, vec3(1.0, 0.85, 0.45), vein * 0.4);
+        elemGlow = hotCol * em * (vein * 4.8 + vein2 * 2.2 * em + ember * 2.4 + 0.1) * flick;
+      } else if (uElemMode < 2.5) {
+        float spark = step(0.92, bNoise3(wp * 26.0 + vdE * 3.0));
+        elemGlow = uElemColor * em * (fr * 2.4 + spark * 2.6 + 0.16);
+      } else if (uElemMode < 3.5) {
+        float t = floor(uBossTime * 22.0);
+        float n = bNoise3(wp * 3.4 + vec3(t * 1.7, t * 0.9, -t * 1.3));
+        float line = 1.0 - smoothstep(0.0, 0.045, abs(n - 0.5));
+        elemGlow = uElemColor * em * line * 3.2;
+      } else if (uElemMode < 4.5) {
+        float sw = sin(wp.y * 16.0 + bNoise3(wp * 2.0) * 4.0 - uBossTime * 26.0);
+        elemGlow = uElemColor * em * smoothstep(0.82, 1.0, sw) * 1.4;
+      } else if (uElemMode > 5.5) {
+        elemGlow = uElemColor * em * (0.6 + 0.4 * sin(uBossTime * 14.0)) * 1.6;
+      }
+    }
+  }
+
+  totalEmissiveRadiance += runeLight + scorchGlow + sunsetRim + uHitTint * uHitFlash * 0.48 + elemGlow * deathMask;
 }
 `;
