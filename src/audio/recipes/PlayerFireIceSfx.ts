@@ -60,6 +60,36 @@ const fireExplosion: SfxRecipe = (k, v, t, amp) => {
   return 1.9;
 };
 
+/**
+ * G2 火焰呼嘯（火龍捲出手）：帶通粉紅噪聲由低掃高再落返（「呼——」）＋低頻 fwoomp＋短噼啪，
+ * 令放火嗰下有一下明確嘅「轟」起手，唔係淨係循環轟鳴慢慢淡入
+ */
+const fireWhoosh: SfxRecipe = (k, v, t) => {
+  k.boom(v, t, 140, 55, 0.45, 0.8);
+  k.burst(v, t, 'pink', 'bandpass', 260, 2200, 1.4, 0.06, 0.55, 1.0);
+  k.burst(v, t + 0.18, 'pink', 'bandpass', 1800, 520, 1.2, 0.02, 0.5, 0.6);
+  k.burst(v, t, 'brown', 'lowpass', 900, 220, 0.8, 0.03, 0.6, 0.7, crunchTo(k, v, 0.4, 'soft'));
+  k.grains(v, t + 0.08, 8, 0.6, 1800, 6000, 0.03, 0.35);
+  return 0.95;
+};
+
+/**
+ * G2 冰裂聲（冰柱生成／冰錐插入）：一串乾脆高頻「咔咔」裂紋（相隔 25–45 ms）＋低頻冰層悶響＋短 shimmer
+ */
+const iceCrack: SfxRecipe = (k, v, t, amp) => {
+  const a = Math.min(1.2, 0.75 + amp * 0.4);
+  k.boom(v, t, 210, 90, 0.18, 0.5 * a);
+  let ct = t;
+  for (let i = 0; i < 5; i++) {
+    const f = (3600 + Math.random() * 2600) * (1 - i * 0.06);
+    k.burst(v, ct, 'white', 'bandpass', f, f * 0.8, 3.0, 0.0003, 0.018 + i * 0.004, (0.95 - i * 0.12) * a);
+    ct += 0.025 + Math.random() * 0.02;
+  }
+  k.burst(v, t + 0.02, 'brown', 'bandpass', 700, 380, 1.5, 0.003, 0.22, 0.45 * a, crunchTo(k, v, 0.5));
+  k.bell(v, t + 0.04, 2349.32 * jitter(0.03), ICE_RATIOS, 0.7, 0.1 * a);
+  return 0.9;
+};
+
 /** 冰矢射出（param = 第幾發，音高逐發上升）：高頻呼嘯＋冰晶閃音＋清脆 tink */
 const iceCast: SfxRecipe = (k, v, t, _amp, param) => {
   const p = (1 + param * 0.08) * jitter(0.03);
@@ -91,5 +121,7 @@ export const FIRE_ICE_SFX = {
   fireTornado: def(fireTornado, 0.55, { ref: 8, reverb: 0.25, loop: true }),
   fireExplosion: def(fireExplosion, 0.9, { ref: 10, reverb: 0.5, duck: 0.3 }),
   iceCast: def(iceCast, 0.55, { ref: 5, reverb: 0.35 }),
+  fireWhoosh: def(fireWhoosh, 0.8, { ref: 8, reverb: 0.3 }),
+  iceCrack: def(iceCrack, 0.85, { ref: 9, reverb: 0.4, minInterval: 0.05 }),
   iceShatter: def(iceShatter, 0.8, { ref: 8, reverb: 0.55, minInterval: 0.03 }),
 };

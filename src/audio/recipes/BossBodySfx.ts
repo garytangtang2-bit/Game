@@ -73,15 +73,24 @@ const bossStomp: SfxRecipe = (k, v, t, amp) => {
 };
 
 /** 受擊石頭碎裂（param 1 = 弱點核心）：失真爆裂＋木魚式悶擊＋石屑；弱點加符文核心共鳴鐘聲 */
+/** 玻璃非諧波泛音比（薄玻璃碗） */
+const GLASS_RATIOS: readonly number[] = [1, 2.71, 5.15, 8.43];
+
 const bossHit: SfxRecipe = (k, v, t, amp, param) => {
   const a = Math.min(1.3, 0.55 + amp * 0.6);
   k.burst(v, t, 'white', 'bandpass', 2400, 1600, 1, 0.0005, 0.045, 0.9 * a, crunchTo(k, v, 0.6));
   k.tone(v, t, 'sine', 150, 85, 0.002, 0.12, 0.6 * a);
   k.grains(v, t + 0.01, 4, 0.18, 900, 4000, 0.04, 0.4 * a);
   if (param >= 1) {
-    k.bell(v, t + 0.005, 1318.51, RUNE_RATIOS, 0.9, 0.28);
-    k.tone(v, t, 'sine', 659.26, 659.26, 0.004, 0.4, 0.15);
-    return 1.0;
+    // G2（Gary：弱點要似玻璃核心爆裂）：極短高頻爆裂起音 → 兩下裂紋「咔」 → 玻璃碎片密集碎粒 → 高音玻璃鐘
+    k.burst(v, t, 'white', 'highpass', 6500, 4200, 0.8, 0.0004, 0.035, 1.0);
+    k.burst(v, t + 0.03, 'white', 'bandpass', 5200, 3800, 2.2, 0.0003, 0.02, 0.75);
+    k.burst(v, t + 0.065, 'white', 'bandpass', 4400, 3200, 2.4, 0.0003, 0.02, 0.6);
+    k.grains(v, t + 0.02, 14, 0.42, 4200, 11000, 0.035, 0.55);
+    k.bell(v, t + 0.005, 2637.02, GLASS_RATIOS, 1.1, 0.26);
+    k.bell(v, t + 0.005, 1318.51, RUNE_RATIOS, 0.9, 0.2);
+    k.tone(v, t, 'sine', 659.26, 659.26, 0.004, 0.4, 0.12);
+    return 1.3;
   }
   return 0.45;
 };

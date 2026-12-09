@@ -86,6 +86,8 @@ export class FireTornadoSkill implements SkillEffect {
     });
     // 火龍捲轟鳴＋噼啪循環音，跟住龍捲移動直到命中或飛出射程
     inst.sfx = gameAudio.startLoop('fireTornado', inst.pos);
+    // G2：出手一下明確「呼——轟」火焰呼嘯
+    gameAudio.play('fireWhoosh', inst.pos);
   }
 
   update(dt: number): void {

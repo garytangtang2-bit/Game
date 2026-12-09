@@ -218,6 +218,8 @@ export class GlacierSpikeSkill implements SkillEffect {
 
     const broken = ctx.destruction.explode(hitPos, 2.2, 10.5, 0.36);
     gameAudio.play('iceShatter', hitPos, Math.min(1, 0.4 + broken / 15));
+    // G2：冰柱插地嘅「咔咔」裂冰聲
+    gameAudio.play('iceCrack', hitPos, Math.min(1, 0.5 + broken / 15));
     if (isBuilding || broken > 0) ctx.onWorldHit?.(hitPos, true);
     if (broken > 0) ctx.onImpact(broken, Math.min(0.42, 0.16 + broken * 0.014), 0.24);
 
