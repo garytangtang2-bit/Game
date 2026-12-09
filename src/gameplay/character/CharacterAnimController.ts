@@ -48,6 +48,10 @@ export class CharacterAnimController {
   private castKind: CastKind | null = null;
   private castUpperOnly = false;
   private castTimer = 0;
+  /** 蓄力定格：true＝施法動作播到出手前一刻（出手幀 90%）就定住，直到 setCastHold(false) */
+  private castHold = false;
+  /** 已經定住緊 */
+  private castHeld = false;
   private castDuration = 0;
   private castReleaseTime = 0;
   private castTimeScale = 1;
@@ -168,6 +172,39 @@ export class CharacterAnimController {
         full.time = Math.min(full.getClip().duration - 1e-4, Math.max(0, elapsedClip));
       }
     }
+    // 蓄力定格中切換上下身分層：新動作都要定住
+    if (this.castHeld) this.applyCastTimeScale(0);
+  }
+
+  /**
+   * 蓄力定格開關（普攻長按蓄力用）：
+   * - on＝true：目前施法動作播到出手前一刻定住，唔會出手亦唔會收招；
+   * - on＝false：由定格位置以原速（× resumeSpeedMul）接落去，即刻推出出手幀同收招。
+   */
+  setCastHold(on: boolean, resumeSpeedMul = 1): void {
+    if (on) {
+      this.castHold = this.castTimer > 0;
+      return;
+    }
+    if (!this.castHold) return;
+    this.castHold = false;
+    if (!this.castHeld) return;
+    this.castHeld = false;
+    // 定格期間 castTimer 冇行；按新速度重算剩餘時間，令 getCastStageInfo 同收招時間一致
+    const elapsed = this.castDuration - this.castTimer;
+    const remainingClip = this.castTimer * this.castTimeScale;
+    this.castTimeScale = Math.max(0.35, resumeSpeedMul);
+    this.castTimer = remainingClip / this.castTimeScale;
+    this.castDuration = elapsed + this.castTimer;
+    this.applyCastTimeScale(this.castTimeScale);
+  }
+
+  /** 蓄力定格中？ */
+  get isCastHeld(): boolean { return this.castHeld; }
+
+  private applyCastTimeScale(scale: number): void {
+    if (this.castUpperOnly) this.castOverlayAction?.setEffectiveTimeScale(scale);
+    else this.currentAction?.setEffectiveTimeScale(scale);
   }
 
   /** 除錯用：即時定格至指定招式的出手幀（供 debugCastPoses 量測杖頭／掌心與發射點距離） */
@@ -225,11 +262,22 @@ export class CharacterAnimController {
     this.castTimer = 0;
     this.castDuration = 0;
     this.castReleaseTime = 0;
+    this.castHold = false;
+    this.castHeld = false;
   }
 
   update(dt: number): void {
     if (dt <= 0) return;
+    // 蓄力定格：播到出手幀 90% 就停住動作時間，castTimer 同出手 Promise 都暫停
+    if (this.castHold && !this.castHeld && this.castTimer > 0) {
+      const elapsed = this.castDuration - this.castTimer;
+      if (elapsed + dt >= this.castReleaseTime * 0.9) {
+        this.castHeld = true;
+        this.applyCastTimeScale(0);
+      }
+    }
     this.mixer.update(dt);
+    if (this.castHeld) return;
     if (this.pendingCast) {
       const elapsed = this.castDuration - Math.max(0, this.castTimer - dt);
       if (!this.pendingCast.resolved && elapsed >= this.pendingCast.releaseTime) {

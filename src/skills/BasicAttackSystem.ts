@@ -27,6 +27,36 @@ const BASIC_COMBO_KINDS: readonly CastKind[] = ['basic1', 'basic2', 'basic3'];
 
 const UP = new Vector3(0, 1, 0);
 
+/** 長按蓄力普攻每段數值（第 0 項＝普通普攻；1–3 段放手打出加強法彈） */
+interface ChargeLevelSpec {
+  /** 命中傷害 */
+  readonly damage: number;
+  /** 彈體特效尺寸倍率 */
+  readonly sizeMul: number;
+  /** 命中建築爆破半徑（m）與力度 */
+  readonly buildRadius: number;
+  readonly buildForce: number;
+  /** 命中判定額外半徑（m） */
+  readonly hitExtra: number;
+  /** 擊退水平速度 */
+  readonly knockback: number;
+}
+export const BASIC_CHARGE_LEVELS: readonly ChargeLevelSpec[] = [
+  { damage: BASIC_ATTACK_DAMAGE, sizeMul: 1.0, buildRadius: BASIC_BUILD_RADIUS, buildForce: 7.5, hitExtra: 0, knockback: 2.2 },
+  { damage: 130, sizeMul: 1.45, buildRadius: 1.5, buildForce: 9.0, hitExtra: 0.2, knockback: 4.0 },
+  { damage: 210, sizeMul: 1.9, buildRadius: 2.2, buildForce: 11.0, hitExtra: 0.4, knockback: 6.0 },
+  { damage: 340, sizeMul: 2.5, buildRadius: 3.0, buildForce: 13.0, hitExtra: 0.6, knockback: 9.0 },
+];
+
+/** 蓄力法彈命中時額外爆發特效（各元素一款，命中點放出） */
+const CHARGED_IMPACT_VFX: Readonly<Record<ElementId, BasicVfxSpec>> = {
+  fire: { id: 'presets/fire-explosion', color: '#ff7a2a', size: 1 },
+  ice: { id: 'presets/ice-shatter', color: '#9eeaff', size: 1 },
+  lightning: { id: 'presets/energy-burst', color: '#c890ff', size: 1 },
+  wind: { id: 'presets/billowing-airburst', color: '#a8f7ff', size: 1 },
+  earth: { id: 'presets/energy-burst', color: '#f29b38', size: 1 },
+};
+
 interface BasicVfxSpec {
   readonly id: VfxId;
   readonly color?: string;
@@ -49,6 +79,8 @@ export interface BasicAttackHitInfo {
   readonly isBuilding: boolean;
   readonly bricksBroken: number;
   readonly element: ElementId;
+  /** 蓄力段數（0＝普通普攻） */
+  readonly power: number;
 }
 
 interface BoltSlot {
@@ -59,6 +91,8 @@ interface BoltSlot {
   dir: Vector3;
   traveled: number;
   nearMissTriggered: boolean;
+  /** 蓄力段數（0＝普通普攻，1–3＝蓄力彈） */
+  power: number;
   vfx: VfxHandle | null;
 }
 
@@ -99,6 +133,7 @@ export class BasicAttackSystem {
         dir: new Vector3(0, 0, -1),
         traveled: 0,
         nearMissTriggered: false,
+        power: 0,
         vfx: null,
       });
     }
@@ -138,6 +173,7 @@ export class BasicAttackSystem {
     aimPoint: Vector3,
     element: ElementId,
     ignoreInterval = false,
+    power = 0,
   ): HandSide | null {
     if (!ignoreInterval && this.fireCooldown > 0) return null;
     const hand = this.nextHand;
@@ -157,17 +193,19 @@ export class BasicAttackSystem {
     else b.dir.normalize();
     b.traveled = 0;
     b.nearMissTriggered = false;
+    b.power = Math.max(0, Math.min(3, Math.round(power)));
 
     const spec = BASIC_VFX_MAP[element];
+    const lv = BASIC_CHARGE_LEVELS[b.power]!;
     b.vfx = this.vfx.spawn(spec.id, {
       position: b.pos,
       direction: b.dir,
       travelSpeed: BASIC_BOLT_SPEED,
       color: spec.color,
-      size: spec.size,
+      size: spec.size * lv.sizeMul,
       groundY: sampleIslandHeight(aimPoint.x, aimPoint.z),
     });
-    gameAudio.play('basicCast', handPos, 1, elementIndex(element));
+    gameAudio.play('basicCast', handPos, 1 + b.power * 0.25, elementIndex(element));
     return hand;
   }
 
@@ -216,7 +254,7 @@ export class BasicAttackSystem {
         if (!t.alive || t.id === b.casterId) continue;
         const sweep = sweepSegmentCapsule(
           b.pos, b.dir, stepDist, t.position,
-          t.radius + BASIC_HIT_EXTRA_RADIUS, t.height,
+          t.radius + BASIC_HIT_EXTRA_RADIUS + BASIC_CHARGE_LEVELS[b.power]!.hitExtra, t.height,
         );
         if (sweep.hit && sweep.along < bestDist) {
           bestDist = sweep.along;
@@ -257,15 +295,17 @@ export class BasicAttackSystem {
           else this.deactivateBolt(b, this.tmpHitPos, this.tmpHitNormal);
         } else {
           let broken = 0;
+          const lv = BASIC_CHARGE_LEVELS[b.power]!;
           if (isBuilding) {
-            broken = this.destruction.explode(this.tmpHitPos, BASIC_BUILD_RADIUS, 7.5, 0.32);
+            broken = this.destruction.explode(this.tmpHitPos, lv.buildRadius, lv.buildForce, 0.32);
           }
           if (isBuilding) {
             onHitFeedback({
               hitPos: this.tmpHitPos.clone(), damage: 0, isEnemy: false,
-              isBuilding: true, bricksBroken: broken, element: b.element,
+              isBuilding: true, bricksBroken: broken, element: b.element, power: b.power,
             });
           }
+          this.spawnChargedImpact(b, this.tmpHitPos);
           this.deactivateBolt(b, this.tmpHitPos, this.tmpHitNormal);
         }
         continue;
@@ -305,11 +345,12 @@ export class BasicAttackSystem {
     onDamage: (ev: DamageEvent) => void,
     onHitFeedback: (info: BasicAttackHitInfo) => void,
   ): void {
-    this.tmpKb.set(b.dir.x * 2.2, 0.8, b.dir.z * 2.2);
+    const lv = BASIC_CHARGE_LEVELS[b.power]!;
+    this.tmpKb.set(b.dir.x * lv.knockback, 0.8 + b.power * 0.6, b.dir.z * lv.knockback);
     onDamage({
       targetId: target.id,
       attackerId: b.casterId,
-      amount: BASIC_ATTACK_DAMAGE,
+      amount: lv.damage,
       kind: b.element,
       isBasic: true,
       hitPos: hitPos.clone(),
@@ -318,18 +359,30 @@ export class BasicAttackSystem {
     });
     onHitFeedback({
       hitPos: hitPos.clone(),
-      damage: BASIC_ATTACK_DAMAGE,
+      damage: lv.damage,
       isEnemy: true,
       isBuilding: false,
       bricksBroken: 0,
       element: b.element,
+      power: b.power,
     });
+    this.spawnChargedImpact(b, hitPos);
     this.deactivateBolt(b, hitPos, normal);
+  }
+
+  /** 蓄力法彈命中：元素爆發＋（2 段起）地面衝擊波，尺寸隨段數放大 */
+  private spawnChargedImpact(b: BoltSlot, hitPos: Vector3): void {
+    if (b.power <= 0) return;
+    const fx = CHARGED_IMPACT_VFX[b.element];
+    this.vfx.spawn(fx.id, { position: hitPos, color: fx.color, size: 0.55 + 0.4 * b.power });
+    if (b.power >= 2) {
+      this.vfx.spawn('presets/shockwave', { position: hitPos, color: fx.color, size: 0.6 + 0.45 * b.power });
+    }
   }
 
   private deactivateBolt(b: BoltSlot, hitPos?: Vector3, normal?: Vector3): void {
     b.active = false;
-    if (hitPos) gameAudio.play('basicImpact', hitPos, 1, elementIndex(b.element));
+    if (hitPos) gameAudio.play('basicImpact', hitPos, 1 + b.power * 0.35, elementIndex(b.element));
     if (b.vfx) {
       if (hitPos && b.vfx.hit) b.vfx.hit(hitPos, normal);
       else b.vfx.stop();

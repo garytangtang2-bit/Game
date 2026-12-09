@@ -655,7 +655,8 @@ export class Game {
     if (dmg < 40 && !weak) return;
     const now = this.time.realElapsed;
     if (now - this.lastHitStopAt < 0.2) return;
-    let sec = ev.isBasic ? 0.045
+    // 普攻：普通 45 ms；蓄力彈按傷害 60／80／100 ms
+    let sec = ev.isBasic ? (dmg >= 300 ? 0.1 : dmg >= 200 ? 0.08 : dmg >= 120 ? 0.06 : 0.045)
       : ev.kind === 'ultimate' ? 0.12
       : ev.kind === 'earth' || ev.kind === 'lightning' ? 0.09 : 0.07;
     if (weak) sec = Math.min(0.14, sec * 1.3);
@@ -810,7 +811,8 @@ export class Game {
       for (let i = 0; i < steps; i++) {
         this.camera.getLookDirection(this.tmpCamLook);
         // 蓄力期間允許以 40% 移速走動並允許飛行（不改動 PlayerController 檔案）
-        const charging = this.skills.isCharging;
+        // 技能蓄力 40%、普攻長按蓄力 60% 移速
+        const charging = this.skills.isCharging || this.skills.isBasicCharging;
         const savedRun = this.tuning.move.runSpeed;
         const savedDash = this.tuning.move.dashSpeed;
         if (charging) {

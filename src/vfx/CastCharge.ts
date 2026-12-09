@@ -84,6 +84,12 @@ export class CastCharge {
   };
 
   private kind: CastChargeKind = 'fire';
+  /** 普攻長按蓄力模式：手心光球隨段數變大、粒子吸入；冇地面法陣、唔壓暗世界 */
+  private basicHold = false;
+  /** 蓄力段數（0..3 連續值） */
+  private basicHoldLevel = 0;
+  /** 升段閃光（1 → 0，約 0.25 秒衰減） */
+  private basicHoldFlash = 0;
   private spec: CastChargeElementSpec = CAST_CHARGE_SPECS.fire;
   private duration = 0.4;
   private elapsed = 0;
@@ -295,6 +301,7 @@ export class CastCharge {
 
   /** 啟動指定法術的蓄力演出 */
   start(kind: CastChargeKind, durationSec: number, colorOverride?: string): void {
+    this.basicHold = false;
     this.kind = kind;
     this.spec = CAST_CHARGE_SPECS[kind];
     this.duration = Math.max(0.04, durationSec);
@@ -317,6 +324,32 @@ export class CastCharge {
     (this.releaseShockwave.material as ShaderMaterial).uniforms['uRadius']!.value = Math.max(2.6, this.spec.sigilRadius * 2.15);
     this.applyQuality(this.quality);
     this.evaluate();
+  }
+
+  /** 開始普攻長按蓄力演出（elementKind 決定粒子色系，primaryHex 為元素主色） */
+  startBasicHold(primaryHex: string, elementKind: CastChargeKind): void {
+    this.start('basic', 1e5, primaryHex);
+    this.basicHold = true;
+    this.basicHoldLevel = 0;
+    this.basicHoldFlash = 0;
+    this.u.uElement.value = CAST_CHARGE_SPECS[elementKind].index;
+    this.evaluate();
+  }
+
+  /** 更新蓄力段數（0..3 連續值，整數位係已達段數） */
+  setBasicHoldLevel(level: number): void {
+    if (this.basicHold) this.basicHoldLevel = Math.max(0, Math.min(3, level));
+  }
+
+  /** 升段瞬間閃一下 */
+  pulseBasicHold(): void {
+    if (this.basicHold) this.basicHoldFlash = 1;
+  }
+
+  /** 結束蓄力演出（放手出招或者被打斷），即時收起 */
+  endBasicHold(): void {
+    if (!this.basicHold) return;
+    this.reset();
   }
 
   /** 普攻專用：0.08 s 手心快速耀斑（僅 1 draw call，無地面法陣） */
@@ -369,6 +402,7 @@ export class CastCharge {
       return;
     }
     this.elapsed += dt;
+    if (this.basicHold) this.basicHoldFlash = Math.max(0, this.basicHoldFlash - dt * 4);
     if (this.kind === 'basic' && this.elapsed >= this.duration) {
       this.reset();
       return;
@@ -420,6 +454,10 @@ export class CastCharge {
     const shockMat = this.releaseShockwave.material as ShaderMaterial;
 
     this.hideAll();
+    if (this.kind === 'basic' && this.basicHold) {
+      this.evaluateBasicHold(visualTime, stopFade, coronaMat);
+      return;
+    }
     if (this.kind === 'basic') {
       const flashA = Math.sin(p * Math.PI) * stopFade;
       this.u.uAlpha.value = flashA;
@@ -486,6 +524,41 @@ export class CastCharge {
     this.worldResp.releaseFlash = releaseFlash;
   }
 
+  /**
+   * 普攻長按蓄力演出：
+   * - 第 0 段（未夠 1 段）：細光球；第 1 段起粒子吸入手心；第 2 段起加能量絲帶；
+   * - 光球半徑 0.06 → 0.17 m（光暈約 3.8–5.5 倍，最大約 0.9 m，唔會貼鏡變白霧）、點光 1.2 → 5.1；
+   * - 粒子／絲帶用持續增加嘅 uProgress 推動，按住幾耐都不停由外捲入手心；
+   * - 世界反應好輕：最多壓暗 0.12、鏡頭推近 0.18、FOV 收 2.5°，唔搶技能蓄力風頭。
+   */
+  private evaluateBasicHold(t: number, stopFade: number, coronaMat: ShaderMaterial): void {
+    const L = this.basicHoldLevel;
+    const k = L / 3;
+    const fl = this.basicHoldFlash;
+    const flicker = 0.88 + 0.12 * Math.sin(t * 27.0);
+    const alpha = Math.min(1, 0.45 + L * 0.25) * stopFade;
+    this.u.uProgress.value = 0.2 + t * 0.45;
+    this.u.uBeat.value = fl;
+    this.u.uCompress.value = 0;
+    this.u.uRelease.value = 0;
+    this.u.uReleaseAge.value = 0;
+    this.u.uAlpha.value = alpha;
+    this.u.uOrbRadius.value = 0.06 + 0.035 * L + 0.03 * fl;
+    this.u.uSuctionRadius.value = 0.7 + 0.25 * L;
+    coronaMat.uniforms['uAlpha']!.value = alpha * (0.55 + 0.15 * L);
+    coronaMat.uniforms['uFlashBoost']!.value = 0.08 * L + fl * 0.45;
+    this.focusOrb.visible = alpha > 0.005;
+    this.focusCorona.visible = alpha > 0.005;
+    this.inwardParticles.visible = alpha > 0.005 && L >= 0.6;
+    this.inwardRibbons.visible = alpha > 0.005 && L >= 2;
+    this.light.intensity = (1.2 + 1.3 * L + fl * 3.0) * flicker * stopFade;
+    this.worldResp.envDarkness = 0.04 * L * stopFade;
+    this.worldResp.cameraPushIn = 0.18 * k * stopFade;
+    this.worldResp.fovSqueezeDeg = 2.5 * k * stopFade;
+    this.worldResp.pulseTrauma = 0;
+    this.worldResp.releaseFlash = fl * 0.3;
+  }
+
   /** 取得本幀世界反應數值（環境變暗、鏡頭推近、FOV 收緊、脈衝震動） */
   getWorldResponse(): CastChargeWorldResponse {
     return this.worldResp;
@@ -548,6 +621,9 @@ export class CastCharge {
   /** 立即重置並隱藏全部圖層 */
   reset(): void {
     this.active = false;
+    this.basicHold = false;
+    this.basicHoldLevel = 0;
+    this.basicHoldFlash = 0;
     this.stopping = false;
     this.elapsed = 0;
     this.releaseAge = -1;

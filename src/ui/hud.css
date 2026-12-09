@@ -136,6 +136,23 @@
   pointer-events: none;
 }
 .hud-orb.cooling .hud-orb-icon { filter: grayscale(0.55) brightness(0.75); }
+/* 普攻長按蓄力：能量由 12 點鐘順時針填滿（--chg 0..1），外光隨蓄力增強，滿 3 段閃動 */
+.hud-orb.charging .hud-orb-ring {
+  transform: scale(calc(1 + var(--chg, 0) * 0.1));
+  border-color: color-mix(in srgb, var(--elem-col, #ff6a1a) 60%, #fff4dc);
+  box-shadow: 0 0 0 2px rgba(15, 14, 24, 0.85),
+    0 0 calc(14px + var(--chg, 0) * 26px) color-mix(in srgb, var(--elem-col, #ff6a1a) 85%, transparent);
+  transition: transform 0.08s ease-out;
+}
+.hud-orb.charging .hud-orb-sweep {
+  background: conic-gradient(color-mix(in srgb, var(--elem-col, #ff6a1a) 55%, transparent) calc(var(--chg, 0) * 360deg), transparent 0deg);
+  mix-blend-mode: screen;
+}
+.hud-orb.charging[data-chg-level="3"] .hud-orb-ring { animation: hud-basic-full 0.32s ease-in-out infinite alternate; }
+@keyframes hud-basic-full {
+  from { filter: brightness(1); }
+  to { filter: brightness(1.45); }
+}
 .hud-orb-cd {
   position: absolute;
   inset: 0;

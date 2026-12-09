@@ -1,6 +1,6 @@
 import { ELEMENT_META, ELEMENT_ORDER, type ElementId, type SkillsHudSnapshot } from '../skills/types';
 import { h } from './dom';
-import { BASIC_ATTACK_SVG, bossArmIconSvg, ELEMENT_SVG, hoodPortraitSvg, LOCK_SVG, mouseButtonSvg, ULT_SVG } from './hudIcons';
+import { BASIC_ATTACK_SVG, BASIC_CHARGED_SVG, bossArmIconSvg, ELEMENT_SVG, hoodPortraitSvg, LOCK_SVG, mouseButtonSvg, ULT_SVG } from './hudIcons';
 import type { ReadonlyUiState } from './UiState';
 
 export interface DuelHudState {
@@ -295,7 +295,21 @@ export class Hud {
     const curEnergy = uiState ? uiState.energy : sk.energy;
     const maxEnergy = uiState ? uiState.energyMax : sk.energyMax;
 
-    this.updateOrb(this.leftOrb, basicElem, 0, 1, `${ELEMENT_META[basicElem].name}・普攻`, false);
+    // 普攻長按蓄力：圖示換蓄力版、能量環跟段數填滿、滿 3 段閃動
+    const chg = uiState ? uiState.basicChargeLevel : -1;
+    const chgLevel = chg >= 0 ? Math.floor(chg) : 0;
+    const basicSub = chg >= 0
+      ? (chgLevel > 0 ? `蓄力 ${chgLevel} 段` : '蓄力中')
+      : `${ELEMENT_META[basicElem].name}・普攻`;
+    this.updateOrb(this.leftOrb, basicElem, 0, 1, basicSub, false, chg >= 0);
+    const lr = this.leftOrb.root;
+    lr.classList.toggle('charging', chg >= 0);
+    if (chg >= 0) {
+      lr.style.setProperty('--chg', (Math.min(3, chg) / 3).toFixed(3));
+      lr.dataset['chgLevel'] = String(chgLevel);
+    } else if (lr.dataset['chgLevel'] !== undefined) {
+      delete lr.dataset['chgLevel'];
+    }
     this.updateOrb(
       this.rightOrb,
       selElem,
@@ -365,12 +379,15 @@ export class Hud {
     cdMax: number,
     subText: string,
     lowEnergy: boolean,
+    charged = false,
   ): void {
     const m = ELEMENT_META[elem];
-    if (orb.root.dataset['elem'] !== elem) {
-      orb.root.dataset['elem'] = elem;
+    const iconKey = charged ? `${elem}:charged` : elem;
+    if (orb.root.dataset['elem'] !== iconKey) {
+      orb.root.dataset['elem'] = iconKey;
       orb.root.style.setProperty('--elem-col', m.color);
-      const iconMap = orb.root.classList.contains('left') ? BASIC_ATTACK_SVG : ELEMENT_SVG;
+      const isLeft = orb.root.classList.contains('left');
+      const iconMap = isLeft ? (charged ? BASIC_CHARGED_SVG : BASIC_ATTACK_SVG) : ELEMENT_SVG;
       orb.icon.innerHTML = iconMap[elem];
     }
     if (orb.subLabel.textContent !== subText) orb.subLabel.textContent = subText;

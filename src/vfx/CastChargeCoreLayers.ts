@@ -285,10 +285,11 @@ export function buildInwardParticlesMesh(u: SharedChargeUniforms, maxCount = 160
         vec3 viewVel = (modelViewMatrix * vec4(vel, 0.0)).xyz;
         vec2 head = normalize(viewVel.xy - mv.xy * (viewVel.z / min(mv.z, -0.05)) + vec2(1e-5, 0.0));
         vec2 side = vec2(-head.y, head.x);
-        float sz = (0.045 + aSeed.z * 0.075) * (0.75 + uProgress * 0.45);
+        // uProgress 可能 >1（普攻長按蓄力用持續增加嘅進度推動循環），尺寸同熱度只取 0..1
+        float sz = (0.045 + aSeed.z * 0.075) * (0.75 + min(uProgress, 1.0) * 0.45);
         float streak = 1.5 + q * 2.4 + uCompress * 1.2;
         mv.xy += (side * position.x * 0.65 + head * position.y * streak) * sz * length(modelViewMatrix[0].xyz);
-        vHot = pow(q, 2.2) * (0.5 + 0.5 * uProgress);
+        vHot = pow(q, 2.2) * (0.5 + 0.5 * min(uProgress, 1.0));
         vFade = smoothstep(0.02, 0.14, uProgress) * smoothstep(0.0, 0.14, q) * (1.0 - smoothstep(0.86, 1.0, q));
         gl_Position = projectionMatrix * mv;
       }

@@ -1,5 +1,5 @@
 import { Group, Vector3, type Camera, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'three';
-import { gameAudio } from '../audio';
+import { elementIndex, gameAudio } from '../audio';
 import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
 import { sampleIslandHeight } from '../arena/islandGeo';
 import type { SkillTuning } from '../arena/tuning';
@@ -35,6 +35,13 @@ import {
 } from './types';
 
 export type { CastChargeKind, CastPhase };
+
+/** 左鍵按住幾耐（秒）就由「普攻」轉入「蓄力」 */
+const BASIC_HOLD_START_SEC = 0.28;
+/** 入咗蓄力之後，第 1／2／3 段分別要再按住幾耐（秒）；即總按住約 0.6／1.1／1.7 秒 */
+const BASIC_CHARGE_LEVEL_SEC: readonly number[] = [0.32, 0.8, 1.4];
+/** 普攻蓄力期間移動速度倍率 */
+const BASIC_CHARGE_MOVE_MUL = 0.6;
 
 /** 施法階段回呼簽名（供角色動畫任務依 kind / phase / progress 擺動肢體） */
 export type CastPhaseListener = (kind: CastChargeKind, phase: CastPhase, progress: number) => void;
@@ -107,6 +114,19 @@ export class SkillManager {
   private readonly tmpTargetPos = new Vector3();
   private readonly castPhaseListeners = new Set<CastPhaseListener>();
   private activeCharge: ActiveCastCharge | null = null;
+  /** 普攻長按蓄力：左鍵連續按住秒數（真實時間） */
+  private basicHoldSec = 0;
+  /** 短按緩衝：未夠冷卻嘅短按保留 0.2 秒，避免快速連點食按 */
+  private basicPressQueued = 0;
+  /** 普攻蓄力中 */
+  private basicCharging = false;
+  /** 入咗蓄力之後經過秒數 */
+  private basicChargeSec = 0;
+  /** 已達蓄力段數（0..3）同連續值（畀光球同 HUD 用） */
+  private basicChargeLevel = 0;
+  private basicChargeLevelF = 0;
+  /** 蓄力開始時鎖定嘅元素（中途轉技能唔影響呢一發） */
+  private basicChargeElement: ElementId = 'fire';
 
   selectedSkillIndex = 0;
   energy: number;
@@ -176,9 +196,19 @@ export class SkillManager {
     return this.activeCharge !== null && this.activeCharge.phase === 'charge';
   }
 
-  /** 蓄力期間移動速度倍率（預設 0.40） */
+  /** 蓄力期間移動速度倍率（技能蓄力預設 0.40；普攻蓄力 0.60） */
   get chargeMoveSpeedMul(): number {
-    return this.chargeTuning.chargeMoveSpeedMul;
+    return this.activeCharge ? this.chargeTuning.chargeMoveSpeedMul : BASIC_CHARGE_MOVE_MUL;
+  }
+
+  /** 普攻長按蓄力中（供 Game.ts 減慢移動） */
+  get isBasicCharging(): boolean {
+    return this.basicCharging;
+  }
+
+  /** 普攻蓄力段數連續值（0..3；未蓄力時 -1），畀 HUD 同除錯用 */
+  get basicChargeProgress(): number {
+    return this.basicCharging ? this.basicChargeLevelF : -1;
   }
 
   /** 訂閱玩家施法階段事件（charge / release / recover），回傳取消訂閱函式 */
@@ -227,11 +257,27 @@ export class SkillManager {
       // 每幀取樣鏡頭螢幕中心 400 m 射線（無吸附）
       this.lastAim = this.samplePlayerAim(this.camera.camera);
 
-      // 左鍵按住連發普攻（每 0.22 秒一發，左右手交替；蓄力讀條期間不中斷大招前搖）
-      holdingBasic = !this.isCharging && (input.isDown('light') || input.consumePress('light', 0.12));
-      if (holdingBasic && this.basicAttack.canFire()) {
-        this.fireBasicNow(false);
+      // 左鍵：短按即刻出普攻（3 段連招）；按住超過 0.28 秒轉入蓄力，放手打出 1–3 段加強法彈
+      //（技能蓄力讀條期間唔接受普攻，唔會打斷大招前搖）
+      const lightDown = !this.isCharging && input.isDown('light');
+      if (input.consumePress('light', 0.12) && !this.isCharging) this.basicPressQueued = 0.2;
+      this.basicPressQueued = Math.max(0, this.basicPressQueued - realDt);
+      if (this.basicCharging) {
+        if (lightDown) this.stepBasicCharge(realDt);
+        else this.releaseBasicCharge();
+      } else {
+        if (this.basicPressQueued > 0 && this.basicAttack.canFire()) {
+          this.basicPressQueued = 0;
+          this.fireBasicNow(false);
+        }
+        if (lightDown) {
+          this.basicHoldSec += realDt;
+          if (this.basicHoldSec >= BASIC_HOLD_START_SEC) this.beginBasicCharge();
+        } else {
+          this.basicHoldSec = 0;
+        }
       }
+      holdingBasic = lightDown || this.basicCharging;
 
       // 右鍵施放所選技能
       if (input.consumePress('heavy', 0.16)) {
@@ -301,6 +347,83 @@ export class SkillManager {
     return this.lastAim;
   }
 
+  /** 入蓄力：雙手推掌動作播到出手前定住，手心光球開始聚能 */
+  private beginBasicCharge(): void {
+    this.basicCharging = true;
+    this.basicChargeSec = 0;
+    this.basicChargeLevel = 0;
+    this.basicChargeLevelF = 0;
+    this.basicPressQueued = 0;
+    this.basicChargeElement = this.selectedElement;
+    this.avatar.beginChargeHold('basic3', 0.45);
+    this.avatar.getCastOriginWorldPosition('basic3', this.tmpHandPos);
+    this.castCharge.setAnchors(this.player.position, this.tmpHandPos);
+    this.castCharge.startBasicHold(ELEMENT_META[this.basicChargeElement].color, this.basicChargeElement);
+  }
+
+  /** 蓄力中每幀：計段數、升段閃光＋手光＋輕震＋提示音、光球跟手、儲能音升調 */
+  private stepBasicCharge(realDt: number): void {
+    this.basicChargeSec += realDt;
+    const t = this.basicChargeSec;
+    let lvl = 0;
+    for (let i = 0; i < BASIC_CHARGE_LEVEL_SEC.length; i++) if (t >= BASIC_CHARGE_LEVEL_SEC[i]!) lvl = i + 1;
+    const el = this.basicChargeElement;
+    if (lvl > this.basicChargeLevel) {
+      this.basicChargeLevel = lvl;
+      this.castCharge.pulseBasicHold();
+      this.avatar.pulseHandGlow('left', 1.2 + 0.5 * lvl);
+      this.avatar.pulseHandGlow('right', 1.2 + 0.5 * lvl);
+      this.camera.addTrauma(0.04 + 0.03 * lvl);
+      gameAudio.play('basicCast', this.player.position, 0.5 + 0.2 * lvl, elementIndex(el));
+    }
+    // 連續值：已達段數＋往下一段嘅進度 × 0.6（光球逐漸變大，升段時再跳一下）
+    let frac = 0;
+    if (lvl < 3) {
+      const prev = lvl === 0 ? 0 : BASIC_CHARGE_LEVEL_SEC[lvl - 1]!;
+      const next = BASIC_CHARGE_LEVEL_SEC[lvl]!;
+      frac = Math.min(1, (t - prev) / Math.max(0.01, next - prev));
+    }
+    this.basicChargeLevelF = lvl + frac * 0.6;
+    this.castCharge.setBasicHoldLevel(this.basicChargeLevelF);
+    this.avatar.getCastOriginWorldPosition('basic3', this.tmpHandPos);
+    this.castCharge.setAnchors(this.player.position, this.tmpHandPos);
+    gameAudio.onCastPhase(elementIndex(el), 'charge', Math.max(0.01, Math.min(1, this.basicChargeLevelF / 3)));
+  }
+
+  /** 放手：夠 1 段就打出加強法彈（雙手推出、閃光、震鏡、釋放音）；未夠 1 段就收手 */
+  private releaseBasicCharge(): void {
+    const lvl = this.basicChargeLevel;
+    const el = this.basicChargeElement;
+    this.basicCharging = false;
+    this.basicHoldSec = 0;
+    this.basicChargeLevelF = 0;
+    this.castCharge.endBasicHold();
+    if (lvl <= 0) {
+      this.avatar.releaseChargeHold(1.0);
+      return;
+    }
+    this.lastAim = this.samplePlayerAim(this.camera.camera);
+    this.avatar.getCastOriginWorldPosition('basic3', this.tmpHandPos);
+    this.basicAttack.fire('player', this.tmpHandPos, this.lastAim.point, el, true, lvl);
+    this.avatar.releaseChargeHold(1.8);
+    this.avatar.pulseHandGlow('left', 1.6 + 0.5 * lvl);
+    this.avatar.pulseHandGlow('right', 1.6 + 0.5 * lvl);
+    this.castCharge.playBasicFlash(this.player.position, this.tmpHandPos, ELEMENT_META[el].color, 0.12 + 0.05 * lvl);
+    gameAudio.onCastPhase(elementIndex(el), 'release', 1);
+    this.camera.addTrauma(0.1 + 0.08 * lvl);
+    this.emitCastPhase('basic', 'release', 1);
+  }
+
+  /** 中斷普攻蓄力（放技能、大招、重置時），唔出招 */
+  private cancelBasicCharge(): void {
+    if (!this.basicCharging) return;
+    this.basicCharging = false;
+    this.basicHoldSec = 0;
+    this.basicChargeLevelF = 0;
+    this.castCharge.endBasicHold();
+    this.avatar.releaseChargeHold(1.0);
+  }
+
   /** 取得指定施法動作 ID 的實際發射點世界座標（供發射與 debugCastPoses 共用） */
   getCastOriginForKind(kind: CastKind, out: Vector3): Vector3 {
     return this.avatar.getCastOriginWorldPosition(kind, out);
@@ -352,6 +475,7 @@ export class SkillManager {
   }
 
   private beginCharge(kind: CastChargeKind, hand: HandSide, durationSec: number, debugPreview: boolean): void {
+    this.cancelBasicCharge();
     const aim = this.samplePlayerAim(this.camera.camera);
     this.lastAim = aim;
     const targetY = aim.hit ? aim.point.y : sampleIslandHeight(aim.point.x, aim.point.z);
@@ -733,6 +857,7 @@ export class SkillManager {
     uiState.setSelectedSkill(this.selectedSkillIndex);
     uiState.basicAttackFiring = this.basicAttack.isFiring;
     uiState.basicAttackSpread = this.basicAttack.crosshairSpread;
+    uiState.basicChargeLevel = this.basicChargeProgress;
     uiState.energy = this.energy;
     uiState.energyMax = this.tuning.energyMax;
     for (let i = 0; i < ELEMENT_ORDER.length; i++) {
@@ -770,6 +895,11 @@ export class SkillManager {
   reset(): void {
     this.castGen++;
     this.activeCharge = null;
+    this.basicCharging = false;
+    this.basicHoldSec = 0;
+    this.basicPressQueued = 0;
+    this.basicChargeLevel = 0;
+    this.basicChargeLevelF = 0;
     this.castCharge.reset();
     this.energy = this.tuning.energyMax;
     for (const el of ELEMENT_ORDER) this.cooldowns[el] = 0;

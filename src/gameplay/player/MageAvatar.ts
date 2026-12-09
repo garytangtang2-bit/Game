@@ -166,6 +166,21 @@ export class MageAvatar {
     return this.anim.cast(kind, targetReleaseSec, this.lastUpperOnlyMotion);
   }
 
+  /**
+   * 普攻長按蓄力：以 windupSec 慢慢播 kind 施法動作嘅起手，播到出手前一刻定住，
+   * 直到 releaseChargeHold() 先一口氣推出（出手幀、收招）。
+   */
+  beginChargeHold(kind: CastKind, windupSec: number): void {
+    if (!this.anim) return;
+    void this.anim.cast(kind, windupSec, this.lastUpperOnlyMotion);
+    this.anim.setCastHold(true);
+  }
+
+  /** 結束蓄力定格；resumeSpeedMul＞1 令放手嗰下推掌更爆 */
+  releaseChargeHold(resumeSpeedMul = 1.6): void {
+    this.anim?.setCastHold(false, resumeSpeedMul);
+  }
+
   /** 更新左右手裝備元素對應的魔光與符文環顏色 */
   setHandElementColors(leftHex: string, rightHex: string): void {
     this.castVfx.setColors(leftHex, rightHex);

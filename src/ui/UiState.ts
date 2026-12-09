@@ -59,6 +59,8 @@ export interface ReadonlyUiState {
   readonly basicAttackFiring: boolean;
   /** 普攻準星擴散權重（0..1，每次出手升至 1 並於 0.2 秒內衰減歸零） */
   readonly basicAttackSpread: number;
+  /** 普攻長按蓄力段數連續值（0..3；未蓄力 -1） */
+  readonly basicChargeLevel: number;
   readonly skills: readonly UiSkillSlotState[];
   readonly energy: number;
   readonly energyMax: number;
@@ -121,6 +123,7 @@ export class UiState implements ReadonlyUiState {
   basicAttackElement: ElementId = 'fire';
   basicAttackFiring = false;
   basicAttackSpread = 0;
+  basicChargeLevel = -1;
   energy = 100;
   energyMax = 100;
   ultCharge = 0;
