@@ -114,13 +114,14 @@ export interface BossEvents {
 /** 巨型石魔像數值規格 */
 export const BOSS_CONST = {
   name: '古岩守衛',
-  maxHp: 3000,
+  // 見工 demo（Gary 2026-12-09）：3000 一放大招就死，show 唔到嘢；加到 15000，要幾次大招加連招先打得低
+  maxHp: 15000,
   /** 三階段：100–66% 第一階段；66% 覺醒（加速 12%、出招間隔 ×0.8）；33% 狂怒（加速 25%、間隔 ×0.55、同招冷卻縮短） */
   phase2Ratio: 0.66,
   enrageRatio: 0.33,
   phase2SpeedMul: 1.12,
   enrageSpeedMul: 1.25,
-  armMaxHp: 650,
+  armMaxHp: 2000,
   weakPointMultiplier: 2.0,
   /** 企直高度約 15.0 m（主角 1.8 m 的 8.3 倍） */
   height: 15.0,
@@ -131,9 +132,11 @@ export const BOSS_CONST = {
   turnSpeed: 1.15,
   turnAccel: 3.2,
   /** 同一招式最短冷卻間隔 6 秒 */
-  sameSkillCooldown: 6.0,
+  // demo 要睇清楚技能：同招冷卻 6 → 10 秒
+  sameSkillCooldown: 10.0,
   /** 招式間最短停頓（秒） */
-  globalAttackGap: 1.35,
+  // 招式間停頓 1.35 → 2.6 秒（Gary：對方攻擊太密，令人睇唔到 demo）
+  globalAttackGap: 2.6,
   /** 開局破土升起時長（秒） */
   riseDuration: 2.6,
   /** 招式時長、預警與判定常數 */
