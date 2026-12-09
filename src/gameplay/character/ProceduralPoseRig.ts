@@ -1,5 +1,15 @@
-import type { Object3D } from 'three';
+import { type Object3D, Quaternion, Vector3 } from 'three';
 import { onCastPhase, type CastChargeKind, type CastPhase } from '../../skills/SkillManager';
+
+/**
+ * 待機手臂向內收（弧度）：KayKit 待機動作上臂只向下斜約 24°、前臂 53°，手臂拉長後由後面睇手肘向外撐似稻草人。
+ * 以角色前方為軸將上臂向身體收，施法／加速飛行時淡出
+ */
+const ARM_RELAX_RAD = 0.62;
+const tmpQ = new Quaternion();
+const tmpParentQ = new Quaternion();
+const tmpAxis = new Vector3();
+const tmpFwd = new Vector3();
 
 interface SpringVal {
   value: number;
@@ -50,6 +60,9 @@ export class ProceduralPoseRig {
   private readonly bankSpring: SpringVal = { value: 0, vel: 0 };
   private readonly boostSpring: SpringVal = { value: 0, vel: 0 };
   private readonly hoverSpring: SpringVal = { value: 0, vel: 0 };
+  /** 手臂內收權重（1＝完全內收，施法／加速時收返 0） */
+  private readonly armRelaxSpring: SpringVal = { value: 1, vel: 0 };
+  private model: Object3D | null = null;
   private readonly landSpring: SpringVal = { value: 0, vel: 0 };
   private landImpulseTimer = 0;
   /** T13b 受擊後仰／側閃彈簧（正值＝向後仰／向右側） */
@@ -73,6 +86,7 @@ export class ProceduralPoseRig {
   }
 
   bind(model: Object3D): void {
+    this.model = model;
     this.spine = model.getObjectByName('spine') ?? null;
     this.chest = model.getObjectByName('chest') ?? null;
     this.upperArmL = model.getObjectByName('upperarml') ?? null;
@@ -143,7 +157,13 @@ export class ProceduralPoseRig {
     this.castReleaseFlash = Math.max(0, this.castReleaseFlash - dt * 4.5);
     if (this.castPhase === 'recover' && this.castProgress >= 0.99) this.castPhase = 'none';
 
+    // 專屬施法動畫由 rest pose 計，唔需要內收；通用施法、加速飛行時手臂要展開
+    const relaxTarget = inp.isDedicatedCastActive
+      ? 0
+      : Math.max(0, (inp.isFlying ? 0.5 : 1) - this.castWeight * 1.6 - Math.max(0, this.boostSpring.value));
+    stepSpring(this.armRelaxSpring, relaxTarget, 60, 15, dt);
     this.applyBoneOffsets(inp.isFlying, inp.phase, Boolean(inp.isDedicatedCastActive));
+    this.applyArmRelax();
   }
 
   private applyBoneOffsets(isFlying: boolean, phase: number, suppressGenericCast: boolean): void {
@@ -192,6 +212,22 @@ export class ProceduralPoseRig {
     if (this.upperLegR) this.upperLegR.rotation.x += thighLift - Math.sin(phase) * 0.05 * hover;
     if (this.lowerLegL) this.lowerLegL.rotation.x += kneeBend;
     if (this.lowerLegR) this.lowerLegR.rotation.x += kneeBend;
+  }
+
+  /** 以角色前方（世界）為軸，喺上臂父骨空間將上臂向身體旋轉 */
+  private applyArmRelax(): void {
+    const w = Math.max(0, Math.min(1, this.armRelaxSpring.value));
+    if (w < 0.001 || !this.model) return;
+    this.model.getWorldQuaternion(tmpQ);
+    tmpFwd.set(0, 0, 1).applyQuaternion(tmpQ);
+    const arms: [Object3D | null, number][] = [[this.upperArmL, -1], [this.upperArmR, 1]];
+    for (const [arm, sign] of arms) {
+      if (!arm || !arm.parent) continue;
+      arm.parent.getWorldQuaternion(tmpParentQ);
+      tmpAxis.copy(tmpFwd).applyQuaternion(tmpParentQ.invert()).normalize();
+      tmpQ.setFromAxisAngle(tmpAxis, sign * ARM_RELAX_RAD * w);
+      arm.quaternion.premultiply(tmpQ);
+    }
   }
 
   reset(): void {

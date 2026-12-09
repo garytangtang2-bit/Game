@@ -34,7 +34,7 @@ const SHIN_LEN = 1.2;
 /** 上臂、前臂累積長度倍數同粗幼 */
 const UPPER_ARM_LEN = 1.6;
 const FOREARM_LEN = 1.5;
-const ARM_GIRTH = 0.88;
+const ARM_GIRTH = 0.74;
 /** KayKit 手套好大，手臂拉長之後更顯眼，手掌縮細 */
 const HAND_SCALE = 0.78;
 const LEG_GIRTH = 0.96;
@@ -124,7 +124,7 @@ export function applyHeroProportions(
     spine.position.y += 0.06;
   }
   if (chest) {
-    chest.scale.set(1.14, 1.10 * TORSO_Y, 1.04);
+    chest.scale.set(1.04, 1.10 * TORSO_Y, 1.04);
     chest.position.y += 0.07;
   }
   if (neck) {
