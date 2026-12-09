@@ -56,6 +56,7 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 ## 驗收程序（備忘）
 - 試做版：`E:/CV/展示/Game-stage`（port 4175）：`rm -rf "$S/src"; cp -r src "$S/src"; cd "$S" && npx vite build`。
 - 試玩版：`E:/CV/展示/Game-play`（port 4173）：`rm -rf "$P/src"; git archive HEAD | tar -x -C "$P"; cd "$P" && npx vite build`。
+- 公開試玩網址（Gary 2026-12-09 批准）：https://garytangtang2-bit.github.io/Game/ ，由 `gh-pages` 分支提供（只放建置結果，主分支照舊唔 commit dist）。每次更新試玩版之後同步：將 `Game-play/dist` 抄去 scratchpad 新資料夾、加 `.nojekyll`、`git init -b gh-pages`、commit、`git push -f origin gh-pages`。只放驗收過嘅版本。
 - 瀏覽器：`http://localhost:4175/?debug&q=medium` → 輪詢 `window.__game.warmupDone === true`（有 cache 約 7 秒）→ 撳開始 (400,457)；模擬第一次開網頁加 `&coldcache` → `window.__game`；`g.opponent.aiEnabled=false`；量待機要等 ≥ 2.8 秒。
 - 截圖存 `assets-src/dev/screens/<日期>_<任務>/`。
 
