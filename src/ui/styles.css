@@ -86,7 +86,10 @@ html, body {
   inset: 0;
   display: grid;
   place-items: center;
-  background: radial-gradient(ellipse at 50% 42%, rgba(88, 36, 128, 0.22) 0%, rgba(28, 12, 46, 0.62) 60%, rgba(12, 7, 22, 0.86) 100%);
+  /* 只喺字後面壓暗、四邊輕微暗角，場景細節要睇得清（以前邊位暗到 0.86，成個場景似隔咗層紗） */
+  background:
+    radial-gradient(ellipse 46% 38% at 50% 50%, rgba(18, 8, 32, 0.55) 0%, rgba(18, 8, 32, 0.28) 55%, rgba(18, 8, 32, 0) 100%),
+    radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0) 60%, rgba(10, 6, 20, 0.38) 100%);
   transition: opacity 0.9s var(--ease-in-out);
 }
 .title-screen.hidden { opacity: 0; pointer-events: none; }

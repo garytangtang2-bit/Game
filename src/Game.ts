@@ -1028,13 +1028,45 @@ export class Game {
     this.screenFlashEl.style.opacity = this.screenFlashAlpha.toFixed(3);
   }
 
-  /** 標題畫面：高空緩緩環繞浮空島，望向島中央與夕陽雲海 */
+  /**
+   * 標題畫面：每 TITLE_SHOT_SEC 秒切一個近鏡（主角環繞 → 北城牆推軌 → 西南塔環繞 → 石魔像仰視 → 浮空島全景），
+   * 鏡頭喺鏡內慢慢移動。以前得一個 68 m 外高空環繞鏡，乜都好細，第一眼睇唔到細節（Gary 2026-12-09）
+   */
   private updateTitleCamera(dt: number): void {
-    this.titleAngle += dt * 0.08;
-    const r = 68;
+    this.titleAngle += dt;
+    const SHOT_SEC = 7;
+    const shot = Math.floor(this.titleAngle / SHOT_SEC) % 5;
+    const k = (this.titleAngle % SHOT_SEC) / SHOT_SEC; // 鏡內進度 0..1
+    const e = k * k * (3 - 2 * k);
     const cam = this.camera.camera;
-    cam.position.set(Math.sin(this.titleAngle) * r, 24 + Math.sin(this.titleAngle * 1.5) * 3, Math.cos(this.titleAngle) * r);
-    cam.lookAt(0, 2, 0);
+    const p = this.player.position;
+    const b = this.bossStartPos;
+    if (shot === 0) {
+      // 主角：低角度慢慢繞到正面，望胸口
+      const a = 2.2 + e * 1.3;
+      cam.position.set(p.x + Math.sin(a) * 4.6, p.y + 1.1, p.z + Math.cos(a) * 4.6);
+      // 望主角側邊 1.7 m，令主角企喺畫面左三分一，唔俾中間標題字遮住
+      cam.lookAt(p.x - Math.cos(a) * 1.7, p.y + 1.15, p.z + Math.sin(a) * 1.7);
+    } else if (shot === 1) {
+      // 北城牆同主鐘樓：貼地推軌
+      cam.position.set(-16 + e * 12, 3.2 + e * 0.8, -11 - e * 2);
+      cam.lookAt(8, 6, -24);
+    } else if (shot === 2) {
+      // 西南圓塔：環繞仰望
+      const a = 0.3 + e * 0.9;
+      cam.position.set(-18.5 + Math.sin(a) * 15, 4.5 + e * 3, 19 + Math.cos(a) * 15);
+      cam.lookAt(-18.5, 8, 19);
+    } else if (shot === 3) {
+      // 古岩守衛：正面低角度仰視，慢慢推近
+      const d = 20 - e * 5;
+      cam.position.set(b.x + 3 - e * 6, b.y + 2.2, b.z + d);
+      cam.lookAt(b.x + 7.5, b.y + 7, b.z); // 石魔像偏左，避開中間標題
+    } else {
+      // 浮空島全景（比以前近：48 m）
+      const a = 0.6 + e * 0.7;
+      cam.position.set(Math.sin(a) * 48, 17 + e * 3, Math.cos(a) * 48);
+      cam.lookAt(0, 3, 0);
+    }
   }
 
   private updateDebugStats(realDt: number): void {
