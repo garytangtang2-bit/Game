@@ -36,7 +36,9 @@ export class BossHitReaction {
 
   /** 命中時呼叫：bossPos＝Boss 腳底世界座標，hitPos＝命中點世界座標 */
   onHit(rig: BossRig, bossPos: Vector3, hitPos: Vector3, damage: number, weakPoint: boolean): void {
-    const amt = MathUtils.clamp(damage / 180, 0.22, 1) * (weakPoint ? 1.3 : 1);
+    // V2（面試官評審：Boss 受擊冇反應）：技能級重擊（≥ 600）再加一級，最多 1.7 倍後仰
+    const heavyMul = damage >= 600 ? MathUtils.clamp(damage / 600, 1, 1.7) : 1;
+    const amt = MathUtils.clamp(damage / 180, 0.22, 1) * (weakPoint ? 1.3 : 1) * heavyMul;
 
     // 推開方向：由命中點指向 Boss 中軸（水平），轉去 Boss 本地空間
     this.tmpDir.set(bossPos.x - hitPos.x, 0, bossPos.z - hitPos.z);
@@ -46,7 +48,7 @@ export class BossHitReaction {
     this.tmpDir.applyQuaternion(this.tmpQ);
 
     // 本地 +z＝向後（同弱點後退半步一致）；即時位移 + 少少速度，上限防止連擊疊到反轉
-    this.pitch = MathUtils.clamp(this.pitch + this.tmpDir.z * 0.11 * amt, -0.16, 0.2);
+    this.pitch = MathUtils.clamp(this.pitch + this.tmpDir.z * 0.11 * amt, -0.22, 0.26);
     this.pitchVel += this.tmpDir.z * 0.9 * amt;
     this.roll = MathUtils.clamp(this.roll - this.tmpDir.x * 0.09 * amt, -0.15, 0.15);
     this.rollVel -= this.tmpDir.x * 0.7 * amt;

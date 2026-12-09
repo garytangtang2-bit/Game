@@ -470,11 +470,14 @@ export class StoneGolemBoss implements BossEvents {
     this.elementStatus.onHit(kind, hitPos, this.root, finalDamage);
     // 命中停頓期間 update 唔行，閃光要喺命中嗰格直接寫入 uniform，定格嗰幾幀先睇到閃
     // 持續技能每跳（< 40）只輕輕閃：以前每 0.15 秒一跳都閃 0.3，旋風期間成隻 Boss 一直白晒
-    this.hitFlashPeak = finalDamage < 40 ? 0.12 : MathUtils.clamp(0.22 + finalDamage / 420, 0.3, 0.65);
+    // V2：技能級重擊（≥ 600）全身閃白更亮（0.9），命中嗰下一眼睇到
+    this.hitFlashPeak = finalDamage < 40 ? 0.12
+      : finalDamage >= 600 ? 0.9 : MathUtils.clamp(0.22 + finalDamage / 420, 0.3, 0.65);
     this.materials.uniforms.uHitFlash.value = this.hitFlashPeak;
     if (isWeakPoint) this.materials.uniforms.uWeakPointFlash.value = 1;
     const heavy = finalDamage >= 150 || isWeakPoint;
-    this.effects.spawnPebbles(hitPos, heavy ? 9 : 4, heavy ? 5.5 : 3.6, heavy ? 1.1 : 0.75);
+    const crushing = finalDamage >= 600;
+    this.effects.spawnPebbles(hitPos, crushing ? 16 : heavy ? 9 : 4, crushing ? 7.0 : heavy ? 5.5 : 3.6, heavy ? 1.1 : 0.75);
     if (heavy) {
       this.effects.spawnDustRing(hitPos, 5, 0.4, 2.4, 0.8);
       this.debris.spawnBurst(hitPos, 2, 5.0, 0.5, 0.9);
