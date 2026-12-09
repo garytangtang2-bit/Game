@@ -1,4 +1,5 @@
 import { Group, Vector3 } from 'three';
+import { gameAudio } from '../audio';
 import { COMBAT_CONST, type FighterId, type SkillHazard } from '../gameplay/combat/types';
 import { CollisionGroups, Group as PhysicsGroup } from '../physics/Groups';
 import type { VfxHandle } from '../vfx/types';
@@ -110,6 +111,7 @@ export class GlacierSpikeSkill implements SkillEffect {
       size: 0.95,
       isOpponent: ctx.casterId === 'opponent',
     });
+    gameAudio.play('iceCast', sp.pos, 1, shotIndex);
   }
 
   private updateSpears(dt: number): void {
@@ -214,6 +216,7 @@ export class GlacierSpikeSkill implements SkillEffect {
     });
 
     const broken = ctx.destruction.explode(hitPos, 2.2, 10.5, 0.36);
+    gameAudio.play('iceShatter', hitPos, Math.min(1, 0.4 + broken / 15));
     if (isBuilding || broken > 0) ctx.onWorldHit?.(hitPos, true);
     if (broken > 0) ctx.onImpact(broken, Math.min(0.42, 0.16 + broken * 0.014), 0.24);
 

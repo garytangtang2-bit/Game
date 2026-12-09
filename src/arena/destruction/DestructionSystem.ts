@@ -3,6 +3,7 @@ import {
   type Camera, Color, Group, HalfFloatType, InstancedMesh, Matrix4, type Object3D, Quaternion,
   type Scene, Vector3, type BufferGeometry, type WebGLRenderer, WebGLRenderTarget,
 } from 'three';
+import { gameAudio } from '../../audio';
 import { ObjectPool } from '../../core/ObjectPool';
 import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
@@ -131,6 +132,8 @@ export class DestructionSystem {
   private readonly tmpMat = new Matrix4();
   private readonly tmpChunkMat = new Matrix4();
   private readonly tmpPos = new Vector3();
+  /** 碎片撞擊音效位置（獨立暫存，避免同 tmpPos 互相覆寫） */
+  private readonly tmpSfxPos = new Vector3();
   private readonly tmpQuat = new Quaternion();
   private readonly tmpScale = new Vector3();
   private readonly tmpVec = new Vector3();
@@ -486,6 +489,7 @@ export class DestructionSystem {
 
     if (broken > 0) {
       this.particles.spawnExplosionDust(center.x, center.y, center.z, radius, Math.min(1.5, 0.7 + broken * 0.015));
+      gameAudio.play('buildingBreak', center, Math.min(1, broken / 25));
       this.afterDamage(affectedBuildings, minDamagedLayer, center);
     }
     this.triggerTerrainFromExplode(center, radius, force);
@@ -876,6 +880,7 @@ export class DestructionSystem {
     const cv = chunk.body.linvel();
     this.tmpPos.set(ct.x, ct.y, ct.z);
     this.tmpQuat.set(cr.x, cr.y, cr.z, cr.w);
+    gameAudio.play('collapseCrash', this.tmpPos);
     this.physics.world.removeRigidBody(chunk.body);
 
     const isLow = this.quality === 'low';
@@ -1157,11 +1162,13 @@ export class DestructionSystem {
         this.recycleDebrisAt(i, br, rec);
         this.shardPool.spawnStoneShatter(t.x, t.y, t.z, s.yaw, s.sx, s.sy, s.sz, s.color, this.tmpVec, 'chunk', isLow ? 2 : 3);
         this.particles.spawnImpactPuff(t.x, t.y, t.z, 0.85, s.color);
+        this.playDebrisSfx(t.x, t.y, t.z, 0.9);
         continue;
       }
       if (!rec.landedPuffDone && rec.age > 0.12 && rec.prevVy < -2.3 && deltaVy > 2.2) {
         rec.landedPuffDone = true;
         this.particles.spawnImpactPuff(t.x, t.y, t.z, 0.65, br.spec.color);
+        this.playDebrisSfx(t.x, t.y, t.z, 0.55);
       }
       rec.prevVy = vel.y;
 
@@ -1189,11 +1196,19 @@ export class DestructionSystem {
     }
 
     // 3) 更新預切割碎片與建築細節部件（尖頂墜地碎裂）
-    this.shardPool.update(dt, fadeDelay, (x, y, z, sc) => this.particles.spawnImpactPuff(x, y, z, sc));
+    this.shardPool.update(dt, fadeDelay, (x, y, z, sc) => {
+      this.particles.spawnImpactPuff(x, y, z, sc);
+      this.playDebrisSfx(x, y, z, 0.35 + sc * 0.3);
+    });
     this.archParts.update(dt, fadeDelay, isLow, this.onCollapse);
 
     for (const m of this.dirtyMeshes) m.instanceMatrix.needsUpdate = true;
     this.dirtyMeshes.clear();
+  }
+
+  /** 碎片落地敲擊聲（GameAudio 內限流：每 50 ms 最多一個） */
+  private playDebrisSfx(x: number, y: number, z: number, amp: number): void {
+    gameAudio.play('debrisImpact', this.tmpSfxPos.set(x, y, z), amp);
   }
 
   private recycleDebrisAt(activeIdx: number, br: BrickRuntime, rec: DebrisRecord): void {

@@ -77,7 +77,7 @@
 
 | 檔案 | 說明 |
 |---|---|
-| `AqueductWaterShader.ts` | 石拱水道橋面流水著色器（與瀑布水簾共用 3 階 Cel 水色：亮白泡沫 / 淡藍水體 / 淡紫影）： UV.x 沿水道前進方向（0 = 島側源頭，1 = 斷口／出水口）、UV.y 橫跨水道寬度。 |
+| `AqueductWaterShader.ts` | 石拱水道橋面流水著色器（與瀑布水簾同一套 Cel 水色寫法，參考 WaterfallCurtainShader 嘅條紋 + styleStep）： - uv.x = 沿水道前進距離（米，0 = 島側源頭）；uv.y = 橫跨水道 0..1（1 = 側槽溢流嗰邊） - aChan.x = 距斷口出水口（米）；aChan. |
 | `ArenaSetpieces.ts` | T10c 場景佈置總管：整合多拱石橋／水道、彎曲水簾瀑布群與環島淡霧。 - 自動隱藏 DistantIslands 舊版平面瀑布（distantWaterfalls），避免重疊並節省 1 Draw Call； - 提供開局 prewarm() 預熱全部著色器與實例緩衝（跟隨 DestructionSystem 做法）。 |
 | `BridgeAssembler.ts` | 參考 assets-src/vfx-ref/objects/building/stone-arch.js 的 assembleObject + createGeometryTools： - 以多部件（倒角石塊、擠出楔石拱圈、曲線石肋、稜角碎石）精細拼砌石拱橋與水道 - 每件零件寫入獨立確定性色調 tone 到頂點色，並 |
 | `BridgeConfig.ts` | 主島懸崖起點方位角（rad） |
@@ -116,6 +116,44 @@
 | `TerrainField.ts` | 變形網格解析度：224×224 涵蓋 80×80 m，每格約 0.357 m |
 | `TiledTerrainCollider.ts` | 主島頂面分塊碰撞網格：8×8 塊覆蓋 [-42, +42] m（每塊 10.5 m，14×14 格 = 0.75 m 精度） |
 | `types.ts` | 地形變形印記種類：隕石坑、焦灼淺坑、旋風溝槽、熔脈地裂 |
+
+## `src/audio/`
+
+| 檔案 | 說明 |
+|---|---|
+| `AudioBuffers.ts` | 開局（第一次撳「開始遊戲」解鎖音訊時）一次過預生成全部噪聲 buffer、殘響 impulse 同失真曲線， 之後每次播放只係重用，絕不即場生成（避免 Boss 首次出招卡頓）。 |
+| `AudioDebug.ts` | 音訊除錯報告：window.__game.debugAudio() 回傳 AudioContext 狀態、聲道數、峰值電平與限流統計。 |
+| `AudioEngine.ts` | 音訊引擎：AudioContext、SFX／音樂／殘響送出匯流排、主音量 → DynamicsCompressor 限幅 → Analyser 峰值量度，聽者跟鏡頭。 |
+| `AudioHooks.ts` | 經現有事件接駁音效：玩家施法階段（蓄力／釋放）、地形變形印記、全部按鈕 hover／click。 |
+| `FlightWind.ts` | 飛行風聲（常駐循環，開局建立一次，唔佔聲音池）： - 粉紅噪 → 帶通（中心頻率隨速度 350 → 1500 Hz）＝ 主風壓； - 白噪 → 高 Q 帶通口哨（隨速度升高）＝ 高速尖嘯； - 啡噪 → 低通 = 低頻風壓轟； 三層經慢速 LFO 調幅模擬陣風，總音量 = 速度歸一化平方（越快越大聲）。 |
+| `GameAudio.ts` | 全遊戲音訊入口（模組單例 gameAudio）：play／startLoop／moveLoop／stopLoop、限流、距離剔除、每幀節點建立額度。 |
+| `index.ts` | 程序化音效同背景音樂（全部 Web Audio 即時合成，冇任何音效檔）。 遊戲各系統只需 `import { gameAudio } from '../audio'` 再喺出招／命中位置呼叫 play / startLoop。 |
+| `Music.ts` | 程序化夕陽史詩背景音樂：常駐 drone、D 小調和弦 pad、慢鼓、五聲音階笛聲；對戰中淡入戰鬥節奏層。 |
+| `MusicBase.ts` | 背景音樂樂器共用底層：振盪器、噪聲音源、包絡同自動清理。 每個音符建立少量節點，最後一個音源 ended 時全部 disconnect，冇洩漏； 只喺排程音符時建立（每 0.39 秒最多幾個），唔會每幀 new 物件。 |
+| `MusicDrums.ts` | 背景音樂鼓組：太鼓（慢鼓地基）、高音鼓、沙鈴（戰鬥節奏） |
+| `MusicVoices.ts` | 背景音樂旋律樂器：和弦 pad、低音、戰鬥頑固低音、笛聲 |
+| `PlayerAudioTracker.ts` | 玩家音效狀態追蹤：施法儲能循環音、飛行風聲、起飛／降落、衝刺風切。 |
+| `SfxQueue.ts` | 一次性音效順延佇列：每幀 Web Audio 節點建立額度用完就排到下一幀，避免大爆炸同一幀卡頓。 |
+| `SfxRegistry.ts` | 全部音效登記表（玩家技能、施法、Boss、世界、UI）。 玩家同 Boss 各自一套配方，冇任何音效 id 兩邊共用。 |
+| `SynthKit.ts` | 合成積木（組合音色）：轟、濾波噪聲爆發、滑音、碎粒、鐘聲；輸出預設接 v.input。 |
+| `SynthKitBase.ts` | 合成積木底層：增益、濾波、失真、振盪器、噪聲、LFO、打擊／漸強包絡、滑音、串接。 |
+| `types.ts` | 程序化音效系統共用型別： - VoiceSlot：聲音池中一個「聲道槽」，開局一次過建立 input → panner → SFX 匯流排＋殘響送出， 每次播放只係將臨時節點（振盪器、噪聲、濾波）接入 input，播完全部 disconnect； - SfxRecipe：音色配方（純函數，喺指定時間排程節點，回傳總長度 |
+| `VoicePool.ts` | 聲音池：32 個預建槽位（最多 24 個可聽見）、HRTF 3D 定位、殘響送出、播完 disconnect、超額淡出最舊。 |
+
+## `src/audio/recipes/`
+
+| 檔案 | 說明 |
+|---|---|
+| `BossAttackSfx.ts` | 古岩守衛四招音色（全部同玩家技能分開，唔共用任何配方）。 共通語彙：岩石研磨（啡噪窄帶＋鋸齒波顆粒調幅）、低沉呻吟（38–62 Hz 鋸齒）、熔岩嘶聲。 |
+| `BossBodySfx.ts` | 古岩守衛身體音色：核心光束蓄力／持續、腳步重擊、受擊石裂、斷臂、狂暴咆哮。 |
+| `BossFateSfx.ts` | 古岩守衛命運音色：破土登場地鳴、死亡崩塌（三下大轟＋石塊滾落＋符文熄滅）。 |
+| `CastSfx.ts` | 玩家施法音色：元素儲能循環音（跟蓄力進度升調）、釋放 whoomp、普攻魔法彈與命中、能量不足提示。 |
+| `common.ts` | 音效配方共用工具：元素索引、定義工廠、淡入、兩段掃頻、調幅級、失真輸出級、隨機音高。 |
+| `PlayerFireIceSfx.ts` | 玩家火／冰音色：火龍捲循環（轟鳴＋呼嘯＋噼啪）、火爆、冰矢射出、冰晶碎裂 shimmer。 |
+| `PlayerSkySfx.ts` | 玩家隕石／大招音色：隕石下落呼嘯與撞地、大招蓄力 D 大三和弦 pad、光柱轟鳴、連爆、終結大爆。 |
+| `PlayerStormSfx.ts` | 玩家雷／風音色：雷矢電流嗡嗡、落雷滾雷、風刃帶通掃頻、旋風循環、風刃連擊。 |
+| `UiSfx.ts` | UI 音色：按鈕 hover、click、勝利 jingle（銅管琶音＋D 大和弦）、敗北 jingle（下行旋律＋D 小和弦）。 |
+| `WorldSfx.ts` | 世界音色：玩家受擊／倒下、建築破壞、碎片落地（限流 50 ms）、整段倒塌、地形打窿、起飛、降落、衝刺。 |
 
 ## `src/core/`
 
@@ -261,7 +299,7 @@
 | `BasicAttackSystem.ts` | 普攻數值常數 |
 | `CastJuice.ts` | 技能共用打擊感控制器： - 出招瞬間 60–80 ms 停頓（hit-stop） - 鏡頭震動（整合現有 trauma 系統） - 強光閃：短暫拉高 Bloom 強度後指數衰減 - 大型命中時 0.25 秒慢動作（受 tuning.slowMoEnabled 控制，不覆蓋除錯手動時間倍率） |
 | `ChargeTuning.ts` | 玩家法術蓄力與前搖調參（來源：src/data/skillCharge.json，可於 lil-gui「技能與打擊感」即時修改） |
-| `FireTornadoSkill.ts` | 火元素技能：火龍捲（00GameDevs） - 飛行段：presets/fire-vortex 沿準星射線以 28 m/s 推進； - 命中段：停止火龍捲並於落點生成 presets/fire-explosion ＋ presets/billowing-airburst， 保留原 explode(medium)、swi |
+| `FireTornadoSkill.ts` | 火龍捲循環音效 token（0 = 冇） |
 | `GlacierSpikeSkill.ts` | 冰元素技能：冰川突刺（00GameDevs） - 連射 3 發 presets/ice-shard（56 m/s、最遠 400 m）； - 命中時呼叫冰矢 hit()，並沿表面法線生成 standalone/ice-pillar-skill ＋ presets/ice-shatter， 保留原建築破壞、冰傷害與緩速邏輯 |
 | `HandLightningArcs.ts` | 掛載於主角座標空間的 3D 體積紫色閃電帶（單一 Mesh = 1 draw call，零每幀 GC）： - 長度 2.2–4.0 m、4 主弧＋多級分支，粗度由手心漸細至電尖，additive HDR 觸發 Bloom - 每 50–80 ms 重新生成鋸齒路徑，成為施法畫面主角級視覺元素 |
 | `LightningDragonSkill.ts` | 雷元素技能：金刃雷矢＋天降落雷（00GameDevs） - 飛行段：presets/electric-magic-arrow-strike 由手掌直衝準星命中點； - 命中段：呼叫箭矢 hit() 並生成 presets/thunder-strike ＋ presets/energy-burst， 保留原天空壓暗、落點 |
@@ -269,7 +307,7 @@
 | `SkillManager.ts` | 施法階段回呼簽名（供角色動畫任務依 kind / phase / progress 擺動肢體） |
 | `types.ts` | 五大元素（T3 先開放火與冰，其餘保留作 T5 擴充） |
 | `UltimatePillarSkill.ts` | 大招「星劍焚界」專屬上下文（延伸共用上下文，附加施法者浮空、鏡頭拉遠與全畫面微暗回呼） |
-| `WindCycloneSkill.ts` | 風元素技能：風刃旋風（00GameDevs） - 移動主體：presets/wind-vortex 搭配底座 presets/dust-devil 沿準星水平方向前進； - 破牆回饋：撞破牆體時於破牆處觸發 presets/shockwave 氣浪； - 保留原捲磚、推磚、explode(medium) 與 3 段風刃 |
+| `WindCycloneSkill.ts` | 旋風循環音效 token（0 = 冇） |
 
 ## `src/types/`
 
@@ -290,7 +328,7 @@
 | `Hud.ts` | 戰鬥 HUD（對照 docs/concept/magic-duel-keyart.png，全部讀 ReadonlyUiState）： - 畫面正中：細十字準星（1px 暗邊、元素色、指敵變紅收縮、普攻擴散、四斜線命中標記） - 頂部左：玩家血條；頂部中：古岩守衛大血條（橙金漸變＋白色受傷延遲條＋狂暴紅框脈動＋左右手臂耐 |
 | `hudIcons.ts` | 紅／紫兜帽法師頭像 SVG（對照目標圖左上紅兜帽、右上紫兜帽） |
 | `MatchOverlay.ts` | 開局倒數橫幅（「3、2、1、開戰！」）與勝負結算畫面（「勝利」／「敗北」＋「再來一局」）。 |
-| `PauseMenu.ts` | 暫停選單：繼續、設定、重新開始、返回首頁。 只列出目前已實際生效的設定；音量、預警、難度等在對應系統完成的里程碑加入。 |
+| `PauseMenu.ts` | 0..1 → 百分比文字（0 顯示「關」） |
 | `SpeedLines.ts` | 飛行 Shift 加速時嘅螢幕邊緣速度線（screen-space，純 SVG + CSS opacity／transform，唔擋中間準星）。 |
 | `styles.css` |  |
 | `TitleScreen.ts` | 開始畫面（里程碑 1 暫用）。 里程碑 8 會換成完整簡介頁（立繪、三張資訊卡、毛筆載入條、水墨轉場）， 但「點擊開始 → 解鎖音訊 → 請求 Pointer Lock」的流程沿用這裡的介面。 |

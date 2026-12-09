@@ -1,5 +1,6 @@
 import { InstancedMesh, Matrix4, Scene, Vector3 } from 'three';
 import { ArenaLevel } from './arena/ArenaLevel';
+import { gameAudio, installAudioHooks, type AudioDebugReport } from './audio';
 import { runGroundDebugReport, type GroundDebugReport } from './arena/ground/GroundDebugReport';
 import { sampleIslandHeight } from './arena/islandGeo';
 import type { SetpieceCameraStop, SetpieceDebugReport } from './arena/setpieces/types';
@@ -314,6 +315,7 @@ export class Game {
     this.pause = new PauseMenu(ui, bus, settings);
     this.wireCombat();
     this.wireEvents();
+    installAudioHooks(this.skills, this.level.terrain.deformer);
     // 遊戲進行中點擊畫布即請求進入 Pointer Lock（?debug 若無法鎖定則自動切換為 debug-fallback）
     canvas.addEventListener('pointerdown', () => {
       if ((this.state === 'playing' || this.state === 'intro') && !this.input.isPointerLocked) {
@@ -406,6 +408,7 @@ export class Game {
   /** 由「開始遊戲」點擊觸發（使用者手勢內）：播放 2 秒競技場掃鏡＋3-2-1-開戰倒數 */
   async startFromTitle(): Promise<void> {
     if (this.state !== 'title') return;
+    gameAudio.unlock();
     this.title.hide();
     this.pipeline.setPixelRatioOverride(null);
     this.startMatchIntro();
@@ -520,6 +523,7 @@ export class Game {
     this.uiState.pointerLockState = 'unlocked';
     this.pause.open(hint);
     this.bus.emit('game:pause', { reason });
+    gameAudio.setPaused(true);
   }
 
   private async resume(): Promise<void> {
@@ -531,6 +535,7 @@ export class Game {
     }
     this.enterPlaying();
     this.bus.emit('game:resume', {});
+    gameAudio.setPaused(false);
   }
 
   private restart(): void {
@@ -632,6 +637,7 @@ export class Game {
       if (ev.kind !== 'ultimate') {
         this.ultCharge = Math.min(100, this.ultCharge + ev.amount * COMBAT_CONST.ultChargeTakenScale);
       }
+      gameAudio.play('playerHurt', this.player.position, 1, this.playerHp === 0 ? 1 : 0);
       this.player.applyKnockback(ev.knockback);
       if (ev.slowSec > 0) this.player.applySlow(ev.slowSec);
       this.damageNumbers.spawn(ev.hitPos, ev.amount, ev.kind, true);
@@ -711,6 +717,7 @@ export class Game {
     this.camera.sensitivity = this.settings.sensitivity;
     this.camera.invertY = this.settings.invertY;
     this.camera.shakeScale = this.settings.cameraShake;
+    gameAudio.applySettings(this.settings);
     this.applyCameraTuning();
     const dr = this.pipeline.dynamicRes;
     dr.enabled = this.settings.dynamicResolution;
@@ -843,6 +850,7 @@ export class Game {
     this.vfx.update(simulating ? gameDt : realDt, realDt, this.camera.camera);
     this.level.update(simulating ? gameDt : realDt, this.time.elapsed, this.camera.camera);
     this.atmosphere.update();
+    gameAudio.update(realDt, this.camera.camera, this.player, this.state === 'playing' && this.opponent.alive && this.playerHp > 0);
     this.updateScreenFlash(realDt);
     if (this.physicsDebug) this.physics.updateDebug();
     this.lightMonitor.record(this.scene, this.camera.camera, this.time.realElapsed);
@@ -1424,6 +1432,14 @@ export class Game {
       res,
     );
     return res;
+  }
+
+  /**
+   * 音訊除錯（window.__game.debugAudio()）：AudioContext 狀態、播放中聲音數（上限 24）、循環聲數、
+   * 限幅後峰值電平（dBFS）、限流／順延統計、音樂對戰強度、飛行風聲強度、音量設定。
+   */
+  debugAudio(): AudioDebugReport {
+    return gameAudio.debugReport();
   }
 
   /**

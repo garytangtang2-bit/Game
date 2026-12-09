@@ -1,6 +1,7 @@
 import { Group, Vector3 } from 'three';
 import { EXPLOSION_PRESETS } from '../arena/destruction/types';
 import { sampleIslandHeight } from '../arena/islandGeo';
+import { gameAudio } from '../audio';
 import { COMBAT_CONST, type CombatTarget, type FighterId, type SkillHazard } from '../gameplay/combat/types';
 import type { VfxHandle } from '../vfx/types';
 import type { VfxManager } from '../vfx/VfxManager';
@@ -19,6 +20,8 @@ interface WindInstance {
   vortexVfx: VfxHandle | null;
   dustVfx: VfxHandle | null;
   ctx: SkillCastContext | null;
+  /** 旋風循環音效 token（0 = 冇） */
+  sfx: number;
 }
 
 interface PendingWindCombo {
@@ -61,6 +64,7 @@ export class WindCycloneSkill implements SkillEffect {
         vortexVfx: null,
         dustVfx: null,
         ctx: null,
+        sfx: 0,
       });
     }
   }
@@ -72,6 +76,7 @@ export class WindCycloneSkill implements SkillEffect {
       inst.vortexVfx?.stop();
       inst.dustVfx?.stop();
     }
+    gameAudio.stopLoop(inst.sfx, 0.2);
 
     const speed = Math.max(20, ctx.tuning.windSpeed);
     const range = ctx.casterId === 'player'
@@ -107,6 +112,9 @@ export class WindCycloneSkill implements SkillEffect {
       speed: 1.25,
       isOpponent,
     });
+    // 出手帶通掃頻＋跟住旋風移動嘅循環呼嘯
+    gameAudio.play('windCast', ctx.handPos);
+    inst.sfx = gameAudio.startLoop('windCyclone', inst.pos);
   }
 
   update(dt: number): void {
@@ -121,6 +129,8 @@ export class WindCycloneSkill implements SkillEffect {
         inst.dustVfx?.stop();
         inst.vortexVfx = null;
         inst.dustVfx = null;
+        gameAudio.stopLoop(inst.sfx, 0.5);
+        inst.sfx = 0;
         continue;
       }
 
@@ -133,6 +143,7 @@ export class WindCycloneSkill implements SkillEffect {
       if (inst.dustVfx && !inst.dustVfx.finished) {
         inst.dustVfx.group.position.copy(inst.pos);
       }
+      gameAudio.moveLoop(inst.sfx, inst.pos);
 
       // 沿路持續捲起碎磚與小物件並向前帶動
       inst.swirlTimer -= dt;
@@ -221,6 +232,7 @@ export class WindCycloneSkill implements SkillEffect {
       knockback: new Vector3(dir.x * kbXZ, kbY, dir.z * kbXZ),
       slowSec: 0,
     });
+    gameAudio.play('windSlash', target.position, firstHit ? 1 : 0.7);
     if (firstHit) {
       this.vfx.spawn('presets/shockwave', {
         position: target.position.clone().setY(target.position.y + 0.5),
@@ -254,6 +266,8 @@ export class WindCycloneSkill implements SkillEffect {
       inst.dustVfx = null;
       inst.hitTargets.clear();
       inst.ctx = null;
+      gameAudio.stopLoop(inst.sfx, 0.1);
+      inst.sfx = 0;
     }
   }
 

@@ -1,4 +1,5 @@
 import { Group, Vector3, type Camera, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'three';
+import { gameAudio } from '../audio';
 import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
 import { sampleIslandHeight } from '../arena/islandGeo';
 import type { SkillTuning } from '../arena/tuning';
@@ -309,7 +310,11 @@ export class SkillManager {
     if (!meta.unlocked || !effect) return false;
 
     const { cost, cd } = this.getSkillCostAndCooldown(element);
-    if (!ignoreCost && (this.cooldowns[element] > 0 || this.energy < cost)) return false;
+    if (!ignoreCost && (this.cooldowns[element] > 0 || this.energy < cost)) {
+      // 能量不足（冷卻完但唔夠能量）時播放提示音
+      if (this.cooldowns[element] <= 0) gameAudio.play('noEnergy');
+      return false;
+    }
 
     if (!ignoreCost) {
       this.energy = Math.max(0, this.energy - cost);
@@ -349,6 +354,8 @@ export class SkillManager {
     );
     this.castCharge.setAnchors(this.player.position, this.tmpHandPos, lockedTarget);
     this.castCharge.start(kind, this.activeCharge.duration);
+    // 大招蓄力：上升音＋D 大三和弦 pad（長度對齊蓄力時間，延續到光柱）
+    if (kind === 'ultimate' && !debugPreview) gameAudio.play('ultCast', this.player.position, 1, this.activeCharge.duration);
     this.avatar.pulseHandGlow(hand, kind === 'ultimate' || kind === 'earth' ? 2.4 : 1.7);
     if (kind === 'ultimate') this.avatar.pulseHandGlow('left', 2.4);
     this.emitCastPhase(kind, 'charge', 0);

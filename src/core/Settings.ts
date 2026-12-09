@@ -9,6 +9,8 @@ export interface Settings {
   masterVolume: number;
   musicVolume: number;
   sfxVolume: number;
+  /** 全部聲音靜音（保留各音量滑桿數值） */
+  muted: boolean;
   /** 鏡頭震動強度 0..1，0 = 關閉 */
   cameraShake: number;
   /** Boss 攻擊的地面預警提示 */
@@ -25,6 +27,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   masterVolume: 0.8,
   musicVolume: 0.6,
   sfxVolume: 0.8,
+  muted: false,
   cameraShake: 1,
   telegraphs: true,
   difficulty: 'normal',
@@ -53,7 +56,7 @@ export function loadSettings(): Settings {
     num('musicVolume', 0, 1);
     num('sfxVolume', 0, 1);
     num('cameraShake', 0, 1);
-    for (const k of ['invertY', 'telegraphs', 'dynamicResolution'] as const) {
+    for (const k of ['invertY', 'telegraphs', 'dynamicResolution', 'muted'] as const) {
       const v = p[k];
       if (typeof v === 'boolean') s[k] = v;
     }

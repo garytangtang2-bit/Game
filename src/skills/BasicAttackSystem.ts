@@ -1,6 +1,7 @@
 import { Group, Vector3 } from 'three';
 import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
 import { sampleIslandHeight } from '../arena/islandGeo';
+import { elementIndex, gameAudio } from '../audio';
 import type { CombatTarget, DamageEvent, FighterId } from '../gameplay/combat/types';
 import { CollisionGroups, Group as PhysicsGroup } from '../physics/Groups';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
@@ -143,6 +144,7 @@ export class BasicAttackSystem {
       size: spec.size,
       groundY: sampleIslandHeight(aimPoint.x, aimPoint.z),
     });
+    gameAudio.play('basicCast', handPos, 1, elementIndex(element));
     return hand;
   }
 
@@ -300,6 +302,7 @@ export class BasicAttackSystem {
 
   private deactivateBolt(b: BoltSlot, hitPos?: Vector3, normal?: Vector3): void {
     b.active = false;
+    if (hitPos) gameAudio.play('basicImpact', hitPos, 1, elementIndex(b.element));
     if (b.vfx) {
       if (hitPos && b.vfx.hit) b.vfx.hit(hitPos, normal);
       else b.vfx.stop();

@@ -3,9 +3,14 @@ import { saveSettings, type Settings } from '../core/Settings';
 import { QUALITY_LABELS, QUALITY_LEVELS, type QualityLevel } from '../render/Quality';
 import { h } from './dom';
 
+type RangeKey = 'sensitivity' | 'cameraShake' | 'masterVolume' | 'sfxVolume' | 'musicVolume';
+/** 0..1 → 百分比文字（0 顯示「關」） */
+const pct = (v: number): string => (v === 0 ? '關' : `${Math.round(v * 100)}%`);
+
 /**
  * 暫停選單：繼續、設定、重新開始、返回首頁。
- * 只列出目前已實際生效的設定；音量、預警、難度等在對應系統完成的里程碑加入。
+ * 只列出目前已實際生效的設定（畫質、滑鼠、鏡頭、動態解析度、主音量／音效／音樂三條滑桿與靜音）；
+ * 每次改動即寫入 localStorage 並廣播 settings:changed。
  */
 export class PauseMenu {
   readonly el: HTMLDivElement;
@@ -34,6 +39,10 @@ export class PauseMenu {
       this.checkRow('反轉 Y 軸', 'invertY'),
       this.rangeRow('鏡頭震動', 'cameraShake', 0, 1, 0.05, (v) => (v === 0 ? '關' : `${Math.round(v * 100)}%`)),
       this.checkRow('動態解析度', 'dynamicResolution'),
+      this.rangeRow('主音量', 'masterVolume', 0, 1, 0.05, pct),
+      this.rangeRow('音效', 'sfxVolume', 0, 1, 0.05, pct),
+      this.rangeRow('音樂', 'musicVolume', 0, 1, 0.05, pct),
+      this.checkRow('靜音', 'muted'),
       back,
     );
 
@@ -87,7 +96,7 @@ export class PauseMenu {
     this.bus.emit('settings:changed', { settings: this.settings, key });
   }
 
-  private rangeRow(label: string, key: 'sensitivity' | 'cameraShake', min: number, max: number, step: number, fmt: (v: number) => string): HTMLElement {
+  private rangeRow(label: string, key: RangeKey, min: number, max: number, step: number, fmt: (v: number) => string): HTMLElement {
     const value = h('span', { class: 'value' }, fmt(this.settings[key]));
     const input = h('input', { type: 'range', min, max, step, value: this.settings[key] });
     input.addEventListener('input', () => {
@@ -98,7 +107,7 @@ export class PauseMenu {
     return h('label', { class: 'setting' }, h('span', {}, label), input, value);
   }
 
-  private checkRow(label: string, key: 'invertY' | 'dynamicResolution'): HTMLElement {
+  private checkRow(label: string, key: 'invertY' | 'dynamicResolution' | 'muted'): HTMLElement {
     const input = h('input', { type: 'checkbox', checked: this.settings[key] });
     input.addEventListener('change', () => this.commit(key, input.checked));
     return h('label', { class: 'setting' }, h('span', {}, label), input, h('span', {}));

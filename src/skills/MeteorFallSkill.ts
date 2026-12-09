@@ -1,6 +1,7 @@
 import { Group, Vector3 } from 'three';
 import { EXPLOSION_PRESETS } from '../arena/destruction/types';
 import { sampleIslandHeight } from '../arena/islandGeo';
+import { gameAudio } from '../audio';
 import { COMBAT_CONST, type SkillHazard } from '../gameplay/combat/types';
 import type { VfxHandle } from '../vfx/types';
 import type { VfxManager } from '../vfx/VfxManager';
@@ -29,6 +30,7 @@ export class MeteorFallSkill implements SkillEffect {
   readonly element = 'earth' as const;
   readonly group = new Group();
   private readonly pool: MeteorInstance[] = [];
+  private readonly tmpSky = new Vector3();
   private cursor = 0;
 
   constructor(private readonly vfx: VfxManager) {
@@ -64,6 +66,9 @@ export class MeteorFallSkill implements SkillEffect {
       speed: 1.0,
       isOpponent: ctx.casterId === 'opponent',
     });
+    // 下落呼嘯：聲源放喺落點上空 12 m，音高對齊 1.0 秒撞地時刻漸降
+    this.tmpSky.copy(inst.targetPos).setY(inst.targetPos.y + 12);
+    gameAudio.play('meteorFall', this.tmpSky, 1, METEOR_IMPACT_SEC);
   }
 
   update(dt: number): void {
@@ -86,6 +91,7 @@ export class MeteorFallSkill implements SkillEffect {
     const hit = inst.targetPos;
     const preset = EXPLOSION_PRESETS.ultimate;
     const broken = ctx.destruction.explode(hit, preset.radius, 13.0, 0.45);
+    gameAudio.play('meteorImpact', hit);
 
     const blastR = COMBAT_CONST.meteorBlastRadius;
     for (const t of ctx.targets) {

@@ -13,6 +13,7 @@
 | `debugSampleColor` | `x: number, y: number, w: number, h: number` | 除錯量度函式（window.__game.debugSampleColor）： 以畫布左上角為原點（CSS 像素座標，自動依 DPR 映射至繪圖緩衝區），取 [x, y, w, h] 區域平均 sRGB。 優先同步補繪一幀並以 WebGL readPixels 讀取後處理最終畫面；若失敗則改用 2D canvas + toDataURL 備援。 |
 | `debugVfx` | `id: string, x?: number, z?: number` | 除錯特效預覽（?debug 下透過 window.__game.debugVfx(id, x?, z?) 於鏡頭前方生成任意 00GameDevs 特效）。 支援完整 ID（如 presets/shockwave）、短名稱（如 shockwave）與 impact-frame。 |
 | `debugCharge` | `kind: CastChargeKind = 'ultimate'` | 除錯蓄力預覽（?debug 下呼叫 window.__game.debugCharge(kind)）： 原地完整播放指定法術的蓄力法陣、元素特效與釋放閃光，但不發射彈體與傷害。 |
+| `debugAudio` | `—` | 音訊除錯（window.__game.debugAudio()）：AudioContext 狀態、播放中聲音數（上限 24）、循環聲數、 限幅後峰值電平（dBFS）、限流／順延統計、音樂對戰強度、飛行風聲強度、音量設定。 |
 | `debugPerf` | `—` | 除錯效能分析（?debug 下呼叫 window.__game.debugPerf()）： 遍歷場景統計各頂層群組之 Draw Calls、三角形數與陰影投射量，並輸出 renderer.info。 |
 | `debugBoss` | `action: BossDebugAction = 'smash'` | 除錯 Boss 招式觸發（?debug 下呼叫 window.__game.debugBoss('smash'／'sweep'／'throw'／'beam'／'idle')）： 立即令巨型石魔像對準玩家並施放指定招式（含完整預警、特效、建築破壞與地形裂縫），或切回待機。 |
 | `debugBossFirstUse` | `—` | 除錯 Boss 首次出招卡頓檢測（?debug 下呼叫 window.__game.debugBossFirstUse()）： 依序施放重拳砸地、掃擊、投石、核心光束各一次並量測最慢單幀耗時（目標 ≤ 33 ms）與新編譯 program 數。 |

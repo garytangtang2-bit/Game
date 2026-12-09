@@ -1,5 +1,6 @@
 import { Group, Quaternion, Vector3 } from 'three';
 import { EXPLOSION_PRESETS } from '../arena/destruction/types';
+import { gameAudio } from '../audio';
 import { COMBAT_CONST, type SkillHazard } from '../gameplay/combat/types';
 import { CollisionGroups, Group as PhysicsGroup } from '../physics/Groups';
 import type { VfxHandle } from '../vfx/types';
@@ -14,6 +15,8 @@ interface FireVortexInstance {
   maxDistance: number;
   vfx: VfxHandle | null;
   ctx: SkillCastContext | null;
+  /** 火龍捲循環音效 token（0 = 冇） */
+  sfx: number;
 }
 
 const MAX_ACTIVE = 4;
@@ -47,6 +50,7 @@ export class FireTornadoSkill implements SkillEffect {
         maxDistance: FIRE_MAX_RANGE,
         vfx: null,
         ctx: null,
+        sfx: 0,
       });
     }
   }
@@ -55,6 +59,7 @@ export class FireTornadoSkill implements SkillEffect {
     const inst = this.pool[this.cursor]!;
     this.cursor = (this.cursor + 1) % MAX_ACTIVE;
     if (inst.active && inst.vfx) inst.vfx.stop();
+    gameAudio.stopLoop(inst.sfx, 0.15);
 
     inst.active = true;
     inst.traveled = 0;
@@ -77,6 +82,8 @@ export class FireTornadoSkill implements SkillEffect {
       speed: 1.35,
       isOpponent: ctx.casterId === 'opponent',
     });
+    // 火龍捲轟鳴＋噼啪循環音，跟住龍捲移動直到命中或飛出射程
+    inst.sfx = gameAudio.startLoop('fireTornado', inst.pos);
   }
 
   update(dt: number): void {
@@ -135,12 +142,15 @@ export class FireTornadoSkill implements SkillEffect {
         inst.active = false;
         inst.vfx?.stop();
         inst.vfx = null;
+        gameAudio.stopLoop(inst.sfx, 0.6);
+        inst.sfx = 0;
         continue;
       }
 
       if (inst.vfx && !inst.vfx.finished) {
         inst.vfx.group.position.copy(inst.pos);
       }
+      gameAudio.moveLoop(inst.sfx, inst.pos);
     }
   }
 
@@ -150,6 +160,8 @@ export class FireTornadoSkill implements SkillEffect {
     inst.active = false;
     inst.vfx?.stop();
     inst.vfx = null;
+    gameAudio.stopLoop(inst.sfx, 0.12);
+    inst.sfx = 0;
     if (!ctx) return;
 
     const isOpponent = ctx.casterId === 'opponent';
@@ -171,6 +183,7 @@ export class FireTornadoSkill implements SkillEffect {
     ctx.destruction.swirlDebris(hitPos, med.radius + 1.4, 9.6, 5.4, -1.5);
     if (isBuilding || broken > 0) ctx.onWorldHit?.(hitPos, true);
     ctx.onImpact(broken, Math.min(0.52, 0.24 + broken * 0.015), 0.28);
+    gameAudio.play('fireExplosion', hitPos, Math.min(1, broken / 20));
 
     const blastR = COMBAT_CONST.fireHitRadius + 1.65;
     const blastDamage = COMBAT_CONST.fireTickDamage * 5;
@@ -218,6 +231,8 @@ export class FireTornadoSkill implements SkillEffect {
       inst.vfx?.stop();
       inst.vfx = null;
       inst.ctx = null;
+      gameAudio.stopLoop(inst.sfx, 0.1);
+      inst.sfx = 0;
     }
   }
 

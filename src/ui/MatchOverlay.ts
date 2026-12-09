@@ -1,3 +1,4 @@
+import { gameAudio } from '../audio';
 import { h } from './dom';
 
 /**
@@ -48,6 +49,7 @@ export class MatchOverlay {
     this.resultTitle.classList.toggle('lose', !victory);
     this.resultSubtitle.classList.toggle('win', victory);
     this.resultEl.classList.add('open');
+    gameAudio.play(victory ? 'victory' : 'defeat');
   }
 
   hideAll(): void {

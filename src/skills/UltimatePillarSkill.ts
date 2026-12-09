@@ -1,6 +1,7 @@
 import { Group, Vector3 } from 'three';
 import { EXPLOSION_PRESETS } from '../arena/destruction/types';
 import { sampleIslandHeight } from '../arena/islandGeo';
+import { gameAudio } from '../audio';
 import { COMBAT_CONST, type SkillHazard } from '../gameplay/combat/types';
 import type { VfxHandle } from '../vfx/types';
 import type { VfxManager } from '../vfx/VfxManager';
@@ -105,6 +106,8 @@ export class UltimatePillarSkill {
       realTime: true,
     });
 
+    // 未經 CastCharge 蓄力（除錯／演示路徑）時，喺呢度補播蓄力上升音＋D 大三和弦 pad
+    if (!skip) gameAudio.play('ultCast', ctx.casterPos, 1, PHASE_CHARGE);
     if (ctx.casterId === 'player') {
       if (!skip) ctx.onSlowMo?.(PHASE_CHARGE, 0.5);
       ctx.onCameraFraming?.(skip ? 0.65 : 1.0);
@@ -176,6 +179,7 @@ export class UltimatePillarSkill {
     const hit = inst.targetPos;
     const ult = EXPLOSION_PRESETS.ultimate;
     const broken = ctx.destruction.explode(hit, ult.radius + 2.5, ult.force + 1.5, 0.55);
+    gameAudio.play('ultFinale', hit);
 
     this.vfx.spawn('standalone/starblade-explosion', {
       position: hit,
@@ -193,6 +197,9 @@ export class UltimatePillarSkill {
     const hit = inst.targetPos;
     const ult = EXPLOSION_PRESETS.ultimate;
     let broken = ctx.destruction.explode(hit, ult.radius, ult.force, ult.upward);
+    // 第一波＝光柱貫地瞬間：起光柱轟鳴（持續到終結大爆），每波再加一下連爆轟
+    if (waveIdx === 0) gameAudio.play('ultPillar', hit, 1, PHASE_PILLAR_END - PHASE_CHARGE);
+    gameAudio.play('ultBlast', hit, 0.8 + waveIdx * 0.1);
     this.tmpBlast.set(hit.x, hit.y + 3.2 + waveIdx * 2.4, hit.z);
     broken += ctx.destruction.explode(this.tmpBlast, ult.radius, ult.force, ult.upward);
     if (waveIdx === 1) {

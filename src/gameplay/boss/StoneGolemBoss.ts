@@ -2,6 +2,7 @@ import {
   type Camera, Group, HalfFloatType, MathUtils, type Object3D, type Scene, Vector3,
   type WebGLRenderer, WebGLRenderTarget,
 } from 'three';
+import { gameAudio } from '../../audio';
 import type { DestructionSystem } from '../../arena/destruction/DestructionSystem';
 import { islandEdgeRadius, sampleIslandHeight } from '../../arena/islandGeo';
 import type { TerrainDeformer } from '../../arena/terrain/TerrainDeformer';
@@ -174,6 +175,7 @@ export class StoneGolemBoss implements BossEvents {
     if (playRise) {
       // 破土登場：黑暗光柱爆發＋塵土圈與碎石彈起
       this.bossVfx.rise(this.position, 2.0, 2.6);
+      gameAudio.play('bossRise', this.position);
       this.debris.spawnBurst(this.position, 12, 6.5, 0.5, 1.15);
       this.effects.spawnDustRing(this.position, 14, 2.4, 5.2, 1.35);
       this.effects.spawnPebbles(this.position, 14, 5.8, 1.15);
@@ -334,6 +336,7 @@ export class StoneGolemBoss implements BossEvents {
         // 步踏塵土圈＋細碎石彈起（物件池，零額外配置，不共用玩家特效）
         this.effects.spawnDustRing(this.tmpFootPos, 10, 1.25, 4.0, 0.92);
         this.effects.spawnPebbles(this.tmpFootPos, 7, 4.2, 0.85);
+        gameAudio.play('bossStomp', this.tmpFootPos, this.enraged ? 1 : 0.75);
         this.onStomp?.(this.tmpFootPos.clone());
       },
     );
@@ -416,6 +419,8 @@ export class StoneGolemBoss implements BossEvents {
       this.weakPointRecoilTimer = 0.34;
     }
     if (slowSec > 0) this.slowTimer = Math.max(this.slowTimer, slowSec * 0.65);
+    // 受擊石頭碎裂（弱點核心加符文共鳴鐘聲）
+    gameAudio.play('bossHit', hitPos, Math.min(1, finalDamage / 300), isWeakPoint ? 1 : 0);
 
     // 檢查獨立手臂耐久
     let armBroken: BossArmSide | null = null;
@@ -453,6 +458,7 @@ export class StoneGolemBoss implements BossEvents {
     }
     const center = rockPositions[0] ?? this.position;
     this.onImpact?.('armBreak', center, 4.0);
+    gameAudio.play('bossArmBreak', center);
     // 若雙臂皆已摧毀且正施放手臂招式，立即中斷
     if (this.leftArmBroken && this.rightArmBroken && this.ai.activeAttack && this.ai.activeAttack !== 'beam') {
       this.attacks.cancel();
@@ -467,6 +473,7 @@ export class StoneGolemBoss implements BossEvents {
     this.ai.enterEnrage();
     this.onStateChange?.(prev, 'enraged');
     this.bossVfx.enrage(this.position, 1.65);
+    gameAudio.play('bossEnrage', this.position);
     this.onImpact?.('enrage', this.position, 9.0);
   }
 
@@ -479,6 +486,7 @@ export class StoneGolemBoss implements BossEvents {
     this.onStateChange?.(prev, 'death');
     this.tmpImpactPos.copy(this.position).setY(this.position.y + 4.5);
     this.bossVfx.death(this.position, 2.0);
+    gameAudio.play('bossDeath', this.tmpImpactPos);
     this.onImpact?.('death', this.tmpImpactPos, 12.0);
   }
 

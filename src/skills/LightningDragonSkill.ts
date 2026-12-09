@@ -1,5 +1,6 @@
 import { Group, Vector3 } from 'three';
 import { sampleIslandHeight } from '../arena/islandGeo';
+import { gameAudio } from '../audio';
 import { COMBAT_CONST, type FighterId, type SkillHazard } from '../gameplay/combat/types';
 import type { VfxHandle } from '../vfx/types';
 import type { VfxManager } from '../vfx/VfxManager';
@@ -86,6 +87,8 @@ export class LightningDragonSkill implements SkillEffect {
       speed: 1.4,
       isOpponent: ctx.casterId === 'opponent',
     });
+    // 雷矢飛行電流嗡嗡（長度對齊飛行時間）
+    gameAudio.play('lightningCast', h, 1, inst.flightDur);
   }
 
   update(dt: number): void {
@@ -109,6 +112,7 @@ export class LightningDragonSkill implements SkillEffect {
     const hit = inst.impactPos;
     const isOpponent = ctx.casterId === 'opponent';
     this.vfx.spawn('presets/thunder-strike', { position: hit, size: 1.4, isOpponent });
+    gameAudio.play('thunder', hit);
     this.vfx.spawn('presets/energy-burst', { position: hit, size: 1.35, isOpponent });
 
     let totalBroken = ctx.destruction.explode(hit, COMBAT_CONST.lightningImpactRadius, 10.8, 0.40);

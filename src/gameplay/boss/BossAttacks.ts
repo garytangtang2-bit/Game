@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import type { DestructionSystem } from '../../arena/destruction/DestructionSystem';
 import { sampleIslandHeight } from '../../arena/islandGeo';
 import type { TerrainDeformer } from '../../arena/terrain/TerrainDeformer';
+import { gameAudio } from '../../audio';
 import type { DamageEvent } from '../combat/types';
 import { BOSS_VFX_TIMING, type BossVfx } from '../../vfx/BossVfx';
 import type { VfxHandle } from '../../vfx/types';
@@ -38,6 +39,10 @@ export class BossAttacks {
   private telegraphHandle: VfxHandle | null = null;
   private beamHandle: VfxHandle | null = null;
   private rockVfxHandle: VfxHandle | null = null;
+  /** 前搖音效與光束循環音效 token（0 = 冇；招式中斷時收聲） */
+  private windupSfx = 0;
+  private beamSfx = 0;
+  private readonly tmpBeamMid = new Vector3();
 
   /** 當前預警進度（0..1，供 UiState.bossTelegraphProgress 與著色器蓄力強度讀取） */
   telegraphProgress = 0;
@@ -83,17 +88,20 @@ export class BossAttacks {
       this.lockedTarget.copy(ctx.bossPos).addScaledVector(this.lockedForward, 5.2);
       this.lockedTarget.y = sampleIslandHeight(this.lockedTarget.x, this.lockedTarget.z) + 0.06;
       this.telegraphHandle = this.bossVfx.telegraphCircle(this.lockedTarget, BOSS_CONST.smashRadius);
+      this.windupSfx = gameAudio.startLoop('bossWindupSmash', ctx.bossPos, 1, BOSS_CONST.smashWindup / this.speedMul);
     } else if (kind === 'sweep') {
       this.lockedTarget.copy(ctx.bossPos);
       this.lockedTarget.y = sampleIslandHeight(ctx.bossPos.x, ctx.bossPos.z) + 0.06;
       this.telegraphHandle = this.bossVfx.telegraphSector(
         this.lockedTarget, this.lockedForward, BOSS_CONST.sweepReach, BOSS_CONST.sweepAngleDeg,
       );
+      this.windupSfx = gameAudio.startLoop('bossWindupSweep', ctx.bossPos, 1, BOSS_CONST.sweepWindup / this.speedMul);
     } else if (kind === 'throw') {
       this.lockedTarget.copy(ctx.playerPos);
       const groundAtPlayer = sampleIslandHeight(ctx.playerPos.x, ctx.playerPos.z) + 0.06;
       const indicatorPos = new Vector3(ctx.playerPos.x, groundAtPlayer, ctx.playerPos.z);
       this.telegraphHandle = this.bossVfx.telegraphCircle(indicatorPos, BOSS_CONST.throwRadius);
+      this.windupSfx = gameAudio.startLoop('bossWindupThrow', ctx.bossPos, 1, BOSS_CONST.throwWindup / this.speedMul);
     } else if (kind === 'beam') {
       this.beamAim.copy(ctx.playerPos);
       this.beamAim.y = Math.max(sampleIslandHeight(ctx.playerPos.x, ctx.playerPos.z) + 0.25, ctx.playerPos.y);
@@ -111,6 +119,7 @@ export class BossAttacks {
       const beamSpeed = (BOSS_VFX_TIMING.coreBeamImpact / BOSS_CONST.beamWindup) * this.speedMul;
       const sustainVisual = (BOSS_CONST.beamSustain / this.speedMul) * beamSpeed;
       this.beamHandle = this.bossVfx.coreBeam(this.tmpCore, this.beamAim, 1.15, sustainVisual, beamSpeed);
+      this.windupSfx = gameAudio.startLoop('bossBeamCharge', this.tmpCore, 1, BOSS_CONST.beamWindup / this.speedMul);
     }
   }
 
@@ -145,6 +154,7 @@ export class BossAttacks {
       // 呼叫 T9h 真實地形變形器產生熔岩裂縫
       this.terrainDeformer.stamp('fissure', this.lockedTarget, 3.6, 1.35, this.lockedForward, { length: 10.5 });
       ctx.onImpact('smash', this.lockedTarget, BOSS_CONST.smashRadius);
+      gameAudio.play('bossSmash', this.lockedTarget);
 
       if (ctx.playerAlive) {
         const dx = ctx.playerPos.x - this.lockedTarget.x;
@@ -178,6 +188,7 @@ export class BossAttacks {
       this.bossVfx.sweep(this.tmpSweepMid, this.lockedForward, 1.75, 1.3);
       this.destruction.explode(this.tmpSweepMid, 5.8, 12.0, 0.45);
       ctx.onImpact('sweep', this.tmpSweepMid, BOSS_CONST.sweepReach);
+      gameAudio.play('bossSweep', this.tmpSweepMid);
 
       if (ctx.playerAlive) {
         const dx = ctx.playerPos.x - ctx.bossPos.x;
@@ -234,6 +245,7 @@ export class BossAttacks {
         this.lockedTarget.z,
       );
       this.rockVfxHandle = this.bossVfx.rockThrow(groundTarget, 1.1, vfxSpeed, startT);
+      gameAudio.play('bossThrowRelease', this.throwOrigin, 1, flight);
     }
 
     if (!this.impactFired) {
@@ -252,6 +264,7 @@ export class BossAttacks {
         this.debris.spawnBurst(this.lockedTarget, 12, 9.5, 0.6, 1.35);
         this.destruction.explode(this.lockedTarget, 5.2, 12.5, 0.45);
         ctx.onImpact('throw', this.lockedTarget, BOSS_CONST.throwRadius);
+        gameAudio.play('bossThrowImpact', this.lockedTarget);
 
         if (ctx.playerAlive && ctx.playerPos.distanceTo(this.lockedTarget) <= BOSS_CONST.throwRadius) {
           this.tmpKb.subVectors(ctx.playerPos, this.lockedTarget).setY(0);
@@ -293,6 +306,8 @@ export class BossAttacks {
       this.telegraphProgress = 0;
       this.telegraphHandle = null;
       ctx.onImpact('beam', this.beamAim, 3.0);
+      this.tmpBeamMid.lerpVectors(this.tmpCore, this.beamAim, 0.5);
+      this.beamSfx = gameAudio.startLoop('bossBeamLoop', this.tmpBeamMid);
     }
 
     if (this.elapsed <= sustainEnd) {
@@ -301,6 +316,9 @@ export class BossAttacks {
       const step = Math.min(1, (BOSS_CONST.beamTrackSpeed * dt) / Math.max(0.25, this.beamAim.distanceTo(ctx.playerPos)));
       this.beamAim.lerp(ctx.playerPos, step);
       this.beamHandle?.setAim?.(this.beamAim);
+      // 光束轟鳴聲源放喺核心同落點中間，跟住光束追蹤
+      this.tmpBeamMid.lerpVectors(this.tmpCore, this.beamAim, 0.5);
+      gameAudio.moveLoop(this.beamSfx, this.tmpBeamMid);
 
       // 掃過嘅建築會持續碎裂
       this.beamExplodeTimer -= dt;
@@ -325,6 +343,10 @@ export class BossAttacks {
       }
     } else {
       this.coreChargeBoost = Math.max(0, this.coreChargeBoost - dt * 3.0);
+      if (this.beamSfx !== 0) {
+        gameAudio.stopLoop(this.beamSfx, 0.45);
+        this.beamSfx = 0;
+      }
     }
   }
 
@@ -339,6 +361,10 @@ export class BossAttacks {
   }
 
   private stopHandles(): void {
+    gameAudio.stopLoop(this.windupSfx, 0.2);
+    gameAudio.stopLoop(this.beamSfx, 0.3);
+    this.windupSfx = 0;
+    this.beamSfx = 0;
     if (this.telegraphHandle) {
       this.telegraphHandle.stop();
       this.telegraphHandle = null;

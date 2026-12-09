@@ -202,6 +202,8 @@ html, body {
 .pause .hint { text-align: center; font-size: 13px; color: var(--gold); min-height: 1.3em; letter-spacing: 0.1em; }
 .pause .ink-btn { width: 100%; }
 .pause .view { display: grid; gap: 12px; }
+/* 設定項目增加（音量三條＋靜音）後，細螢幕可捲動 */
+.pause .panel { max-height: 94vh; overflow-y: auto; }
 .pause .view[hidden] { display: none; }
 
 .setting { display: grid; grid-template-columns: 7em 1fr 3.5em; align-items: center; gap: 12px; font-size: 15px; letter-spacing: 0.08em; }
