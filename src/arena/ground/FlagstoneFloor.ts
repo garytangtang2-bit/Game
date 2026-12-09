@@ -1,14 +1,17 @@
 import {
   type BufferGeometry, type Camera, Color, Euler, Group, InstancedMesh, Matrix4,
-  MeshStandardMaterial, OctahedronGeometry, Quaternion, Vector2, Vector3,
+  MeshStandardMaterial, OctahedronGeometry, Quaternion, Vector3,
 } from 'three';
 import type { QualityLevel } from '../../render/Quality';
 import { createSeededRng } from '../destruction/generators';
-import { applyPainterlyDetailShader, applyStandardStoneShader } from '../destruction/StoneSurfacePatch';
+import { applyPainterlyDetailShader } from '../destruction/StoneSurfacePatch';
 import { sampleIslandHeight, sampleTerrainNormal } from '../islandGeo';
-import { buildSimpleSlabGeo, getStoneTextures } from '../ProceduralStoneTex';
+import { buildSimpleSlabGeo } from '../ProceduralStoneTex';
 import type { TerrainDeformEvent } from '../terrain/types';
-import { buildChippedSlabGeo } from './ChippedSlabGeo';
+import { buildChippedSlabGeo, buildGravelClusterGeo } from './ChippedSlabGeo';
+import {
+  CURB_STONE_PALETTE, createFlagstoneMaterial, pickFlagstoneColor,
+} from './FlagstoneSurfaceShader';
 import { curvedStonePathFactor, distToDeformStamp, isInsideBuildingFootprint } from './GroundPathField';
 
 /** 破裂地磚轉為物理碎塊的回呼（由 DestructionSystem 承接，重用既有 Voronoi 碎片池，零額外 draw call） */
@@ -54,26 +57,19 @@ const FLAGSTONE_KINDS: readonly (readonly [number, number])[] = [
   [0.58, 0.38],
 ];
 
-/** 夕陽冷暖平衡古堡石板色盤（配合 00GameDevs 水彩著色器產生自然冷紫陰影與暖金受光面） */
-const FLAGSTONE_PALETTE: readonly string[] = [
-  '#cbc8dd',
-  '#d2cee0',
-  '#d6d1dc',
-  '#c7c5da',
-  '#dcd5d2',
-];
-
-const CURB_PALETTE: readonly string[] = [
-  '#b4b0c5',
-  '#bfb9c9',
-  '#c8c0c8',
-];
-
 const MOSS_PALETTE: readonly string[] = [
   '#3e6e24',
   '#52852d',
   '#335c1e',
   '#6c9634',
+];
+
+const GRAVEL_PALETTE: readonly string[] = [
+  '#9e958a',
+  '#8c8894',
+  '#a69882',
+  '#7e7569',
+  '#aba498',
 ];
 
 /**
@@ -96,6 +92,9 @@ export class FlagstoneFloor {
   private readonly slabPatches: SlabQuadPatch[] = [];
   private readonly curbMesh: InstancedMesh;
   private readonly curbStore: TileStore;
+  private readonly gravelMesh: InstancedMesh;
+  private readonly gravelStore: TileStore;
+  private readonly maxGravelCount: number;
   private readonly mossMesh: InstancedMesh;
   private readonly mossStore: TileStore;
   private readonly maxMossCount: number;
@@ -118,10 +117,10 @@ export class FlagstoneFloor {
     const RAW_STRIDE = 10;
     const quadRaw: number[][] = [[], [], [], []];
     const curbRaw: number[] = [];
+    const gravelRaw: number[] = [];
     const mossSpots: number[] = []; // 平鋪 [x, z, edgeFlag]
 
     const tmpCol = new Color();
-    const mossLerpTarget = new Color('#58703b');
 
     // 以 0.58 m 錯縫網格沿自然彎曲石路與中心廣場鋪設缺角倒角石板（半徑 35 m 內）
     const step = 0.58;
@@ -130,27 +129,44 @@ export class FlagstoneFloor {
       const gz = row * step;
       const shift = (row & 1) * (step * 0.46);
       for (let colIdx = -maxGrid; colIdx <= maxGrid; colIdx++) {
-        const x = colIdx * step + shift + (rand() - 0.5) * 0.11;
-        const z = gz + (rand() - 0.5) * 0.11;
+        const x = colIdx * step + shift + (rand() - 0.5) * 0.13;
+        const z = gz + (rand() - 0.5) * 0.13;
         if (Math.hypot(x, z) > 35.0) continue;
         if (isInsideBuildingFootprint(x, z, -0.4)) continue;
 
-        const pf = curvedStonePathFactor(x, z);
-        if (pf < 0.16) continue;
+        // 路邊不規則波浪擾動，打破石板路與草地一刀切嘅人工邊界
+        const edgeJitter = (Math.sin(x * 1.45 + z * 1.15) * 0.055) + (Math.cos(x * 2.6 - z * 2.1) * 0.035);
+        const pf = curvedStonePathFactor(x, z) + edgeJitter;
+        if (pf < 0.04) continue;
 
-        // 最外圈（pf ∈ [0.16, 0.30]）布置厚重磨損路緣殘石（curb stones）與碎石青苔
-        if (pf < 0.30) {
-          if (rand() < 0.30) {
+        // 交界泥邊帶（pf ∈ [0.04, 0.46]）每格散落少量小碎石叢，自然過渡入草地
+        if (pf < 0.46 && rand() < (pf < 0.24 ? 0.24 : 0.14)) {
+          const gx = x + (rand() - 0.5) * 0.42;
+          const gz2 = z + (rand() - 0.5) * 0.42;
+          const gy = sampleIslandHeight(gx, gz2);
+          const gs = 0.72 + rand() * 0.78;
+          const gsy = gs * (0.75 + rand() * 0.45);
+          const gyaw = rand() * Math.PI * 2;
+          const gtx = (rand() - 0.5) * 0.22;
+          const gtz = (rand() - 0.5) * 0.22;
+          pickFlagstoneColor(rand, true, tmpCol, GRAVEL_PALETTE);
+          gravelRaw.push(gx, gy + 0.015, gz2, gs, gsy, gs * (0.85 + rand() * 0.3), gyaw, gtx, gtz, tmpCol.getHex());
+        }
+
+        if (pf < 0.15) continue;
+
+        // 最外圈（pf ∈ [0.15, 0.31]）布置厚重磨損路緣殘石（curb stones）與碎石青苔
+        if (pf < 0.31) {
+          if (rand() < 0.32) {
             const y = sampleIslandHeight(x, z);
-            const sx = 0.40 + rand() * 0.36;
-            const sy = 0.16 + rand() * 0.13;
-            const sz = 0.34 + rand() * 0.30;
+            const sx = 0.36 + rand() * 0.38;
+            const sy = 0.15 + rand() * 0.12;
+            const sz = 0.30 + rand() * 0.32;
             const yaw = rand() * Math.PI * 2;
             const tx = (rand() - 0.5) * 0.18;
             const tz = (rand() - 0.5) * 0.18;
             const py = y + sy * 0.22 - 0.025 + (rand() - 0.5) * 0.04;
-            tmpCol.set(CURB_PALETTE[Math.floor(rand() * CURB_PALETTE.length)] ?? '#b4b0c5');
-            tmpCol.multiplyScalar(0.86 + rand() * 0.24);
+            pickFlagstoneColor(rand, true, tmpCol, CURB_STONE_PALETTE);
             curbRaw.push(x, py, z, sx, sy, sz, yaw, tx, tz, tmpCol.getHex());
           } else if (rand() < 0.42) {
             mossSpots.push(x, z, 1);
@@ -158,9 +174,9 @@ export class FlagstoneFloor {
           continue;
         }
 
-        const isOuter = pf < 0.48;
-        if (isOuter && rand() < 0.46) {
-          if (rand() < 0.52) mossSpots.push(x, z, 1);
+        const isOuter = pf < 0.50;
+        if (isOuter && rand() < 0.48) {
+          if (rand() < 0.54) mossSpots.push(x, z, 1);
           continue;
         }
         if (!isOuter && rand() < 0.09) {
@@ -169,54 +185,41 @@ export class FlagstoneFloor {
         }
 
         const kind = FLAGSTONE_KINDS[Math.floor(rand() * FLAGSTONE_KINDS.length)]!;
-        const sx = kind[0] * (0.82 + rand() * 0.28);
-        const sz = kind[1] * (0.82 + rand() * 0.28);
+        const sx = kind[0] * (0.80 + rand() * 0.30);
+        const sz = kind[1] * (0.80 + rand() * 0.30);
         const sy = isOuter ? 0.14 + rand() * 0.08 : 0.10 + rand() * 0.055;
         const y = sampleIslandHeight(x, z);
-        const yaw = Math.floor(rand() * 4) * (Math.PI * 0.5) + (rand() - 0.5) * 0.28;
-        const unevenLift = rand() < 0.24 ? (rand() * 0.055 - 0.012) : (rand() - 0.5) * 0.026;
+        const yaw = Math.floor(rand() * 4) * (Math.PI * 0.5) + (rand() - 0.5) * 0.32;
+        const unevenLift = rand() < 0.24 ? (rand() * 0.052 - 0.012) : (rand() - 0.5) * 0.026;
         const tx = (rand() - 0.5) * 0.085;
         const tz = (rand() - 0.5) * 0.085;
         const py = y + sy * 0.24 + unevenLift;
         const qi = (x >= 0 ? 1 : 0) | (z >= 0 ? 2 : 0);
 
-        tmpCol.set(FLAGSTONE_PALETTE[Math.floor(rand() * FLAGSTONE_PALETTE.length)] ?? '#d2cee0');
-        tmpCol.multiplyScalar(0.86 + rand() * 0.26);
-        tmpCol.offsetHSL((rand() - 0.5) * 0.024, (rand() - 0.5) * 0.03, (rand() - 0.5) * 0.045);
-        if (isOuter && rand() < 0.38) tmpCol.lerp(mossLerpTarget, 0.20 + rand() * 0.20);
+        pickFlagstoneColor(rand, isOuter, tmpCol);
         quadRaw[qi]!.push(x, py, z, sx, sy, sz, yaw, tx, tz, tmpCol.getHex());
 
-        if (rand() < (isOuter ? 0.30 : 0.08)) {
+        if (rand() < (isOuter ? 0.34 : 0.10)) {
           mossSpots.push(x + step * 0.44, z + step * 0.40, isOuter ? 1 : 0);
         }
       }
     }
 
-    const tex = getStoneTextures();
     this.slabGeoBeveled = buildChippedSlabGeo();
     this.slabGeoSimple = buildSimpleSlabGeo();
-    this.geos.push(this.slabGeoBeveled);
+    const gravelGeo = buildGravelClusterGeo();
+    this.geos.push(this.slabGeoBeveled, gravelGeo);
 
-    // 1) 主倒角石板：按 4 空間象限分塊，自動視錐剔除身後地磚並依距離切換倒角／精簡 LOD
-    const slabMat = new MeshStandardMaterial({
-      color: '#ffffff',
-      vertexColors: true,
-      map: tex.albedo,
-      normalMap: tex.normal,
-      normalScale: new Vector2(1.32, 1.32),
-      roughnessMap: tex.roughness,
-      roughness: 0.87,
-      metalness: 0.03,
-    });
-    applyStandardStoneShader(slabMat, {
-      cacheKey: 'std-ground-flagstones',
-      worldScale: 0.55,
+    // 1) 主倒角石板：共用 T15b 程序化石面著色器，按 4 空間象限分塊自動視錐剔除與 LOD
+    const slabMat = createFlagstoneMaterial({
+      cacheKey: 't15b-flagstones-main-v1',
+      roughness: 0.85,
+      normalScale: 1.45,
       mossStrength: 0.30,
-      mossHeight: 1.4,
-      stainStrength: 0.08,
-      edgeStrength: 0.44,
-      sunsetRim: 0.30,
-      creviceInk: 0.36,
+      wearStrength: 0.90,
+      dirtJointStrength: 0.92,
+      edgeHighlight: 0.58,
+      sunsetRim: 0.28,
     });
     this.mats.push(slabMat);
 
@@ -272,26 +275,16 @@ export class FlagstoneFloor {
       this.group.add(mesh);
     }
 
-    // 2) 走道邊緣磨損路緣石 InstancedMesh（1 Draw Call，中／低畫質改用精簡石板幾何）
-    const curbMat = new MeshStandardMaterial({
-      color: '#ffffff',
-      vertexColors: true,
-      map: tex.albedo,
-      normalMap: tex.normal,
-      normalScale: new Vector2(1.4, 1.4),
-      roughnessMap: tex.roughness,
-      roughness: 0.92,
-      metalness: 0.03,
-    });
-    applyStandardStoneShader(curbMat, {
-      cacheKey: 'std-ground-curbs',
-      worldScale: 0.68,
-      mossStrength: 0.52,
-      mossHeight: 1.8,
-      stainStrength: 0.12,
-      edgeStrength: 0.38,
-      sunsetRim: 0.36,
-      creviceInk: 0.42,
+    // 2) 走道邊緣磨損路緣石 InstancedMesh（1 Draw Call，與碎石共用材質不增 shader program）
+    const curbMat = createFlagstoneMaterial({
+      cacheKey: 't15b-flagstones-curb-v1',
+      roughness: 0.91,
+      normalScale: 1.48,
+      mossStrength: 0.48,
+      wearStrength: 0.25,
+      dirtJointStrength: 0.95,
+      edgeHighlight: 0.46,
+      sunsetRim: 0.30,
     });
     this.mats.push(curbMat);
 
@@ -303,6 +296,32 @@ export class FlagstoneFloor {
     this.curbStore = fillFromRaw(curbMesh, curbRaw);
     this.curbMesh = curbMesh;
     this.group.add(curbMesh);
+
+    // 2b) 路邊交界散落碎石 InstancedMesh（1 Draw Call，共用 curbMat；先洗牌再截斷，確保低／中畫質全島均勻分佈）
+    const totalGravel = gravelRaw.length / RAW_STRIDE;
+    for (let i = totalGravel - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      if (i === j) continue;
+      const a = i * RAW_STRIDE;
+      const b = j * RAW_STRIDE;
+      for (let k = 0; k < RAW_STRIDE; k++) {
+        const tmp = gravelRaw[a + k]!;
+        gravelRaw[a + k] = gravelRaw[b + k]!;
+        gravelRaw[b + k] = tmp;
+      }
+    }
+    const gravelCount = Math.min(720, totalGravel);
+    if (gravelRaw.length > gravelCount * RAW_STRIDE) {
+      gravelRaw.length = gravelCount * RAW_STRIDE;
+    }
+    this.maxGravelCount = gravelCount;
+    const gravelMesh = new InstancedMesh(gravelGeo, curbMat, Math.max(1, gravelCount));
+    gravelMesh.name = 'groundRoadsideGravel';
+    gravelMesh.receiveShadow = true;
+    gravelMesh.castShadow = false;
+    this.gravelStore = fillFromRaw(gravelMesh, gravelRaw);
+    this.gravelMesh = gravelMesh;
+    this.group.add(gravelMesh);
 
     // 3) 石板縫隙與路緣青苔簇 InstancedMesh（改用 8 面八面體省 78% 三角形）
     if (mossSpots.length === 0) mossSpots.push(0, 0, 0);
@@ -370,11 +389,14 @@ export class FlagstoneFloor {
     this.group.add(mossMesh);
   }
 
-  /** 依畫質調整石板倒角幾何與青苔密度 */
+  /** 依畫質調整石板倒角幾何、路邊碎石與青苔密度 */
   applyQuality(level: QualityLevel): void {
     this.quality = level;
     this.curbMesh.geometry = level === 'high' ? this.slabGeoBeveled : this.slabGeoSimple;
     this.mossMesh.count = level === 'low' ? Math.round(this.maxMossCount * 0.45) : this.maxMossCount;
+    const gravelFrac = level === 'low' ? 0.35 : level === 'medium' ? 0.75 : 1.0;
+    this.gravelMesh.count = Math.round(this.maxGravelCount * gravelFrac);
+    this.gravelMesh.visible = this.gravelMesh.count > 0;
     if (level === 'low') {
       for (const p of this.slabPatches) p.mesh.geometry = this.slabGeoSimple;
     } else if (level === 'high') {
@@ -455,6 +477,7 @@ export class FlagstoneFloor {
 
     for (const p of this.slabPatches) processSet(p.mesh, p.store, true);
     processSet(this.curbMesh, this.curbStore, true);
+    processSet(this.gravelMesh, this.gravelStore, false);
 
     // 青苔：彈坑內直接移除，坑緣貼合新地面
     let mossDirty = false;
@@ -502,24 +525,32 @@ export class FlagstoneFloor {
     };
     for (const p of this.slabPatches) restoreSet(p.mesh, p.store);
     restoreSet(this.curbMesh, this.curbStore);
+    restoreSet(this.gravelMesh, this.gravelStore);
     restoreSet(this.mossMesh, this.mossStore);
   }
 
-  /** 回傳石板、路緣石與石縫青苔實例數量（供 debugGroundReport 使用） */
-  getStats(): { flagstones: number; curbs: number; moss: number } {
+  /** 回傳石板、路緣石、路邊碎石與石縫青苔實例數量 */
+  getStats(): { flagstones: number; curbs: number; roadsideGravel: number; moss: number } {
     let flagstones = 0;
     for (const p of this.slabPatches) flagstones += p.mesh.count;
-    return { flagstones, curbs: this.curbMesh.count, moss: this.mossMesh.count };
+    return {
+      flagstones,
+      curbs: this.curbMesh.count,
+      roadsideGravel: this.gravelMesh.visible ? this.gravelMesh.count : 0,
+      moss: this.mossMesh.count,
+    };
   }
 
-  /** 估算石板／路緣石／青苔常駐 JS TypedArray 記憶體大小（bytes） */
+  /** 估算石板／路緣石／路邊碎石／青苔常駐 JS TypedArray 記憶體大小（bytes） */
   estimateHeapBytes(): number {
     const measure = (mesh: InstancedMesh, s: TileStore): number =>
       s.data.byteLength + s.colors.byteLength + s.state.byteLength
       + mesh.instanceMatrix.array.byteLength
       + (mesh.instanceColor ? mesh.instanceColor.array.byteLength : 0)
       + s.deformedOrig.size * 64;
-    let total = measure(this.curbMesh, this.curbStore) + measure(this.mossMesh, this.mossStore);
+    let total = measure(this.curbMesh, this.curbStore)
+      + measure(this.gravelMesh, this.gravelStore)
+      + measure(this.mossMesh, this.mossStore);
     for (const p of this.slabPatches) total += measure(p.mesh, p.store);
     return total;
   }

@@ -40,6 +40,7 @@ export interface GroundStats {
   readonly mushrooms: number;
   readonly flagstones: number;
   readonly curbs: number;
+  readonly roadsideGravel: number;
   readonly moss: number;
 }
 
@@ -66,6 +67,7 @@ export class ArenaGround {
       applyGroundBaseTint(terrainGroup);
     }
     this.flagstones = new FlagstoneFloor(20260409);
+    this.flagstones.applyQuality(initialQuality);
     this.grass = new PainterlyGrassField(607319, initialQuality);
     this.meadow = new GroundMeadowField(20261209, initialQuality);
     this.details = new GroundDetailsField(20261211, initialQuality);
@@ -163,6 +165,7 @@ export class ArenaGround {
       mushrooms: d.mushrooms,
       flagstones: f.flagstones,
       curbs: f.curbs,
+      roadsideGravel: f.roadsideGravel,
       moss: f.moss,
     };
   }

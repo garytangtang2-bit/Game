@@ -184,3 +184,79 @@ export function runGroundDebugReport(ctx: GroundDebugContext): GroundDebugReport
     },
   };
 }
+
+export interface GroundSurfaceDebugReport {
+  readonly quality: QualityLevel;
+  readonly drawCalls: {
+    readonly groundMeshesVisible: number;
+    readonly frameTotalDrawCalls: number;
+  };
+  readonly instances: {
+    readonly flagstones: number;
+    readonly curbs: number;
+    readonly roadsideGravel: number;
+    readonly moss: number;
+    readonly pebbles: number;
+    readonly meadowGrass: number;
+    readonly painterlyGrass: number;
+    readonly flowers: number;
+    readonly fallenLeaves: number;
+    readonly mushrooms: number;
+    readonly surfaceTotal: number;
+    readonly total: number;
+  };
+  readonly programs: {
+    readonly rendererTotal: number;
+    readonly groundMaterials: number;
+  };
+}
+
+/**
+ * T15b 地面表面除錯摘要（window.__game.debugGroundSurface()）：
+ * 同步回傳地面可見 draw calls、各類實例數（石板／路緣石／路邊碎石／青苔／草花細節）與著色器 program 數。
+ */
+export function runGroundSurfaceDebug(
+  renderer: WebGLRenderer,
+  ground: ArenaGround,
+  quality: QualityLevel,
+): GroundSurfaceDebugReport {
+  const stats = ground.getStats();
+  const uniqueMats = new Set<unknown>();
+  ground.group.traverse((obj) => {
+    if (obj instanceof Mesh) {
+      if (Array.isArray(obj.material)) {
+        for (const m of obj.material) uniqueMats.add(m);
+      } else {
+        uniqueMats.add(obj.material);
+      }
+    }
+  });
+  const surfaceTotal = stats.flagstones + stats.curbs + stats.roadsideGravel + stats.moss + stats.pebbles;
+  const total = surfaceTotal + stats.meadowGrass + stats.painterlyGrass
+    + stats.flowers + stats.painterlyFlowers + stats.fallenLeaves + stats.mushrooms;
+  return {
+    quality,
+    drawCalls: {
+      groundMeshesVisible: countVisibleMeshes(ground),
+      frameTotalDrawCalls: renderer.info.render.calls,
+    },
+    instances: {
+      flagstones: stats.flagstones,
+      curbs: stats.curbs,
+      roadsideGravel: stats.roadsideGravel,
+      moss: stats.moss,
+      pebbles: stats.pebbles,
+      meadowGrass: stats.meadowGrass,
+      painterlyGrass: stats.painterlyGrass,
+      flowers: stats.flowers + stats.painterlyFlowers,
+      fallenLeaves: stats.fallenLeaves,
+      mushrooms: stats.mushrooms,
+      surfaceTotal,
+      total,
+    },
+    programs: {
+      rendererTotal: renderer.info.programs?.length ?? 0,
+      groundMaterials: uniqueMats.size,
+    },
+  };
+}

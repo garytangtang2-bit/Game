@@ -10,6 +10,75 @@ export interface BuildingFootprint {
   readonly radius: number;
 }
 
+/** T15a 建築石面近距截圖驗收機位（距離牆面 2–6 m，涵蓋內側大牆、牆腳接觸 AO、拱門與圓塔） */
+export interface BuildingCloseupSpot {
+  readonly id: string;
+  readonly label: string;
+  readonly buildingName: string;
+  readonly distanceM: number;
+  readonly cameraPos: { readonly x: number; readonly y: number; readonly z: number };
+  readonly lookAt: { readonly x: number; readonly y: number; readonly z: number };
+  readonly inspectFocus: string;
+}
+
+/** 產出 5 組針對主島城牆、主鐘樓牆腳、拱門與圓塔的 2–6 m 近距截圖建議點位 */
+export function getBuildingCloseupSpots(): readonly BuildingCloseupSpot[] {
+  const gy = (x: number, z: number): number => sampleIslandHeight(x, z);
+  const nwG = gy(-12, -26);
+  const nkG = gy(10, -26);
+  const wwG = gy(-25, -5);
+  const ewG = gy(25, -4);
+  const swG = gy(-20, 20);
+  const r2 = (n: number): number => Number(n.toFixed(2));
+  return [
+    {
+      id: 'north-wall-inner',
+      label: '北城牆內側近距（石紋、灰縫與三向投影）',
+      buildingName: 'north-wall',
+      distanceM: 3.6,
+      cameraPos: { x: -13.6, y: r2(nwG + 1.8), z: -21.6 },
+      lookAt: { x: -14.4, y: r2(nwG + 1.7), z: -25.1 },
+      inspectFocus: '逐磚色差、灰縫凹線、三向投影細石紋、隨機裂紋與崩角高光',
+    },
+    {
+      id: 'north-keep-foot',
+      label: '北主鐘樓牆腳（接觸 AO、0–1.2 m 濕色與苔蘚）',
+      buildingName: 'north-keep',
+      distanceM: 3.8,
+      cameraPos: { x: 7.4, y: r2(nkG + 1.15), z: -20.8 },
+      lookAt: { x: 9.2, y: r2(nkG + 0.75), z: -23.9 },
+      inspectFocus: '底部 0.6 m 接地接觸 AO、0–1.2 m 濕石漸變、泥漬與朝上面青苔',
+    },
+    {
+      id: 'west-wall-sunlit',
+      label: '西城牆受光面（崩角高光、雨水漬與城垛）',
+      buildingName: 'west-wall',
+      distanceM: 4.1,
+      cameraPos: { x: -20.1, y: r2(wwG + 2.1), z: -5.4 },
+      lookAt: { x: -24.1, y: r2(wwG + 2.2), z: -5.0 },
+      inspectFocus: '夕陽斜光微凹凸受光、垂直雨水漬、轉角石與城垛壓頂',
+    },
+    {
+      id: 'east-wall-arch',
+      label: '東城牆拱門與扶壁（拱券石＋碎片對照測試點）',
+      buildingName: 'east-wall',
+      distanceM: 4.3,
+      cameraPos: { x: 19.9, y: r2(ewG + 1.9), z: -4.6 },
+      lookAt: { x: 24.1, y: r2(ewG + 1.8), z: -4.0 },
+      inspectFocus: '拱門楔石、斜坡扶壁、牆腳苔蘚；可用技能轟擊此處檢視碎片淺色粗糙斷面',
+    },
+    {
+      id: 'sw-tower-masonry',
+      label: '西南圓塔曲面砌石（圓弧錯縫與牆腳基石）',
+      buildingName: 'sw-tower',
+      distanceM: 4.6,
+      cameraPos: { x: -14.8, y: r2(swG + 2.0), z: 16.4 },
+      lookAt: { x: -18.5, y: r2(swG + 1.8), z: 19.0 },
+      inspectFocus: '圓塔石層錯縫、扶壁朝上面青苔與遠近細節過渡無閃爍',
+    },
+  ];
+}
+
 /** 透過石拱橋與主浮空島相連的 3 座近景衛星浮空島規格 */
 export interface SatelliteIslandSpec {
   readonly id: string;

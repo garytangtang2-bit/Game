@@ -1,7 +1,13 @@
 import { InstancedMesh, Matrix4, Scene, Vector3 } from 'three';
 import { ArenaLevel } from './arena/ArenaLevel';
+import {
+  collectBuildingSurfaceReport, type BuildingSurfaceDebugReport,
+} from './arena/destruction/BuildingSurfaceDebug';
 import { gameAudio, installAudioHooks, type AudioDebugReport } from './audio';
-import { runGroundDebugReport, type GroundDebugReport } from './arena/ground/GroundDebugReport';
+import {
+  runGroundDebugReport, runGroundSurfaceDebug,
+  type GroundDebugReport, type GroundSurfaceDebugReport,
+} from './arena/ground/GroundDebugReport';
 import { sampleIslandHeight } from './arena/islandGeo';
 import type { SetpieceCameraStop, SetpieceDebugReport } from './arena/setpieces/types';
 import { runShaderCheck } from './arena/sky/ShaderCheck';
@@ -1954,6 +1960,40 @@ export class Game {
     });
     console.log(
       `[debugGroundReport] quality=${report.quality} | nearGround=${report.near.groundAvgColor.hex} | benchGround=${report.playerBench.groundAvgColor.hex} | nearGrass=${report.near.grassPatchColor.hex} | overview=${report.overview.islandAvgColor.hex} | maxGrass=${report.maxHeight.grassOverallMaxM}m | maxFlower=${report.maxHeight.flowerMaxM}m | heap=${report.memory.jsHeapUsedMB ?? 'n/a'}MB (groundBuf=${report.memory.groundBuffersKB.totalKB}KB) | nearDC=${report.drawCalls.nearFrameDrawCalls}`,
+      report,
+    );
+    return report;
+  }
+
+  /**
+   * T15b 地面石板與泥地表面除錯（?debug 下呼叫 window.__game.debugGroundSurface()）：
+   * 回傳 draw calls、石板／碎石／草花各類實例數與 shader program 數。
+   */
+  debugGroundSurface(): GroundSurfaceDebugReport {
+    const report = runGroundSurfaceDebug(this.pipeline.renderer, this.level.ground, this.pipeline.level);
+    console.log(
+      `[debugGroundSurface] quality=${report.quality} | groundDC=${report.drawCalls.groundMeshesVisible} | frameDC=${report.drawCalls.frameTotalDrawCalls} | surfaceInst=${report.instances.surfaceTotal} (slabs=${report.instances.flagstones}, curbs=${report.instances.curbs}, gravel=${report.instances.roadsideGravel}) | programs=${report.programs.rendererTotal} (groundMats=${report.programs.groundMaterials})`,
+      report,
+    );
+    return report;
+  }
+
+  /**
+   * T15a 建築石面細節除錯（?debug 下呼叫 window.__game.debugBuildingSurface(focus?)）：
+   * 回傳建築破壞系統用咗嘅材質數、program 數與 2–6 m 近距截圖建議點位；可傳入索引或點位 id 立即移鏡檢視。
+   */
+  debugBuildingSurface(focus?: number | string): BuildingSurfaceDebugReport {
+    if (focus !== undefined) this.ensureDebugPlaying(true);
+    const report = collectBuildingSurfaceReport({
+      destructionGroup: this.level.destruction.group,
+      renderer: this.pipeline.renderer,
+      camera: this.camera.camera,
+      quality: this.pipeline.level,
+      focus,
+      renderOnce: () => this.pipeline.render(0),
+    });
+    console.log(
+      `[debugBuildingSurface] quality=${report.quality} | materials=${report.materialCount} (bricks=${report.materialBreakdown.bricks}, arch=${report.materialBreakdown.archParts}, shards=${report.materialBreakdown.fractureShards}) | programs=${report.programCount} (buildingStone=${report.buildingProgramCount}) | shots=${report.closeupShots.length}`,
       report,
     );
     return report;

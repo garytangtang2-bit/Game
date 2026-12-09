@@ -1,6 +1,6 @@
 import {
   BufferAttribute, BufferGeometry, CanvasTexture, DataTexture, IcosahedronGeometry,
-  RepeatWrapping, RGBAFormat, SRGBColorSpace,
+  LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, RGBAFormat, SRGBColorSpace,
 } from 'three';
 
 export interface StoneTextureSet {
@@ -10,6 +10,7 @@ export interface StoneTextureSet {
 }
 
 let cachedStone: StoneTextureSet | null = null;
+let cachedBuildingTriplanar: DataTexture | null = null;
 let cachedFractureAtlas: StoneTextureSet | null = null;
 let cachedSlateRoof: StoneTextureSet | null = null;
 let cachedWoodGate: StoneTextureSet | null = null;
@@ -44,6 +45,113 @@ function fbm(x: number, y: number): number {
     vNoise(x * 4.1 + 23.1, y * 4.1 + 17.8) * 0.14 +
     vNoise(x * 8.2 + 5.9, y * 8.2 + 31.2) * 0.06
   );
+}
+
+/** 週期性無縫平鋪 2D 值噪聲（確保世界座標三向投影於邊界處零接縫） */
+function periodicNoise(u: number, v: number, px: number, py: number, seed: number): number {
+  const x = u * px;
+  const y = v * py;
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const x0 = ((ix % px) + px) % px;
+  const y0 = ((iy % py) + py) % py;
+  const x1 = (x0 + 1) % px;
+  const y1 = (y0 + 1) % py;
+  const a = hash2(x0 + seed * 37, y0 + seed * 19);
+  const b = hash2(x1 + seed * 37, y0 + seed * 19);
+  const c = hash2(x0 + seed * 37, y1 + seed * 19);
+  const d = hash2(x1 + seed * 37, y1 + seed * 19);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+
+function periodicFbm(u: number, v: number, baseFreq: number, seed: number): number {
+  return (
+    periodicNoise(u, v, baseFreq, baseFreq, seed) * 0.50 +
+    periodicNoise(u, v, baseFreq * 2, baseFreq * 2, seed + 1.7) * 0.28 +
+    periodicNoise(u, v, baseFreq * 4, baseFreq * 4, seed + 3.9) * 0.14 +
+    periodicNoise(u, v, baseFreq * 8, baseFreq * 8, seed + 7.3) * 0.08
+  );
+}
+
+/**
+ * T15a 建築石面專用 512×512 無縫三向投影（Triplanar）多通道細部貼圖：
+ * - R：粗石灰岩肌理、礦物細點與鑿痕明暗（近睇 2–6 m 清晰，遠睇硬件 mipmap 零閃爍）
+ * - G：不規則石面微裂紋與風化蝕孔遮罩
+ * - B：連續石面凹凸高度場（供片元法線擾動與受光凹凸感）
+ * - A：石面局部粗糙度權重（蝕坑與裂縫更糙、磨損高點略平滑）
+ */
+export function getBuildingTriplanarTex(): DataTexture {
+  if (cachedBuildingTriplanar) return cachedBuildingTriplanar;
+  const size = 512;
+  const data = new Uint8Array(size * size * 4);
+  const tau = Math.PI * 2;
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      // 多尺度無縫粗石肌理＋水平沉積層理＋細礦物粒＋鑿石斜痕
+      const macro = periodicFbm(u, v, 6, 1.1);
+      const mid = periodicFbm(u, v, 14, 4.3);
+      const fine = periodicNoise(u, v, 64, 64, 9.7);
+      const strata = periodicNoise(u, v, 6, 22, 13.4);
+      const chisel = periodicNoise(u, v, 40, 12, 17.8);
+
+      // 局部風化蝕孔（只在少數位置出現，避免整片發麻）
+      const pitRaw = periodicNoise(u, v, 28, 28, 23.1);
+      const pitPatch = periodicNoise(u, v, 7, 7, 29.5);
+      const pit = pitRaw < 0.16 && pitPatch > 0.42 ? (0.16 - pitRaw) / 0.16 : 0;
+
+      // 週期性無縫微裂紋（沿扭曲相位的細銳折裂，僅覆蓋約 1/3 斑塊）
+      const warp = (macro - 0.5) * 0.62 + (mid - 0.5) * 0.24;
+      const w1 = Math.abs(Math.sin((u * 2 + v * 1 + warp) * tau));
+      const w2 = Math.abs(Math.sin((u * 1 - v * 3 + warp * 0.85) * tau));
+      const crackRegion = Math.max(0, Math.min(1, (periodicNoise(u, v, 5, 5, 41.2) - 0.42) * 3.0));
+      const cr1 = w1 < 0.048 ? (1 - w1 / 0.048) * 0.85 : 0;
+      const cr2 = w2 < 0.036 ? (1 - w2 / 0.036) * 0.65 : 0;
+      const crack = Math.min(1, (cr1 + cr2) * crackRegion);
+
+      // R：石紋明暗（保留高對比細粒與蝕痕，均值 ~0.58）
+      const grainTone = 0.58 + (macro - 0.5) * 0.34 + (mid - 0.5) * 0.24
+        + (fine - 0.5) * 0.18 + (strata - 0.5) * 0.14 + (chisel - 0.5) * 0.08
+        - pit * 0.30 - crack * 0.36;
+      const r = Math.max(0, Math.min(255, Math.round(grainTone * 255)));
+
+      // G：裂紋與蝕坑遮罩
+      const defect = Math.min(1, crack * 0.92 + pit * 0.65);
+      const g = Math.max(0, Math.min(255, Math.round(defect * 255)));
+
+      // B：凹凸高度場（高點凸出、蝕坑與裂縫深凹）
+      const height = 0.56 + (macro - 0.5) * 0.32 + (mid - 0.5) * 0.28
+        + (fine - 0.5) * 0.14 + (strata - 0.5) * 0.10 - pit * 0.38 - crack * 0.48;
+      const b = Math.max(0, Math.min(255, Math.round(height * 255)));
+
+      // A：局部粗糙度因子（裂縫／蝕坑最糙、凸面略經風化磨平）
+      const rough = 0.72 + (1 - Math.max(0, Math.min(1, height))) * 0.24 + defect * 0.16;
+      const a = Math.max(0, Math.min(255, Math.round(Math.min(1, rough) * 255)));
+
+      const idx = (y * size + x) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = a;
+    }
+  }
+
+  const tex = new DataTexture(data, size, size, RGBAFormat);
+  tex.wrapS = RepeatWrapping;
+  tex.wrapT = RepeatWrapping;
+  tex.generateMipmaps = true;
+  tex.minFilter = LinearMipmapLinearFilter;
+  tex.magFilter = LinearFilter;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  cachedBuildingTriplanar = tex;
+  return tex;
 }
 
 /**
@@ -311,17 +419,17 @@ export function getFractureAtlasTextures(): StoneTextureSet {
           img.data[idx] = val; img.data[idx + 1] = val; img.data[idx + 2] = val; img.data[idx + 3] = 255;
         }
       } else {
-        // 內部斷面：偏淺暖白石灰岩，強稜角凹凸與極高粗糙度（0.93–0.99）
-        const ridge = ridgedFbm(u * 9.5 + 3.2, v * 9.5 + 6.7);
-        const chip = fbm(u * 22.0 + 11.1, v * 22.0 + 2.4);
-        const hv = Math.max(0, Math.min(1, 0.30 + ridge * 0.52 + (chip - 0.5) * 0.22));
+        // 內部斷面：偏淺暖白新鮮石灰岩，強稜角晶體劈裂凹凸與極高粗糙度（0.94–0.99）
+        const ridge = ridgedFbm(u * 11.0 + 3.2, v * 11.0 + 6.7);
+        const chip = fbm(u * 26.0 + 11.1, v * 26.0 + 2.4);
+        const hv = Math.max(0, Math.min(1, 0.26 + ridge * 0.58 + (chip - 0.5) * 0.24));
         heightMap[y * w + x] = hv;
-        roughMap[y * w + x] = 0.93 + (1 - hv) * 0.06;
+        roughMap[y * w + x] = 0.94 + (1 - hv) * 0.055;
         if (img) {
-          const base = 242 + (ridge - 0.5) * 28 + (chip - 0.5) * 18;
-          const r = Math.max(195, Math.min(255, Math.round(base + 3)));
-          const g = Math.max(190, Math.min(255, Math.round(base)));
-          const b = Math.max(182, Math.min(255, Math.round(base - 6)));
+          const base = 244 + (ridge - 0.5) * 32 + (chip - 0.5) * 20;
+          const r = Math.max(202, Math.min(255, Math.round(base + 4)));
+          const g = Math.max(196, Math.min(255, Math.round(base + 1)));
+          const b = Math.max(188, Math.min(255, Math.round(base - 5)));
           img.data[idx] = r; img.data[idx + 1] = g; img.data[idx + 2] = b; img.data[idx + 3] = 255;
         }
       }
@@ -331,7 +439,7 @@ export function getFractureAtlasTextures(): StoneTextureSet {
   const albedo = new CanvasTexture(canvas);
   albedo.colorSpace = SRGBColorSpace;
   albedo.wrapS = RepeatWrapping; albedo.wrapT = RepeatWrapping; albedo.needsUpdate = true;
-  const { normal, roughness } = buildNormalAndRough(heightMap, w, h, 7.2, 0.85, 0.14, roughMap);
+  const { normal, roughness } = buildNormalAndRough(heightMap, w, h, 8.0, 0.85, 0.14, roughMap);
   cachedFractureAtlas = { albedo, normal, roughness };
   return cachedFractureAtlas;
 }

@@ -172,21 +172,26 @@ ${GLSL_NOISE_HELPERS}`,
   float ridge = 1.0 - abs(stdNoise3(wp * 2.4 + vec3(4.1, 1.9, 7.3)) * 2.0 - 1.0);
   float chipNoise = stdNoise3(vStdWorldPos * 5.2 + vec3(9.3, 2.7, 6.1));
 
-  // 邊角檢測（局部座標靠近石塊邊緣或法線傾斜於倒角面）
+  // 邊角檢測（修正以第二大軸座標取真正塊邊，而非主面恆為 0.5 的最大值；加距離淡出防閃爍）
+  float camDistS = length(cameraPosition - vStdWorldPos);
+  float nearFadeS = 1.0 - smoothstep(14.0, 48.0, camDistS);
   vec3 lpAbs = abs(vStdLocalPos);
-  float localEdge = smoothstep(0.34, 0.48, max(max(lpAbs.x, lpAbs.y), lpAbs.z));
+  float lpMin = min(lpAbs.x, min(lpAbs.y, lpAbs.z));
+  float lpMax = max(lpAbs.x, max(lpAbs.y, lpAbs.z));
+  float lpSecond = lpAbs.x + lpAbs.y + lpAbs.z - lpMin - lpMax;
+  float localEdge = smoothstep(0.34, 0.48, lpSecond);
   float bevelSlope = 1.0 - max(max(abs(wn.x), abs(wn.y)), abs(wn.z));
   float edgeMask = clamp(localEdge * 0.65 + smoothstep(0.08, 0.36, bevelSlope) * 0.75, 0.0, 1.0);
-  float chipCut = smoothstep(0.70, 0.88, chipNoise) * edgeMask;
+  float chipCut = smoothstep(0.70, 0.88, chipNoise) * edgeMask * (0.25 + 0.75 * nearFadeS);
 
   // 顏料濃淡、高光紙紋與崩角暗影
   vec3 stoneTint = diffuseColor.rgb;
   stoneTint = mix(stoneTint, vec3(0.90, 0.86, 0.79), stdInner * 0.82);
-  stoneTint *= (0.87 + pool * 0.25 + grain * 0.09);
+  stoneTint *= (0.87 + pool * 0.25 + grain * 0.09 * nearFadeS);
   stoneTint *= (1.0 - chipCut * 0.24 * (1.0 - stdInner));
 
   // 倒角磨白高光（石角受日照風化微泛暖白）
-  float edgeHi = edgeMask * (1.0 - chipCut) * uStdParamsB.y * (1.0 - stdInner * 0.5);
+  float edgeHi = edgeMask * (1.0 - chipCut) * uStdParamsB.y * (1.0 - stdInner * 0.5) * (0.30 + 0.70 * nearFadeS);
   stoneTint = mix(stoneTint, stoneTint * 1.24 + vec3(0.06, 0.05, 0.03), edgeHi * 0.55);
 
   // 2) 縫隙與低位／朝上面青苔（moss in crevices）

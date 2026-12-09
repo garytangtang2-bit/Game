@@ -1,9 +1,10 @@
 import {
   Color, DodecahedronGeometry, Euler, Group, InstancedMesh, Matrix4, MeshStandardMaterial,
-  Quaternion, Vector2, Vector3,
+  Quaternion, Vector3,
 } from 'three';
+import { buildChippedSlabGeo } from './ground/ChippedSlabGeo';
+import { createFlagstoneMaterial, pickFlagstoneColor } from './ground/FlagstoneSurfaceShader';
 import { sampleIslandHeight, stonePathFactor } from './islandGeo';
-import { buildBeveledSlabGeo, getStoneTextures } from './ProceduralStoneTex';
 
 /** 3 種不規則石板尺寸型態（0.35–0.60 m，混合錯落取代整齊大瓷磚） */
 const SLAB_TYPES: readonly (readonly [number, number])[] = [
@@ -12,17 +13,9 @@ const SLAB_TYPES: readonly (readonly [number, number])[] = [
   [0.37, 0.35], // 細小補縫方石
 ];
 
-/** 清透冷紫灰石色盤（#cbd0f2 至 #dadbf6）：配合仰角 33° 暖金主光後落在目標石板路 (140–170, 100–125, 130–165)，並保留冷紫陰影層次 */
-const WARM_STONE_PALETTE = [
-  new Color('#cbd0f2'),
-  new Color('#d0d4f3'),
-  new Color('#d5d8f5'),
-  new Color('#dadbf6'),
-];
-
 /**
  * 窄身石板走道與路緣殘石／青苔（2 個 InstancedMesh = 2 draw calls）：
- * - 僅沿 3.8–5.2 m 寬主走道與橋引道鋪設 0.35–0.60 m 暖灰舊石板
+ * - 與 FlagstoneFloor 共用同一套 T15b 程序化石面著色器、不規則缺角倒角幾何與暖冷／帶啡石色盤
  * - 走道外緣加上磨損石欄邊石與碎石，石縫塞入深色青苔簇
  */
 export function buildPlazaSlabs(rand: () => number): Group {
@@ -72,11 +65,8 @@ export function buildPlazaSlabs(rand: () => number): Group {
       sc.set(sx, sy, sz);
       matrices.push(new Matrix4().compose(p, q, sc));
 
-      // 色差嚴格收斂：±3% 色相、±8% 明度，避免彩磚感
-      const base = WARM_STONE_PALETTE[Math.floor(rand() * WARM_STONE_PALETTE.length)]!.clone();
-      base.offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.03, (rand() - 0.5) * 0.08);
-      if (isEdge && rand() < 0.32) base.lerp(new Color('#68784d'), 0.22 + rand() * 0.2);
-      colors.push(base);
+      // 與 FlagstoneFloor 共用逐塊暖灰／冷灰／帶啡色差與外緣泥苔沾染
+      colors.push(pickFlagstoneColor(rand, isEdge, new Color()));
 
       if (rand() < (isEdge ? 0.24 : 0.045)) {
         seamSpots.push({ x: x + step * 0.42, z: z + step * 0.38, edge: isEdge });
@@ -84,16 +74,17 @@ export function buildPlazaSlabs(rand: () => number): Group {
     }
   }
 
-  const tex = getStoneTextures();
-  const slabGeo = buildBeveledSlabGeo();
-  const slabMat = new MeshStandardMaterial({
-    color: '#ffffff',
-    map: tex.albedo,
-    normalMap: tex.normal,
-    normalScale: new Vector2(1.3, 1.3),
-    roughnessMap: tex.roughness,
-    roughness: 0.86,
-    metalness: 0.03,
+  // 與 FlagstoneFloor 共用同一套缺角倒角幾何與程序化石面著色器（同 cacheKey 零額外 program）
+  const slabGeo = buildChippedSlabGeo();
+  const slabMat = createFlagstoneMaterial({
+    cacheKey: 't15b-flagstones-main-v1',
+    roughness: 0.85,
+    normalScale: 1.45,
+    mossStrength: 0.30,
+    wearStrength: 0.90,
+    dirtJointStrength: 0.92,
+    edgeHighlight: 0.58,
+    sunsetRim: 0.28,
   });
   const slabMesh = new InstancedMesh(slabGeo, slabMat, Math.max(1, matrices.length));
   slabMesh.receiveShadow = true;
