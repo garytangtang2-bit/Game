@@ -5,7 +5,7 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 
 ## 心跳（防止兩個 runner 同時做）
 <!-- 每做完一個工作單位（約 15–30 分鐘）就更新呢兩行。另一個 runner 見到 75 分鐘內有更新，就唔好郁，直接結束 -->
-- 最後心跳：2026-12-09 19:20 HKT
+- 最後心跳：2026-12-09 18:35 HKT
 - 由邊個做緊：主 session（/loop）
 
 ## 續做方法（每次醒返都照做）
@@ -58,4 +58,4 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 
 ## 進度記錄
 - 2026-12-09 18:15：建立呢個檔；主 session 開 /loop 自動續做，另設每小時後備排程。5 小時額度用咗 36%、每週 49%。下一步：A1。
-- 2026-12-09 19:20：A1＋A2 完成。原因：(1) 特效預熱邊 compile 邊 render，每個 shader 都同步等；(2) 預熱同收尾 compile 喺「畫面」目標做，但遊戲經後處理畫落 render target，一半 shader（約 470 個）係用唔着嘅版本；(3) dark-lightning／meteor-strike 自帶預熱硬性用畫面目標。改法：全部 compile 改喺 HalfFloat render target；特效預熱分兩階段（全部只 compile → 等驅動平行編譯完 → 逐個 render）；技能／Boss 特效預熱搬去標題畫面背景做，開始掣顯示「準備法術中 xx%」。實測（`?coldcache` 模擬第一次開）：標題 46 → 14.5 秒、可開始 18.8 秒；有 cache 標題 6.2 秒、可開始 7.2 秒；program 993 → 519；冇 cache 下 5 系技能、大招、Boss 4 招第一次出手全部 0 個新 program（Boss 最慢一格 16.9 ms）。未達 12 秒原因：剩低係驅動編譯場景 shader（約 6.5 秒）同 ANGLE 第一次繪製（約 5 秒），再減要合併特效庫 shader，留待之後。建議 Gary demo 前喺現場電腦開一次（之後 6 秒）。下一步：A3。
+- 2026-12-09 18:35：A1＋A2 完成。原因：(1) 特效預熱邊 compile 邊 render，每個 shader 都同步等；(2) 預熱同收尾 compile 喺「畫面」目標做，但遊戲經後處理畫落 render target，一半 shader（約 470 個）係用唔着嘅版本；(3) dark-lightning／meteor-strike 自帶預熱硬性用畫面目標。改法：全部 compile 改喺 HalfFloat render target；特效預熱分兩階段（全部只 compile → 等驅動平行編譯完 → 逐個 render）；技能／Boss 特效預熱搬去標題畫面背景做，開始掣顯示「準備法術中 xx%」。實測（`?coldcache` 模擬第一次開）：標題 46 → 14.5 秒、可開始 18.8 秒；有 cache 標題 6.2 秒、可開始 7.2 秒；program 993 → 519；冇 cache 下 5 系技能、大招、Boss 4 招第一次出手全部 0 個新 program（Boss 最慢一格 16.9 ms）。未達 12 秒原因：剩低係驅動編譯場景 shader（約 6.5 秒）同 ANGLE 第一次繪製（約 5 秒），再減要合併特效庫 shader，留待之後。建議 Gary demo 前喺現場電腦開一次（之後 6 秒）。下一步：A3。
