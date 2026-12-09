@@ -110,7 +110,9 @@ export type WorldHitCallback = (kind: 'basic' | 'skill', hitPos: Vector3, isBuil
 /** 火神劍快版：留俾 H4 大招用（Gary 揀咗火神劍做大招），火系技能已改巨型火球 */
 export const FIRE_GOD_SWORD: SkyStrikeConfig = {
   element: 'fire', vfxId: 'standalone/fire-god-sword', vfxSize: 0.6, impactSec: 1.0,
-  timeline: [[0, 3.4], [1.0, 4.55], [1.8, 5.4], [2.6, 9.0], [3.4, 12.45]],
+  // R2-4（第 2 次面試官評審：大招橙色大圓球遮六成畫面、0.7 s 後仍然遮住）：劈地後只留 0.55 s 爆炸就收，
+  // 之後剩衝擊波環（SkyStrikeSkill.triggerImpact）
+  timeline: [[0, 3.4], [1.0, 4.55], [1.3, 4.9], [1.55, 5.2]],
   blastRadius: 7.0, centerDamage: 2600, edgeDamage: 1000, breakRadius: 7.0, breakForce: 12.0,
   skyHeight: 34,
 };

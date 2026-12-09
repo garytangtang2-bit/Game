@@ -115,6 +115,8 @@ export class SkyStrikeSkill implements SkillEffect {
     const c = this.cfg;
     const broken = ctx.destruction.explode(hit, c.breakRadius, c.breakForce, 0.45);
     gameAudio.play('meteorImpact', hit);
+    // R2-4：主爆炸好快收，留一圈對齊傷害半徑嘅金色衝擊波交代落點
+    this.vfx.spawn('presets/shockwave', { position: hit, size: Math.min(1.8, c.blastRadius * 0.22), color: '#ffc04a' });
     for (const t of ctx.targets) {
       if (!t.alive || t.id === ctx.casterId) continue;
       const dx = t.position.x - hit.x;
