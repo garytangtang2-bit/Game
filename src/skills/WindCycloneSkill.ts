@@ -129,12 +129,16 @@ export class WindCycloneSkill implements SkillEffect {
       // 展示級：旋風體積加大 ~40%
       size: 1.9,
       speed: 1.3,
+      // V3（面試官評審：風系似白煙，睇唔出係風）：預設淡青灰 → 飽和青綠，一眼分到同其他元素
+      color: '#3fe6c0',
       isOpponent,
     });
     inst.dustVfx = this.vfx.spawn('presets/dust-devil', {
       position: this.tmpHitCenter.set(inst.pos.x, ground0, inst.pos.z),
       size: 1.35,
       speed: 1.25,
+      // 地面塵捲由沙色改青綠灰，同旋風同一色系
+      color: '#8fd9c4',
       isOpponent,
     });
     // 出手帶通掃頻＋跟住旋風移動嘅循環呼嘯
@@ -267,8 +271,9 @@ export class WindCycloneSkill implements SkillEffect {
     if (firstHit) {
       this.vfx.spawn('presets/shockwave', {
         position: target.position.clone().setY(target.position.y + 0.5),
-        size: 0.55,
-        color: '#a4dfd1',
+        // V3：首擊風環加大、飽和青綠，命中一刻睇得到「風炸開」
+        size: 0.95,
+        color: '#46e8c4',
       });
     }
   }
