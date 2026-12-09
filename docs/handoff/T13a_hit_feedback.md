@@ -1,6 +1,6 @@
 # T13a 命中回饋（打中敵人要有份量）
 
-先讀 [docs/PROJECT_RULES.md](../PROJECT_RULES.md)、[docs/ARCHITECTURE.md](../ARCHITECTURE.md)、`src/skills/CastJuice.ts`。
+先讀 [_T10_common.md](_T10_common.md)（今次例外：准改下面檔案分工列明嘅技能、Boss、UI 檔案）、[docs/ARCHITECTURE.md](../ARCHITECTURE.md)、`src/skills/CastJuice.ts`。音效已經有（`src/audio/`），命中時可以順手叫現有音效，唔好改音效配方。
 
 ## 量到嘅問題（2026-12-09 試玩，中畫質）
 - 普攻打中 Boss（每下 60 HP）：Boss 完全冇反應，唔震、唔閃、唔後仰；命中點只有一粒細紅點；好似打空氣。
@@ -24,3 +24,5 @@
 ## 驗收
 - typecheck、build 通過；中畫質 60 fps；`debugFirstUsePrograms()` 要 0；燈數唔變。
 - 截圖：命中前、命中嗰幀、命中後 0.2 秒，Boss 有明顯反應。
+
+- 報告寫喺 `assets-src/dev/agy/T13a_report.md`，最後一行寫 `T13A-DONE`。
