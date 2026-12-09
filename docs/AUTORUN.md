@@ -1,0 +1,60 @@
+# 自動長任務：做晒缺口清單（2026-12-09 開始）
+
+Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usage 都 mark 低，去到有返 usage 自動重新開始，唔好每次都要我叫」。
+目標：星期五 2026-12-11 見遊戲公司前，將 `docs/BACKLOG.md` 全部做晒。
+
+## 心跳（防止兩個 runner 同時做）
+<!-- 每做完一個工作單位（約 15–30 分鐘）就更新呢兩行。另一個 runner 見到 75 分鐘內有更新，就唔好郁，直接結束 -->
+- 最後心跳：2026-12-09 18:15 HKT
+- 由邊個做緊：主 session（/loop）
+
+## 續做方法（每次醒返都照做）
+1. 讀呢個檔、`docs/BACKLOG.md`、`git log --oneline -15`、`git status`。
+2. 睇「心跳」：如果唔係自己，而且 75 分鐘內更新過 → 唔好做嘢，結束。
+3. 用 `get_usage` 睇 5 小時額度：
+   - **≥ 90%**：喺「進度記錄」寫低做到邊、下一步係乜，commit 同 push，然後停。後備排程會喺額度重置後自動接手。
+   - 否則：更新心跳，揀「任務隊列」第一個未完成項目繼續做。
+4. 做完一項：驗收（數字＋截圖）→ commit 同 push → 更新試玩版 → 喺隊列打 ✅、寫 commit 號 → 喺 `BACKLOG.md` 劃走。
+5. 有冇改到嘢都要喺「進度記錄」加一行（時間、做咗乜、下一步）。
+6. 卡住超過 2 次嘗試：記低原因同替代方案，跳去下一項，唔好停成個任務。
+
+## 任務隊列（按次序）
+| # | 任務 | 誰做 | 狀態 |
+|---|---|---|---|
+| A1 | 載入時間 38 秒 → 目標 < 12 秒（查 shader 預熱、素材載入、Rapier 初始化，加載入進度條） | Claude | 待做 |
+| A2 | 第一次放大招 4 個陰影深度 shader 即場編譯（33 ms），加入預熱 | Claude | 待做 |
+| A3 | T13a 餘下：五系元素專屬命中特效、傷害數字加強（暴擊、元素色、彈出動畫） | Claude（手感） | 待做 |
+| A4 | Boss 三階段（66%／33% 轉階段過場、咆哮、加速或新招）；最後一擊慢動作＋鏡頭環繞＋崩塌石雨；勝利評級 S/A/B＋戰績；死亡畫面＋「再來一局」完全重置實測 | Claude（節奏）＋agy（崩塌特效） | 待做 |
+| A5 | 土系技能打中 Boss 時大塊黑／橙平面碎片，逐格檢查修靚 | Claude | 待做 |
+| B1 | 主角背後長袍橙色光邊太搶；主角塊面得一個平色 | agy medium | 待做 |
+| B2 | 遠景雲似低多邊形 | agy medium | 待做 |
+| B3 | 重擊倒地再起身（程序姿勢）；出手幀杖頂閃光 | Claude（手感） | 待做 |
+| B4 | 標題畫面按鈕 hover 動畫、設定頁；暫停選單（繼續、設定、按鍵表、返回標題） | agy medium | 待做 |
+| C1 | 西南塔穿模 0.51 m；`debugClipTest` 腳底誤差 0.35 m 逐個位查 | Claude | 待做 |
+| C2 | 打窿效能 7.6 ms → 4 ms | Claude | 待做 |
+| D1 | 新手引導（開場 20 秒：移動 → 普攻 → 技能 → 閃避 → 大招，做到就消失） | agy medium | 待做 |
+| D2 | 鎖定 Boss 部位（Tab／右鍵長按，鏡頭輔助跟隨，**唔係自動吸附**） | Claude | 待做 |
+| D3 | 連擊計數同元素連攜（冰後接雷、火加風變火龍捲） | Claude | 待做 |
+| D4 | 重力黑洞技能（第 6 招或者替換，唔好影響現有 5 招） | agy high | 待做 |
+| E1 | 最後：錄一條完整打法影片做 demo 後備（存 `assets-src/dev/demo/`） | Claude | 待做 |
+| — | Mac M1 實機效能（只有 Gary 可以做，唔使理） | Gary | — |
+
+## 硬性規矩（每次都要守）
+- 回覆同 commit 訊息用廣東話（繁體）；commit 訊息結尾 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`；每個可運行步驟 commit 同 push；唔開 PR。
+- 唔可以 commit `assets-src/`、`.env`、`node_modules/`、`dist/`；唔可以 push `r3c-hair` 分支。分支：`claude/eager-galileo-qkrm81`。
+- 禁用 `any`；關鍵邏輯寫中文註解；TypeScript strict 要過（`npx tsc --noEmit -p .`）。
+- 素材必須可合法商用（CC0、CC-BY 或明確允許商用），新素材記入 `CREDITS.md`。**下載任何嘢之前要問 Gary**（00gamedevs 素材已預先批准）→ 自動模式入面唔好下載新素材，用程序生成。
+- 唔可以模仿真人或現有作品角色；唔用收費 API；API key 只放 `.env`；MPFB2 唔可以引用。
+- 唔可以用「示意」「簡化版」「TODO」交差；做唔到要寫原因同替代方案。
+- 唔可以靠感覺宣佈完成：數字＋截圖證明。每次都要過：`debugCastPoses().passed`、`debugFirstUsePrograms().newProgramCount === 0`、60 fps、console 冇錯誤。
+- 實作分工：普通 → agy `gemini-4-neon-medium`；困難 → `gemini-4-neon-high`；手感（打擊感、受擊、閃避、移動重量）由 Claude 親自做；agy 週額用晒 → Claude 自己做。禁用 Codex；agy 唔用 xhigh。開 agy 前 `"$LOCALAPPDATA/agy/bin/agy.exe" usage` 查額度。
+- 唔好向 00gamedevs POST usage；外部請求唔放 Gary 個人資料。
+
+## 驗收程序（備忘）
+- 試做版：`E:/CV/展示/Game-stage`（port 4175）：`rm -rf "$S/src"; cp -r src "$S/src"; cd "$S" && npx vite build`。
+- 試玩版：`E:/CV/展示/Game-play`（port 4173）：`rm -rf "$P/src"; git archive HEAD | tar -x -C "$P"; cd "$P" && npx vite build`。
+- 瀏覽器：`http://localhost:4175/?debug&q=medium` → 等約 38 秒 → 撳開始 (400,457) → `window.__game`；`g.opponent.aiEnabled=false`；量待機要等 ≥ 2.8 秒。
+- 截圖存 `assets-src/dev/screens/<日期>_<任務>/`。
+
+## 進度記錄
+- 2026-12-09 18:15：建立呢個檔；主 session 開 /loop 自動續做，另設每小時後備排程。5 小時額度用咗 36%、每週 49%。下一步：A1。
