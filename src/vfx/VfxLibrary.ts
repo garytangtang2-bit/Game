@@ -24,6 +24,8 @@ import { defaultOptions as flameMagicBoltDefaults } from './lib/standalone/flame
 import createHellfirePillar, { defaultOptions as hellfirePillarDefaults } from './lib/standalone/hellfire-pillar.js';
 import createIcePillarSkill, { defaultOptions as icePillarSkillDefaults } from './lib/standalone/ice-pillar-skill.js';
 import createMeteorStrike, { defaultOptions as meteorStrikeDefaults } from './lib/standalone/meteor-strike.js';
+import createDoomsdayMeteor, { defaultOptions as doomsdayMeteorDefaults } from './lib/standalone/doomsday-meteor.js';
+import createFireGodSword, { defaultOptions as fireGodSwordDefaults } from './lib/standalone/fire-god-sword.js';
 import createSpellCircle, { defaultOptions as spellCircleDefaults } from './lib/standalone/spell-indicator-circle.js';
 import createSpellRect, { defaultOptions as spellRectDefaults } from './lib/standalone/spell-indicator-rectangle.js';
 import createSpellSector, { defaultOptions as spellSectorDefaults } from './lib/standalone/spell-indicator-sector.js';
@@ -32,6 +34,7 @@ import createStarbladeExplosion, { defaultOptions as starbladeExplosionDefaults 
 import createThousandSlashes, { defaultOptions as thousandSlashesDefaults } from './lib/standalone/thousand-slashes.js';
 
 import { createFlameBoltHandle } from './FlameBoltAdapter';
+import { withCameraRender } from './CameraRenderAdapter';
 import type { VfxHandle, VfxId, VfxOptions, VfxOwner } from './types';
 
 export type VfxCategory = 'projectile' | 'beam' | 'burst' | 'area' | 'vortex' | 'smoke' | 'shield' | 'indicator';
@@ -109,6 +112,9 @@ export const VFX_LIBRARY: Readonly<Record<VfxId, VfxRegistryEntry>> = {
   'presets/dust-devil': entry(createDustDevil, dustDevilDefaults, 'vortex', 'player', 3, [0.3, 1.8]),
   // ── 玩家：土 ──
   'standalone/meteor-strike': entry(createMeteorStrike, meteorStrikeDefaults, 'area', 'player', 3, [0.22, 0.985, 1.46], { quality: false }),
+  // 展示級大招式（Gary 2026-12-09：要睇清楚成個釋放過程）：原速播放，預熱取樣覆蓋成條時間線，確保延遲建構嘅材質全部預先編譯
+  'standalone/doomsday-meteor': entry(createDoomsdayMeteor, doomsdayMeteorDefaults, 'area', 'player', 2, [0.4, 1.5, 3.0, 4.5, 6.0, 8.0, 11.0, 14.5, 18.0], { quality: false }),
+  'standalone/fire-god-sword': entry((o) => withCameraRender(createFireGodSword(o)), fireGodSwordDefaults, 'area', 'player', 2, [0.4, 1.5, 2.8, 4.0, 5.5, 7.5, 10.0], { quality: false }),
   // ── 玩家：F 大招 ──
   'standalone/starblade-cataclysm': entry(createStarbladeCataclysm, starbladeCataclysmDefaults, 'beam', 'player', 1, [11.9, 13.5, 18.0]),
   'standalone/starblade-explosion': entry(createStarbladeExplosion, starbladeExplosionDefaults, 'burst', 'player', 2, [0.08, 0.55, 1.2], { quality: false }),

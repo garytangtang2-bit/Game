@@ -20,6 +20,8 @@ export type PlayerVfxId =
   | 'presets/wind-vortex'
   | 'presets/dust-devil'
   | 'standalone/meteor-strike'
+  | 'standalone/doomsday-meteor'
+  | 'standalone/fire-god-sword'
   | 'standalone/starblade-cataclysm'
   | 'standalone/starblade-explosion'
   | 'presets/prism-parry';

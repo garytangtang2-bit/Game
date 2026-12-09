@@ -1,4 +1,5 @@
 import { type PerspectiveCamera, Vector3 } from 'three';
+import { skillShowcase } from './SkillShowcaseCamera';
 import type { Time } from '../core/Time';
 
 /** 一局戰績（結算畫面用） */
@@ -53,6 +54,7 @@ export class MatchDirector {
   constructor(private readonly time: Time) {}
 
   reset(): void {
+    skillShowcase.reset();
     this.elapsed = 0;
     this.dealt = 0;
     this.taken = 0;
@@ -114,6 +116,8 @@ export class MatchDirector {
 
   /** 每幀（真實時間）更新慢動作；大招運鏡進行中唔好搶世界慢動作 */
   update(realDt: number, ultActive: boolean): void {
+    // 天降技能展示鏡頭用真實時間計（慢動作期間都要順住墜落節奏）
+    skillShowcase.update(realDt);
     if (this.finisherTimer >= 0) {
       this.finisherTimer += realDt;
       const t = this.finisherTimer;
@@ -138,7 +142,10 @@ export class MatchDirector {
 
   /** 最後一擊鏡頭：0.6 秒由玩家鏡頭平滑過渡到環繞軌道，之後慢慢轉 70°、拉近同向下跟住崩塌 */
   applyCamera(camera: PerspectiveCamera): void {
-    if (this.finisherTimer < 0) return;
+    if (this.finisherTimer < 0) {
+      skillShowcase.apply(camera);
+      return;
+    }
     const t = this.finisherTimer;
     const orbitT = Math.min(1, t / FINISHER_SEC);
     const ease = 1 - Math.pow(1 - orbitT, 2.2);

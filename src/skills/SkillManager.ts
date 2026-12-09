@@ -23,10 +23,9 @@ import { AIM_MAX_DISTANCE, AimRaycaster } from './AimRaycaster';
 import { BasicAttackSystem, type BasicAttackHitInfo } from './BasicAttackSystem';
 import { CastJuice } from './CastJuice';
 import { createChargeTuning, getChargeDuration, type ChargeTuning } from './ChargeTuning';
-import { FireTornadoSkill } from './FireTornadoSkill';
+import { SkyStrikeSkill, type SkyStrikeConfig } from './SkyStrikeSkill';
 import { GlacierSpikeSkill } from './GlacierSpikeSkill';
 import { LightningDragonSkill } from './LightningDragonSkill';
-import { MeteorFallSkill } from './MeteorFallSkill';
 import { UltimatePillarSkill } from './UltimatePillarSkill';
 import { WindCycloneSkill } from './WindCycloneSkill';
 import {
@@ -99,6 +98,20 @@ export type WorldHitCallback = (kind: 'basic' | 'skill', hitPos: Vector3, isBuil
  * - 右鍵施放所選元素技能（全部沿螢幕正中準星射線發出，無距離上限與無吸附）；
  * - F 鍵大招落於準星命中點。
  */
+
+/** 火：火神劍墜落（fire-god-sword）。實測原速時間線：1.2 s 烏雲聚集、2.5–3.6 s 巨劍下墜、約 4.6 s 劈地、6 s 火柱、8.5 s 碎石熔岩 */
+const FIRE_GOD_SWORD: SkyStrikeConfig = {
+  element: 'fire', vfxId: 'standalone/fire-god-sword', vfxSize: 0.9, impactSec: 4.6,
+  blastRadius: 9.0, centerDamage: 1000, edgeDamage: 280, breakRadius: 9.0, breakForce: 12.0,
+  skyHeight: 34, holdAfterImpact: 2.2,
+};
+/** 土：極大末日隕石（doomsday-meteor）。實測原速時間線：雲層裂開、4.5 s 巨型火隕石壓頂、約 5.3 s 撞地、之後火柱同熔岩裂地擴散 */
+const DOOMSDAY_METEOR: SkyStrikeConfig = {
+  element: 'earth', vfxId: 'standalone/doomsday-meteor', vfxSize: 1.0, impactSec: 5.3,
+  // 舊隕石傷害半徑 7 m，按 Gary「範圍大多 50% 以內」放大到 10.5 m
+  blastRadius: 10.5, centerDamage: 1200, edgeDamage: 300, breakRadius: 10.5, breakForce: 13.0,
+  skyHeight: 42, holdAfterImpact: 2.4,
+};
 export class SkillManager {
   readonly group = new Group();
   readonly juice: CastJuice;
@@ -109,7 +122,7 @@ export class SkillManager {
   private readonly aim: AimRaycaster;
   private readonly skills = new Map<ElementId, SkillEffect>();
   private readonly cooldowns: Record<ElementId, number> = { fire: 0, ice: 0, lightning: 0, wind: 0, earth: 0 };
-  private readonly cooldownMax: Record<ElementId, number> = { fire: 2.2, ice: 2.0, lightning: 6.0, wind: 4.0, earth: 8.0 };
+  private readonly cooldownMax: Record<ElementId, number> = { fire: 11.0, ice: 2.0, lightning: 6.0, wind: 4.0, earth: 14.0 };
   private readonly tmpHandPos = new Vector3();
   private readonly tmpTargetPos = new Vector3();
   private readonly castPhaseListeners = new Set<CastPhaseListener>();
@@ -163,11 +176,12 @@ export class SkillManager {
     this.juice = new CastJuice(time, camera, pipeline, tuning);
     this.basicAttack = new BasicAttackSystem(physics, destruction, vfx);
 
-    const fire = new FireTornadoSkill(vfx);
+    // 火、土改用展示級天降技（Gary 2026-12-09：火神劍墜落、極大末日隕石；原速播放完整時間線）
+    const fire = new SkyStrikeSkill(vfx, FIRE_GOD_SWORD);
     const ice = new GlacierSpikeSkill(vfx);
     const lightning = new LightningDragonSkill(vfx);
     const wind = new WindCycloneSkill(vfx);
-    const earth = new MeteorFallSkill(vfx);
+    const earth = new SkyStrikeSkill(vfx, DOOMSDAY_METEOR);
     this.ultimate = new UltimatePillarSkill(vfx);
     this.skills.set('fire', fire);
     this.skills.set('ice', ice);
