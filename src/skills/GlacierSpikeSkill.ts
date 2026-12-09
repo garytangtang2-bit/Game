@@ -1,5 +1,6 @@
 import { Group, Vector3 } from 'three';
 import { gameAudio } from '../audio';
+import { sampleIslandHeight } from '../arena/islandGeo';
 import { COMBAT_CONST, type FighterId, type SkillHazard } from '../gameplay/combat/types';
 import { CollisionGroups, Group as PhysicsGroup } from '../physics/Groups';
 import type { VfxHandle } from '../vfx/types';
@@ -45,6 +46,9 @@ export class GlacierSpikeSkill implements SkillEffect {
   private spearCursor = 0;
 
   private readonly tmpPos = new Vector3();
+  /** R2-2：地面尖冰位置同向上法線 */
+  private readonly tmpGround = new Vector3();
+  private readonly upNormal = new Vector3(0, 1, 0);
   private readonly tmpNorm = new Vector3();
   private readonly tmpTanA = new Vector3();
 
@@ -213,6 +217,18 @@ export class GlacierSpikeSkill implements SkillEffect {
       normal,
       color: '#b8e5ff',
       size: 1.4,
+      isOpponent,
+    });
+    // R2-2（第 2 次面試官評審：冰冇冰柱、只係 Boss 變白藍）：命中位正下方地面再由地底刺出一組大尖冰，
+    // 遮住技能名淨睇剪影都知係冰
+    this.tmpGround.set(hitPos.x, sampleIslandHeight(hitPos.x, hitPos.z), hitPos.z);
+    this.vfx.spawn('standalone/ice-pillar-skill', {
+      position: this.tmpGround,
+      normal: this.upNormal,
+      color: '#22b8f0',
+      // 1.7 時尖冰高出畫面、碎冰塞滿成個畫面 → 0.9 約同 Boss 一樣高
+      size: 0.9,
+      speed: 1.4,
       isOpponent,
     });
 
