@@ -5,7 +5,7 @@ import {
 
 /**
  * 單獨將 Boss 渲染至 256×256 離屏 RenderTarget，量度發光像素（emissive 貢獻 > 閾值）
- * 佔 Boss 可見像素的百分比（目標 ≤ 8%）。
+ * 佔 Boss 可見像素的百分比（T12b 目標 ≤ 7%）。
  *
  * 步驟：
  * 1) 暫時隱藏場景內除 bossRoot 與燈光外的頂層物件，於透明背景渲染一次取得 Boss 可見像素遮罩；
@@ -109,7 +109,7 @@ export function measureBossGlowRatio(
 
   const ratio = bossPixels > 0 ? Number(((glowPixels / bossPixels) * 100).toFixed(2)) : 0;
   console.log(
-    `[debugBossGlowRatio] ${ratio}% (${glowPixels}/${bossPixels} px) | 門檻 ≤ 8% | 達標: ${ratio <= 8 ? '是' : '否'}`,
+    `[debugBossGlowRatio] ${ratio}% (${glowPixels}/${bossPixels} px) | 門檻 ≤ 7% | 達標: ${ratio <= 7 ? '是' : '否'}`,
   );
   return ratio;
 }

@@ -2,22 +2,24 @@ import {
   BoxGeometry, BufferAttribute, BufferGeometry, CatmullRomCurve3, Color,
   CylinderGeometry, IcosahedronGeometry, Matrix4, Quaternion, TorusGeometry, TubeGeometry, Vector3,
 } from 'three';
+import { buildLayeredCoreGeo, buildLayeredEyesGeo } from './BossCoreGeo';
+import { appendAncientArmorAndChains } from './BossDecorParts';
 import { createSeededRng } from './BossRockBuilder';
 
 const TMP_V = new Vector3();
 
 /**
- * 建構肩背遺跡與植被裝飾合併幾何（1 draw call）：
- * 1) 斷裂古堡石柱碎件（含八角柱身、柱頭凸緣與拱石塊，參考 stone-arch.js）
- * 2) 半埋於肩背的古堡巨型雕石環（stone ring on shoulders）
- * 3) 垂掛樹根與藤蔓（CatmullRom 曲線管體，隨風輕擺）
- * 4) 肩背小灌木叢、青苔塊與細草簇（風場搖曳）
+ * 建構肩背遺跡、古代護甲／鎖鏈與多層植被裝飾合併幾何（1 draw call）：
+ * 1) 斷裂古堡石柱碎件、巨型雕石環與肩脊碎石（aDecorKind = 0）
+ * 2) 肩背青苔毯、深淺層次灌木、細草簇與垂掛藤根（aDecorKind = 1）
+ * 3) 古代風化青銅肩甲護片、鉚釘扣條與互扣鐵鎖鏈（aDecorKind = 2）
  */
 export function buildShoulderBackDecorGeo(): BufferGeometry {
   const rng = createSeededRng(9041);
   const pos: number[] = [];
   const col: number[] = [];
   const wind: number[] = [];
+  const kinds: number[] = [];
 
   const pushGeo = (
     geo: BufferGeometry,
@@ -25,6 +27,7 @@ export function buildShoulderBackDecorGeo(): BufferGeometry {
     rx: number, ry: number, rz: number,
     baseColor: Color,
     windTop: number,
+    kind = 0,
     invertWind = false,
   ): void => {
     const nonIdx = geo.index ? geo.toNonIndexed() : geo;
@@ -48,10 +51,11 @@ export function buildShoulderBackDecorGeo(): BufferGeometry {
       const tY = (ly - minY) / spanY;
       TMP_V.set(pA.getX(i), ly, pA.getZ(i)).applyMatrix4(m);
       pos.push(TMP_V.x, TMP_V.y, TMP_V.z);
-      const shade = 0.78 + tY * 0.30;
+      const shade = kind === 1 ? (0.64 + tY * 0.48) : (0.78 + tY * 0.30);
       col.push(baseColor.r * shade, baseColor.g * shade, baseColor.b * shade);
       const wFactor = invertWind ? (1 - tY) : tY;
       wind.push(windTop * wFactor * wFactor);
+      kinds.push(kind);
     }
     if (nonIdx !== geo) nonIdx.dispose();
     geo.dispose();
@@ -83,11 +87,12 @@ export function buildShoulderBackDecorGeo(): BufferGeometry {
     pushGeo(new BoxGeometry(0.66, 0.86, 0.84), vx, vy, 1.05, 0.24, 0, a - Math.PI * 0.5, trimStone, 0);
   }
 
-  // 3) 肩背與背脊厚青苔毯＋灌木叢（加大體積與翠綠明度，20 m 外一眼可辨）
-  const mossA = new Color('#4c762e');
-  const mossB = new Color('#6a9838');
-  const bushDark = new Color('#365f24');
-  const bushBright = new Color('#649634');
+  // 3) 肩背與背脊多層深淺青苔毯＋灌木叢（kind = 1，深墨綠基部 → 暖橄欖葉尖）
+  const mossDeep = new Color('#2d4d1d');
+  const mossMid = new Color('#4a7529');
+  const mossTip = new Color('#6d9936');
+  const bushDark = new Color('#284b1a');
+  const bushBright = new Color('#629231');
   for (let i = 0; i < 14; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const x = side * (0.95 + rng() * 3.15);
@@ -95,7 +100,8 @@ export function buildShoulderBackDecorGeo(): BufferGeometry {
     const z = -1.25 + rng() * 2.65;
     const g = new IcosahedronGeometry(0.68 + rng() * 0.42, 1);
     g.scale(1.45, 0.42, 1.25);
-    pushGeo(g, x, y, z, (rng() - 0.5) * 0.32, rng() * 6.28, (rng() - 0.5) * 0.32, i % 3 === 0 ? mossB : mossA, 0);
+    const mc = i % 3 === 0 ? mossTip : i % 3 === 1 ? mossMid : mossDeep;
+    pushGeo(g, x, y, z, (rng() - 0.5) * 0.32, rng() * 6.28, (rng() - 0.5) * 0.32, mc, 0, 1);
   }
   const bushAnchors: readonly [number, number, number][] = [
     [-3.45, 2.75, 0.25], [3.35, 2.70, 0.15], [-1.75, 3.05, 1.15],
@@ -113,26 +119,30 @@ export function buildShoulderBackDecorGeo(): BufferGeometry {
         by + k * 0.24 + rng() * 0.18,
         bz + (rng() - 0.5) * 0.65,
         (rng() - 0.5) * 0.5, rng() * 6.28, (rng() - 0.5) * 0.5,
-        k === 2 ? bushBright : bushDark,
+        k === 2 ? bushBright : k === 1 ? mossMid : bushDark,
         0.38,
+        1,
       );
     }
   }
 
-  // 4) 細草簇（加高草葉，隨風搖曳 aWindWeight = 1）
+  // 4) 肩膊與頂部細草簇（多層綠調深淺，隨風搖曳 aWindWeight = 1，kind = 1）
+  const grassDark = new Color('#446e24');
   const grassCol = new Color('#6fa138');
-  for (let i = 0; i < 32; i++) {
-    const x = (rng() - 0.5) * 7.6;
-    const y = 2.25 + rng() * 1.15;
+  const grassSun = new Color('#8ab044');
+  for (let i = 0; i < 42; i++) {
+    const x = (rng() - 0.5) * 7.8;
+    const y = 2.20 + rng() * 1.18;
     const z = -1.15 + rng() * 2.75;
-    const blade = new CylinderGeometry(0.024, 0.135, 0.85 + rng() * 0.68, 4);
-    blade.translate(0, 0.42, 0);
-    pushGeo(blade, x, y, z, (rng() - 0.5) * 0.55, rng() * 6.28, (rng() - 0.5) * 0.55, grassCol, 1.0);
+    const blade = new CylinderGeometry(0.02, 0.125, 0.75 + rng() * 0.78, 4);
+    blade.translate(0, 0.38, 0);
+    const gc = i % 3 === 0 ? grassSun : i % 3 === 1 ? grassCol : grassDark;
+    pushGeo(blade, x, y, z, (rng() - 0.5) * 0.58, rng() * 6.28, (rng() - 0.5) * 0.58, gc, 1.0, 1);
   }
 
-  // 5) 粗壯垂掛樹根與藤蔓（自肩背垂落 2.5–4.4 m，20 m 外清楚可見剪影）
+  // 5) 粗壯垂掛樹根與藤蔓（自肩背垂落 2.5–4.4 m）
   const rootCol = new Color('#5c412b');
-  const vineCol = new Color('#3f6e28');
+  const vineCol = new Color('#3a6924');
   for (let i = 0; i < 14; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const x0 = side * (1.35 + rng() * 3.15);
@@ -147,64 +157,28 @@ export function buildShoulderBackDecorGeo(): BufferGeometry {
     ]);
     const isVine = i >= 7;
     const tube = new TubeGeometry(curve, 8, isVine ? 0.11 : 0.16, 5, false);
-    pushGeo(tube, 0, 0, 0, 0, 0, 0, isVine ? vineCol : rootCol, isVine ? 0.58 : 0.30, true);
+    pushGeo(tube, 0, 0, 0, 0, 0, 0, isVine ? vineCol : rootCol, isVine ? 0.58 : 0.30, isVine ? 1 : 0, true);
   }
+
+  // 6) 古代金屬肩甲護片、鉚釘扣條、垂掛鐵鎖鏈與肩背碎石塊（豐富剪影）
+  appendAncientArmorAndChains(pushGeo, rng);
 
   const out = new BufferGeometry();
   out.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
   out.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
   out.setAttribute('aWindWeight', new BufferAttribute(new Float32Array(wind), 1));
+  out.setAttribute('aDecorKind', new BufferAttribute(new Float32Array(kinds), 1));
   out.computeVertexNormals();
   out.computeBoundingSphere();
   return out;
 }
 
-/** 建立胸口弱點發光核心多面體幾何（銳利切割晶體，配外圍石框與 coreGlow 材質） */
+/** 建立胸口嵌入式分層弱點核心幾何（凹陷背碗＋熱白內核＋橙金中層＋雙向旋轉符文環） */
 export function buildCoreCrystalGeo(): BufferGeometry {
-  const raw = new IcosahedronGeometry(0.92, 1);
-  const geo = raw.index ? raw.toNonIndexed() : raw;
-  const p = geo.getAttribute('position');
-  const cols = new Float32Array(p.count * 3);
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const facet = 1 + 0.12 * Math.sign(Math.sin(x * 4.5 + y * 3.8)) * 0.6;
-    p.setXYZ(i, x * 1.05 * facet, y * 1.18 * facet, z * 0.62 * facet);
-    cols[i * 3] = 1.0;
-    cols[i * 3 + 1] = 0.85;
-    cols[i * 3 + 2] = 0.45;
-  }
-  geo.setAttribute('color', new BufferAttribute(cols, 3));
-  geo.computeVertexNormals();
-  if (raw !== geo) raw.dispose();
-  return geo;
+  return buildLayeredCoreGeo();
 }
 
-/** 建立頭部兩道銳利狹窄發光眼縫（嵌入厚重眉岩之下，非圓球眼） */
+/** 建立頭部兩道銳利狹窄發光眼縫（嵌入厚重眉岩之下，中央熔金亮芯＋焦暗邊） */
 export function buildTwinEyesGeo(): BufferGeometry {
-  const pos: number[] = [];
-  const col: number[] = [];
-  for (const side of [-1, 1] as const) {
-    // 斜角菱形扁條眼縫：配合收細頭部位置，嵌入眉岩之下
-    const slit = new BoxGeometry(0.46, 0.12, 0.16);
-    const g = slit.toNonIndexed();
-    slit.dispose();
-    const m = new Matrix4().compose(
-      new Vector3(side * 0.42, 0.14, -0.96),
-      new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), side * 0.18),
-      new Vector3(1, 1, 1),
-    );
-    const p = g.getAttribute('position');
-    for (let i = 0; i < p.count; i++) {
-      TMP_V.set(p.getX(i), p.getY(i), p.getZ(i)).applyMatrix4(m);
-      pos.push(TMP_V.x, TMP_V.y, TMP_V.z);
-      col.push(1.0, 0.9, 0.55);
-    }
-    g.dispose();
-  }
-  const out = new BufferGeometry();
-  out.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
-  out.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
-  out.computeVertexNormals();
-  out.computeBoundingSphere();
-  return out;
+  return buildLayeredEyesGeo();
 }
