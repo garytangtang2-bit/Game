@@ -3,9 +3,9 @@ import { islandEdgeRadius, sampleIslandHeight, stonePathFactor } from '../../are
 import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 
-/** 角色碰撞膠囊尺寸（半徑 0.46 m、半柱高 0.24 m、總高 1.40 m），完整包覆兜帽、肩披、腰袋與法杖 */
-export const CHAR_CAPSULE_RADIUS = 0.46;
-export const CHAR_CAPSULE_HALF_HEIGHT = 0.24;
+/** 角色碰撞膠囊尺寸（半徑 0.42 m、半柱高 0.48 m、總高 1.80 m），完整包覆 1.75 m 寫實主角、兜帽、肩披與法杖 */
+export const CHAR_CAPSULE_RADIUS = 0.42;
+export const CHAR_CAPSULE_HALF_HEIGHT = 0.48;
 export const CHAR_CAPSULE_TOTAL_HEIGHT = CHAR_CAPSULE_HALF_HEIGHT * 2 + CHAR_CAPSULE_RADIUS * 2;
 
 /** Rapier 角色控制器防穿模參數（較大 skin offset 與合理台階高度，避免壓入磚角或卡上基石） */
@@ -16,9 +16,9 @@ export const CHAR_SNAP_GROUND_DIST = 0.24;
 export const CHAR_MAX_SLOPE_RAD = (46 * Math.PI) / 180;
 export const CHAR_MIN_SLOPE_SLIDE_RAD = (54 * Math.PI) / 180;
 
-/** 角色間最小水平中心距（雙半徑 0.92 m + 0.06 m 緩衝 = 0.98 m），防止貼身重疊穿模 */
+/** 角色間最小水平中心距（雙半徑 0.84 m + 0.06 m 緩衝 = 0.90 m），防止貼身重疊穿模 */
 export const CHAR_MIN_SEPARATION = CHAR_CAPSULE_RADIUS * 2 + 0.06;
-export const CHAR_SEPARATION_HEIGHT_BAND = 1.38;
+export const CHAR_SEPARATION_HEIGHT_BAND = 1.80;
 
 /** 計算石板走道表層相對地形函數的平滑墊高（對應 PlazaSlabs 視覺厚度的平均頂面，避免腳陷入石板） */
 export function samplePathSlabLift(x: number, z: number): number {

@@ -24,6 +24,8 @@ export interface PoseUpdateInput {
   readonly localAccelX: number;
   readonly grounded: boolean;
   readonly phase: number;
+  /** true 時已由每招專屬關鍵幀施法動畫驅動上肢，停用舊版通用施法疊加避免互相拉扯 */
+  readonly isDedicatedCastActive?: boolean;
 }
 
 /**
@@ -125,15 +127,15 @@ export class ProceduralPoseRig {
     this.castReleaseFlash = Math.max(0, this.castReleaseFlash - dt * 4.5);
     if (this.castPhase === 'recover' && this.castProgress >= 0.99) this.castPhase = 'none';
 
-    this.applyBoneOffsets(inp.isFlying, inp.phase);
+    this.applyBoneOffsets(inp.isFlying, inp.phase, Boolean(inp.isDedicatedCastActive));
   }
 
-  private applyBoneOffsets(isFlying: boolean, phase: number): void {
+  private applyBoneOffsets(isFlying: boolean, phase: number, suppressGenericCast: boolean): void {
     const boost = Math.max(0, this.boostSpring.value);
     const hover = Math.max(0, this.hoverSpring.value);
     const crouch = Math.max(0, this.landSpring.value);
-    const cast = this.castWeight;
-    const rel = this.castReleaseFlash;
+    const cast = suppressGenericCast ? 0 : this.castWeight;
+    const rel = suppressGenericCast ? 0 : this.castReleaseFlash;
     const heavyCast = this.castKind === 'ultimate' || this.castKind === 'earth' || this.castKind === 'lightning' ? 1.25 : 1.0;
 
     // 脊椎與胸腔：加速拉直、降落微前傾、蓄力微後仰蓄勢、釋放前壓

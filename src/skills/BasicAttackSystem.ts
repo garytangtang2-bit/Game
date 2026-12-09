@@ -2,6 +2,7 @@ import { Group, Vector3 } from 'three';
 import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
 import { sampleIslandHeight } from '../arena/islandGeo';
 import { elementIndex, gameAudio } from '../audio';
+import type { CastKind } from '../gameplay/character/AnimConfig';
 import type { CombatTarget, DamageEvent, FighterId } from '../gameplay/combat/types';
 import { CollisionGroups, Group as PhysicsGroup } from '../physics/Groups';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
@@ -20,6 +21,10 @@ const BASIC_BUILD_RADIUS = 0.9;
 export const BASIC_HIT_EXTRA_RADIUS = 0.55;
 /** 擦身而過火花觸發半徑（m） */
 const BASIC_NEAR_MISS_RADIUS = 1.5;
+/** 普攻 3 段連招接續窗口（秒，0.8 秒內再按接下一段，否則重頭） */
+export const BASIC_COMBO_WINDOW = 0.8;
+const BASIC_COMBO_KINDS: readonly CastKind[] = ['basic1', 'basic2', 'basic3'];
+
 const UP = new Vector3(0, 1, 0);
 
 interface BasicVfxSpec {
@@ -67,7 +72,9 @@ export class BasicAttackSystem {
   readonly group = new Group();
   private readonly pool: BoltSlot[] = [];
   private cursor = 0;
-  private nextHand: HandSide = 'left';
+  private nextHand: HandSide = 'right';
+  private comboIndex = 0;
+  private comboWindowTimer = 0;
   private fireCooldown = 0;
   private spread = 0;
   private firingNow = false;
@@ -107,6 +114,22 @@ export class BasicAttackSystem {
 
   canFire(): boolean {
     return this.fireCooldown <= 0;
+  }
+
+  /** 檢視下一次普攻對應的 3 段連招動作 ID（不推進段數） */
+  peekComboCastKind(): CastKind {
+    const idx = this.comboWindowTimer > 0 ? this.comboIndex : 0;
+    return BASIC_COMBO_KINDS[idx]!;
+  }
+
+  /** 推進 3 段普攻連招（0.8 秒內再按接下一段，逾時自動重回第 ① 段） */
+  advanceComboCastKind(): CastKind {
+    const idx = this.comboWindowTimer > 0 ? this.comboIndex : 0;
+    const kind = BASIC_COMBO_KINDS[idx]!;
+    this.comboIndex = (idx + 1) % BASIC_COMBO_KINDS.length;
+    this.comboWindowTimer = BASIC_COMBO_WINDOW;
+    this.nextHand = kind === 'basic2' ? 'left' : 'right';
+    return kind;
   }
 
   fire(
@@ -170,6 +193,10 @@ export class BasicAttackSystem {
     onHitFeedback: (info: BasicAttackHitInfo) => void,
   ): void {
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    if (this.comboWindowTimer > 0) {
+      this.comboWindowTimer = Math.max(0, this.comboWindowTimer - dt);
+      if (this.comboWindowTimer === 0) this.comboIndex = 0;
+    }
     if (!holdingFire) this.firingNow = false;
     this.spread = Math.max(0, this.spread - dt / 0.2);
 
@@ -317,7 +344,9 @@ export class BasicAttackSystem {
     this.fireCooldown = 0;
     this.spread = 0;
     this.firingNow = false;
-    this.nextHand = 'left';
+    this.nextHand = 'right';
+    this.comboIndex = 0;
+    this.comboWindowTimer = 0;
     for (const b of this.pool) {
       b.active = false;
       if (b.vfx) {

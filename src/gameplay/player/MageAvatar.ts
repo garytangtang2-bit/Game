@@ -1,24 +1,28 @@
 import {
-  Box3, Group, type Mesh, type MeshStandardMaterial, Object3D, Vector3, type WebGLRenderer,
+  Group, type Mesh, type MeshStandardMaterial, Object3D, Vector3, type WebGLRenderer,
 } from 'three';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 import { getGltfLoader } from '../../render/Loaders';
 import { HandLightningArcs } from '../../skills/HandLightningArcs';
-import { CROSSFADE, type CastKind, TARGET_CHAR_HEIGHT } from '../character/AnimConfig';
+import {
+  CAST_CLIP_SPECS, CROSSFADE, type CastEmitterKind, type CastKind,
+} from '../character/AnimConfig';
 import { CastVfxRig } from '../character/CastVfxRig';
 import { CharacterAnimController } from '../character/CharacterAnimController';
 import {
   createAccessoryDetailMaterial, PLAYER_CHAR_STYLE, styleKayKitCharacter,
 } from '../character/CharacterMaterials';
 import {
-  buildArcaneFocusMesh, buildBodyAccessoriesMesh, buildHoodTrimMesh, PLAYER_PART_PALETTE,
+  buildArcaneFocusMesh, buildBodyAccessoriesMesh, buildHoodTrimMesh,
+  PLAYER_PART_PALETTE, STAFF_TIP_LOCAL_POS,
 } from '../character/CharacterParts';
 import { FlightTrailPool } from '../character/FlightTrailPool';
 import { FootGroundIK } from '../character/FootGroundIK';
+import { applyHeroProportions, type HeroProportionStats } from '../character/HeroProportions';
 import { HitFlashController } from '../character/HitFlash';
 import { type CharacterRenderStats, measureCharacterRenderStats } from '../character/KayKitRig';
 import { ProceduralPoseRig } from '../character/ProceduralPoseRig';
-import { PLAYER_CLOTH_PALETTE, ShaderCloth } from '../character/ShaderCloth';
+import { PLAYER_CLOTH_LENGTHS, PLAYER_CLOTH_PALETTE, ShaderCloth } from '../character/ShaderCloth';
 
 export interface MageMotionState {
   velocity: Vector3;
@@ -43,6 +47,7 @@ export class MageAvatar {
   private readonly modelHolder = new Group();
   private readonly leftHandAnchor = new Object3D();
   private readonly rightHandAnchor = new Object3D();
+  private readonly staffTipAnchor = new Object3D();
   private readonly leftFootAnchor = new Object3D();
   private readonly rightFootAnchor = new Object3D();
   private readonly castVfx = new CastVfxRig('#ff7a1c', '#a855ff', '#ffaa55', 9527);
@@ -52,6 +57,7 @@ export class MageAvatar {
 
   private physics: PhysicsWorld | null = null;
   private anim: CharacterAnimController | null = null;
+  private proportions: HeroProportionStats | null = null;
   private cloth: ShaderCloth | null = null;
   private handArcs: HandLightningArcs | null = null;
   private accMat: MeshStandardMaterial | null = null;
@@ -76,8 +82,12 @@ export class MageAvatar {
   private flightBank = 0;
   private glowSmooth = 0;
   private hoverSmooth = 0;
+  private lastUpperOnlyMotion = false;
   private readonly tmpHandL = new Vector3();
   private readonly tmpHandR = new Vector3();
+  private readonly tmpStaffTip = new Vector3();
+  private readonly tmpMidA = new Vector3();
+  private readonly tmpMidB = new Vector3();
   private readonly tmpTrailHL = new Vector3();
   private readonly tmpTrailHR = new Vector3();
   private readonly tmpTrailFL = new Vector3();
@@ -90,6 +100,7 @@ export class MageAvatar {
     this.root.add(this.castVfx.mesh);
     this.leftHandAnchor.name = 'handAnchorL';
     this.rightHandAnchor.name = 'handAnchorR';
+    this.staffTipAnchor.name = 'staffTipAnchor';
   }
 
   /** 注入物理世界以啟用逐腳射線貼地對齊 */
@@ -97,45 +108,44 @@ export class MageAvatar {
     this.physics = physics;
   }
 
-  /** 非同步載入 KayKit 紅袍法師並組裝 00GameDevs 標準細節材質、配件、動態布料與施法特效層 */
+  /** 非同步載入 KayKit 紅袍法師並套用寫實 6.5 頭身骨骼比例（1.75 m）、配件、加長動態布料與施法特效層 */
   async load(renderer: WebGLRenderer): Promise<void> {
     const gltf = await getGltfLoader(renderer).loadAsync('./assets/models/mage_player.glb');
     const model = gltf.scene;
     model.rotation.y = Math.PI; // KayKit 正面朝 +Z，轉向 -Z 對齊 PlayerController
-    const box = new Box3().setFromObject(model);
-    const height = Math.max(0.1, box.max.y - box.min.y);
-    const scale = TARGET_CHAR_HEIGHT / height;
-    model.scale.setScalar(scale);
-    model.position.y = -box.min.y * scale;
+
+    // 0) 載入時一次過重塑骨骼至寫實比例（6.5 頭身、1.75 m）並建立反向縮放配件錨點
+    this.proportions = applyHeroProportions(model, gltf.animations);
+    const { chestAcc, staffMount, headAcc } = this.proportions.anchors;
 
     // 1) 主體材質細節著色器（布紋、金飾微閃、皮革壓紋、夕陽輪廓光）並隱藏僵硬靜態 Rogue_Cape
     styleKayKitCharacter(model, PLAYER_CHAR_STYLE);
 
-    // 2) assembleObject 風格多零件合併裝飾（共用 1 個細節材質，每骨僅 1 draw call）
+    // 2) assembleObject 風格多零件合併裝飾（掛載於已抵消非均勻縮放的錨點，零變形）
     const acc = createAccessoryDetailMaterial(PLAYER_CHAR_STYLE);
     this.accMat = acc.material;
     this.accTimeUniform = acc.timeUniform;
-    const chest = model.getObjectByName('chest') ?? model;
-    const head = model.getObjectByName('head') ?? chest;
     const handL = model.getObjectByName('hand.l') ?? model;
     const handR = model.getObjectByName('hand.r') ?? model;
 
     const bodyAcc = buildBodyAccessoriesMesh(PLAYER_PART_PALETTE, acc.material, 11);
     const hoodAcc = buildHoodTrimMesh(PLAYER_PART_PALETTE, acc.material, 73);
     const focusAcc = buildArcaneFocusMesh(PLAYER_PART_PALETTE, acc.material, 149);
-    chest.add(bodyAcc.mesh);
-    head.add(hoodAcc.mesh);
-    handR.add(focusAcc.mesh);
+    chestAcc.add(bodyAcc.mesh);
+    headAcc.add(hoodAcc.mesh);
+    staffMount.add(focusAcc.mesh);
     this.accMeshes.push(bodyAcc.mesh, hoodAcc.mesh, focusAcc.mesh);
 
-    // 3) GPU 頂點著色器次要動態布料（長披風＋雙腰帶飄尾＋分層袍擺，帶身體與雙腿動態球體防穿模約束）
-    this.cloth = new ShaderCloth(PLAYER_CLOTH_PALETTE);
-    chest.add(this.cloth.mesh);
+    // 3) GPU 頂點著色器次要動態布料（加長版長披風＋雙腰帶飄尾＋分層袍擺，適配 1.75 m 身高）
+    this.cloth = new ShaderCloth(PLAYER_CLOTH_PALETTE, PLAYER_CLOTH_LENGTHS);
+    chestAcc.add(this.cloth.mesh);
     this.cloth.bind(model);
 
-    // 4) 手部／腳部錨點與 2–4 m 紫色多分支電弧
+    // 4) 手心、法杖頂魔晶與腳部錨點＋紫色多分支電弧
     handL.add(this.leftHandAnchor);
     handR.add(this.rightHandAnchor);
+    this.staffTipAnchor.position.set(STAFF_TIP_LOCAL_POS[0], STAFF_TIP_LOCAL_POS[1], STAFF_TIP_LOCAL_POS[2]);
+    focusAcc.mesh.add(this.staffTipAnchor);
     const footL = model.getObjectByName('foot.l') ?? model;
     const footR = model.getObjectByName('foot.r') ?? model;
     footL.add(this.leftFootAnchor);
@@ -150,10 +160,10 @@ export class MageAvatar {
     this.anim = new CharacterAnimController(model, gltf.animations);
   }
 
-  /** 預留施法 API：於出招幀（或 maxReleaseSec 上限）resolve */
-  cast(kind: CastKind, maxReleaseSec?: number): Promise<void> {
+  /** 播放專屬施法動畫：跑動／飛行時自動使用上半身分層，企定時使用全身版本 */
+  cast(kind: CastKind, targetReleaseSec?: number): Promise<void> {
     if (!this.anim) return Promise.resolve();
-    return this.anim.cast(kind, maxReleaseSec);
+    return this.anim.cast(kind, targetReleaseSec, this.lastUpperOnlyMotion);
   }
 
   /** 更新左右手裝備元素對應的魔光與符文環顏色 */
@@ -168,12 +178,13 @@ export class MageAvatar {
     this.arcHoldTimer = Math.max(this.arcHoldTimer, 1.15);
   }
 
-  /** 大招讀條專用：浮空高度（m）與雙手高舉施法姿勢 */
+  /** 大招讀條專用：浮空高度（m）與浮空張臂仰天→合掌向下專屬動作 */
   setUltFloat(height: number, raising: boolean): void {
     this.ultFloatHeight = Math.max(0, height);
     if (raising && !this.ultRaising) {
-      this.anim?.cancelCast();
-      this.anim?.play('Spellcast_Raise', CROSSFADE.fast, true);
+      if (this.anim && this.anim.activeCastKind !== 'ultimate') {
+        void this.anim.cast('ultimate', 1.40, false);
+      }
       this.handBoostL = Math.max(this.handBoostL, 2.8);
       this.handBoostR = Math.max(this.handBoostR, 2.8);
     }
@@ -186,14 +197,55 @@ export class MageAvatar {
     if (animName) this.anim?.play(animName, 0, false);
   }
 
-  /** 取得指定手部世界座標（模型未載入時回退至胸口前方） */
+  /** 取得指定手部世界座標（模型未載入時回退至 1.75 m 胸口高度） */
   getHandWorldPosition(hand: 'left' | 'right', out: Vector3): Vector3 {
     const node = hand === 'left' ? this.leftHandAnchor : this.rightHandAnchor;
     if (node.parent) {
       this.root.updateMatrixWorld(true);
       return node.getWorldPosition(out);
     }
-    return out.copy(this.root.position).setY(this.root.position.y + 0.9);
+    return out.copy(this.root.position).setY(this.root.position.y + 1.28);
+  }
+
+  /** 取得指定發射部位世界座標（杖頭／左掌／右掌／雙掌中點） */
+  getEmitterWorldPosition(emitter: CastEmitterKind, out: Vector3): Vector3 {
+    this.root.updateMatrixWorld(true);
+    if (emitter === 'staffTip' && this.staffTipAnchor.parent) {
+      return this.staffTipAnchor.getWorldPosition(out);
+    }
+    if (emitter === 'leftHand') return this.getHandWorldPosition('left', out);
+    if (emitter === 'rightHand') return this.getHandWorldPosition('right', out);
+    if (emitter === 'bothHands' && this.leftHandAnchor.parent && this.rightHandAnchor.parent) {
+      this.leftHandAnchor.getWorldPosition(this.tmpMidA);
+      this.rightHandAnchor.getWorldPosition(this.tmpMidB);
+      return out.addVectors(this.tmpMidA, this.tmpMidB).multiplyScalar(0.5);
+    }
+    return this.getHandWorldPosition('right', out);
+  }
+
+  /** 依招式 ID 取得對應發射點世界座標（杖頭／掌心／雙掌中點） */
+  getCastOriginWorldPosition(kind: CastKind, out: Vector3): Vector3 {
+    return this.getEmitterWorldPosition(CAST_CLIP_SPECS[kind].emitter, out);
+  }
+
+  /** 回傳載入時實測的寫實身高與頭身比資訊 */
+  getProportionStats(): HeroProportionStats | null {
+    return this.proportions;
+  }
+
+  /** 除錯專用：將主角即時切換至指定招式的出手幀並回傳杖頭／掌心世界座標 */
+  sampleCastPoseAtRelease(kind: CastKind, outEmitter: Vector3): {
+    emitter: CastEmitterKind;
+    releaseSec: number;
+    durationSec: number;
+  } {
+    const spec = CAST_CLIP_SPECS[kind];
+    const timing = this.anim
+      ? this.anim.sampleCastAtRelease(kind)
+      : { releaseSec: spec.durationSec * spec.releaseRatio, durationSec: spec.durationSec };
+    this.root.updateMatrixWorld(true);
+    this.getEmitterWorldPosition(spec.emitter, outEmitter);
+    return { emitter: spec.emitter, releaseSec: timing.releaseSec, durationSec: timing.durationSec };
   }
 
   /** 回傳角色目前渲染 draw calls 與三角形統計（供驗證 ≤12 DC、≤40k tris） */
@@ -269,14 +321,16 @@ export class MageAvatar {
     this.phase += dt * (flying ? 4.2 : 2.6);
     if (this.accTimeUniform) this.accTimeUniform.value += dt;
 
-    // 1) 更新角色骨骼動畫並逐腳取樣地面高度（先跑動畫再算骨盆下沉量）
+    // 1) 更新角色骨骼動畫與上下身分層（跑動／飛行中播上半身施法、企定時播全身版本）
+    this.lastUpperOnlyMotion = flying || !state.grounded || state.dashing || speed > 0.45;
     if (this.anim) {
+      this.anim.syncCastLayer(this.lastUpperOnlyMotion);
       if (!this.dead) this.updateLocomotionAnim(dt, state, speed);
       this.anim.update(dt);
     }
     this.footIK.sample(
       dt, this.physics, this.root,
-      state.grounded, !this.dead && !flying && this.ultFloatHeight < 0.02,
+      state.grounded, !this.dead && !flying && this.ultFloatHeight < 0.02 && !this.anim?.isFullBodyCast,
     );
 
     // 2) 程序化姿勢疊加（彈簧阻尼飛行前傾≤35°／側傾≤30°、懸停微浮、加速拉直雙手後擺、降落屈膝、施法姿勢）
@@ -299,6 +353,7 @@ export class MageAvatar {
       localAccelX: accelLat,
       grounded: state.grounded,
       phase: this.phase,
+      isDedicatedCastActive: Boolean(this.anim?.isCasting || this.ultRaising),
     });
     this.flightPitch = this.poseRig.pitchRad;
     this.flightBank = this.poseRig.bankRad;
@@ -340,7 +395,13 @@ export class MageAvatar {
       this.rightHandAnchor.getWorldPosition(this.tmpHandR);
       this.root.worldToLocal(this.tmpHandR);
     } else {
-      this.tmpHandR.set(0.28, 0.78, -0.22);
+      this.tmpHandR.set(0.32, 1.15, -0.22);
+    }
+    if (this.staffTipAnchor.parent) {
+      this.staffTipAnchor.getWorldPosition(this.tmpStaffTip);
+      this.root.worldToLocal(this.tmpStaffTip);
+    } else {
+      this.tmpStaffTip.copy(this.tmpHandR).add(new Vector3(0, 0.35, -0.2));
     }
 
     const runeLevel = this.dead ? 0 : Math.max(
@@ -348,12 +409,16 @@ export class MageAvatar {
       castInfo?.runeLevel ?? 0,
       this.forcedArcLevel > 0.5 ? 0.95 : 0,
     );
+    const activeCast = this.anim?.activeCastKind ?? null;
+    const staffBoost = activeCast === 'basic1' || activeCast === 'fire' || activeCast === 'lightning' ? 0.95 : 0.35;
     this.castVfx.update({
       dt,
       leftHandLocal: this.tmpHandL,
       rightHandLocal: this.tmpHandR,
       leftGlow: this.dead ? 0 : this.glowSmooth + this.handBoostL,
       rightGlow: this.dead ? 0 : this.glowSmooth + this.handBoostR,
+      staffTipLocal: this.tmpStaffTip,
+      staffGlow: this.dead ? 0 : this.glowSmooth * 0.85 + this.handBoostR + runeLevel * staffBoost,
       runeLevel,
       releaseBurst: castInfo?.releaseBurst ?? 0,
       hoverLevel: this.dead ? 0 : this.hoverSmooth,
@@ -424,7 +489,8 @@ export class MageAvatar {
     this.jumpStartTimer = Math.max(0, this.jumpStartTimer - dt);
     this.landTimer = Math.max(0, this.landTimer - dt);
     this.hitTimer = Math.max(0, this.hitTimer - dt);
-    if (anim.isCasting || this.hitTimer > 0 || this.forcedArcLevel > 0 || this.ultRaising) return;
+    // 只有全身施法才鎖定下肢；跑動／飛行中的上半身分層施法容許下半身繼續切換跑、跳、飛、閃避
+    if (anim.isFullBodyCast || this.hitTimer > 0 || this.forcedArcLevel > 0 || this.ultRaising) return;
 
     // 計算相對角色面向的本地前後／左右分量（前 = -Z，右 = +X）
     const fx = -Math.sin(state.yaw);

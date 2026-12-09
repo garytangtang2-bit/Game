@@ -82,6 +82,16 @@ export class ThirdPersonCamera {
     this.boostTargetWeight = active ? 1 : 0;
   }
 
+  /** 同步 camera.json 預設值至外部 tuning 物件（令 1.75 m 主角佔畫面約 27% 高度） */
+  syncDefaultTuning(target: { shoulderOffset: number; pivotHeight: number; distance: number }): void {
+    target.shoulderOffset = data.shoulderOffset;
+    target.pivotHeight = data.pivotHeight;
+    target.distance = data.distance;
+    this.shoulderOffset = data.shoulderOffset;
+    this.pivotHeight = data.pivotHeight;
+    this.distance = data.distance;
+  }
+
   /** 直接設定朝向（重新開始、過場用） */
   reset(yaw: number, pitch = data.defaultPitch): void {
     this.yaw = yaw;

@@ -1,7 +1,10 @@
 import {
   type AnimationAction, type AnimationClip, AnimationMixer, LoopOnce, LoopRepeat, type Object3D,
 } from 'three';
-import { CAST_CLIP_NAME, CAST_RELEASE_RATIO, CROSSFADE, type CastKind, LOOP_CLIPS } from './AnimConfig';
+import {
+  CAST_CLIP_SPECS, CROSSFADE, type CastKind, LOOP_CLIPS,
+} from './AnimConfig';
+import { buildAllProceduralCastClips } from './castClips';
 
 /** 參照 00GameDevs meteor-strike.js getStageInfo 的施法四段時序狀態 */
 export type CastStageId = 'idle' | 'anticipation' | 'charge' | 'release' | 'followthrough';
@@ -20,30 +23,42 @@ function smoothstep01(a: number, b: number, x: number): number {
 }
 
 interface PendingCast {
+  kind: CastKind;
   action: AnimationAction;
+  upperOnly: boolean;
   releaseTime: number;
   resolved: boolean;
   resolve: () => void;
 }
 
 /**
- * 封裝 Three.js AnimationMixer：處理交叉淡入（0.15–0.25s）、單次／循環切換與施法出招幀 Promise。
+ * 封裝 Three.js AnimationMixer：
+ * - 自動於載入時建置全套 9 招程序化施法動畫（全身＋上半身分層）與下半身移動軌道；
+ * - 跑動／飛行時採「上半身施法＋下半身繼續跑或飛」分層疊播；企定時採全身版本呈現下蹲與單膝跪低；
+ * - 支援依每招實際蓄力／發射時間精準對齊出手幀。
  */
 export class CharacterAnimController {
   readonly mixer: AnimationMixer;
   private readonly actions = new Map<string, AnimationAction>();
+  private baseLocoName = 'Idle';
   private currentName = '';
   private currentAction: AnimationAction | null = null;
+  private castOverlayAction: AnimationAction | null = null;
   private pendingCast: PendingCast | null = null;
+  private castKind: CastKind | null = null;
+  private castUpperOnly = false;
   private castTimer = 0;
   private castDuration = 0;
   private castReleaseTime = 0;
+  private castTimeScale = 1;
 
   constructor(root: Object3D, clips: readonly AnimationClip[]) {
     this.mixer = new AnimationMixer(root);
-    for (const clip of clips) {
+    const allClips = buildAllProceduralCastClips(root, clips);
+    for (const clip of allClips) {
       const action = this.mixer.clipAction(clip);
-      if (LOOP_CLIPS.has(clip.name)) {
+      const baseName = clip.name.endsWith('_Lower') ? clip.name.slice(0, -6) : clip.name;
+      if (LOOP_CLIPS.has(baseName)) {
         action.setLoop(LoopRepeat, Infinity);
       } else {
         action.setLoop(LoopOnce, 1);
@@ -54,16 +69,23 @@ export class CharacterAnimController {
     this.play('Idle', 0);
   }
 
-  get activeClip(): string {
-    return this.currentName;
-  }
+  get activeClip(): string { return this.currentName; }
+  get isCasting(): boolean { return this.castTimer > 0; }
+  get activeCastKind(): CastKind | null { return this.castTimer > 0 ? this.castKind : null; }
+  get isFullBodyCast(): boolean { return this.castTimer > 0 && !this.castUpperOnly; }
+  get isUpperBodyCast(): boolean { return this.castTimer > 0 && this.castUpperOnly; }
 
-  get isCasting(): boolean {
-    return this.castTimer > 0;
-  }
-
-  /** 切換動畫並執行平滑交叉淡入 */
+  /** 切換移動／一般動畫；若正處於上半身分層施法，自動切至對應 _Lower 下半身軌道避免覆蓋雙手 */
   play(name: string, fade: number = CROSSFADE.normal, forceRestart = false): AnimationAction | null {
+    const isLoco = !name.startsWith('Cast_');
+    if (isLoco) this.baseLocoName = name;
+    const resolvedName = isLoco && this.castUpperOnly && this.castTimer > 0
+      ? (this.actions.has(`${name}_Lower`) ? `${name}_Lower` : name)
+      : name;
+    return this.playInternal(resolvedName, fade, forceRestart);
+  }
+
+  private playInternal(name: string, fade: number, forceRestart: boolean): AnimationAction | null {
     const next = this.actions.get(name);
     if (!next) return null;
     if (this.currentName === name && !forceRestart) return next;
@@ -81,41 +103,97 @@ export class CharacterAnimController {
   }
 
   /**
-   * 播放施法動畫，並回傳 Promise 於「出招幀」時 resolve。
-   * 可傳入 maxReleaseSec 上限（例如雷龍 0.30 秒快速蓄力出龍，避免長動畫空檔）。
+   * 播放專屬施法動畫，於「出招幀」resolve Promise。
+   * @param targetReleaseSec 若指定（如 skillCharge 蓄力時間），自動微調播放速率令出手幀精準對齊發射時刻
+   * @param upperOnly true＝跑動／飛行時只播上半身施法、下半身繼續跑或飛；false＝企定時播全身版
    */
-  cast(kind: CastKind, maxReleaseSec?: number): Promise<void> {
+  cast(kind: CastKind, targetReleaseSec?: number, upperOnly = false): Promise<void> {
     this.cancelCast();
-    const clipName = CAST_CLIP_NAME[kind];
-    const action = this.play(clipName, CROSSFADE.fast, true);
-    if (!action) return Promise.resolve();
+    const spec = CAST_CLIP_SPECS[kind];
+    const useUpper = upperOnly && kind !== 'ultimate';
+    const clipName = useUpper ? spec.upperClipName : spec.clipName;
+    const targetAction = this.actions.get(clipName);
+    if (!targetAction) return Promise.resolve();
 
-    const duration = Math.max(0.25, action.getClip().duration);
-    const defaultRelease = duration * CAST_RELEASE_RATIO[kind];
-    const releaseTime = maxReleaseSec !== undefined ? Math.min(defaultRelease, maxReleaseSec) : defaultRelease;
-    if (maxReleaseSec !== undefined && defaultRelease > maxReleaseSec) {
-      // 加快動畫播放速率令手勢與 0.3 秒出招瞬間精準對齊
-      const speed = Math.min(2.6, defaultRelease / Math.max(0.12, maxReleaseSec));
-      action.setEffectiveTimeScale(speed);
-      this.castDuration = duration / speed;
-    } else {
-      this.castDuration = kind === 'channel' ? Math.min(duration, 0.9) : duration;
-    }
+    const rawDur = Math.max(0.20, targetAction.getClip().duration);
+    const defaultRelease = rawDur * spec.releaseRatio;
+    const speed = targetReleaseSec !== undefined
+      ? Math.max(0.35, Math.min(3.2, defaultRelease / Math.max(0.06, targetReleaseSec)))
+      : 1.0;
+
+    this.castKind = kind;
+    this.castUpperOnly = useUpper;
+    this.castTimeScale = speed;
+    this.castDuration = rawDur / speed;
+    this.castReleaseTime = defaultRelease / speed;
     this.castTimer = this.castDuration;
-    this.castReleaseTime = releaseTime;
+
+    if (useUpper) {
+      this.ensureLowerLocomotion();
+      targetAction.reset().setEffectiveTimeScale(speed).setEffectiveWeight(1).fadeIn(0.08).play();
+      this.castOverlayAction = targetAction;
+    } else {
+      const act = this.playInternal(clipName, CROSSFADE.fast, true);
+      act?.setEffectiveTimeScale(speed);
+    }
 
     return new Promise<void>((resolve) => {
-      this.pendingCast = { action, releaseTime, resolved: false, resolve };
+      this.pendingCast = {
+        kind, action: targetAction, upperOnly: useUpper,
+        releaseTime: this.castReleaseTime, resolved: false, resolve,
+      };
     });
   }
 
-  /** 回傳目前施法分階段資訊（參照 meteor-strike.js getStageInfo，以 smoothstep 平滑切換各特效層） */
+  /** 施法途中若由企定轉為跑／飛（或停步），同步切換全身版與上半身分層並對齊時間點 */
+  syncCastLayer(upperOnly: boolean): void {
+    if (this.castTimer <= 0 || !this.castKind || this.castKind === 'ultimate') return;
+    if (upperOnly === this.castUpperOnly) return;
+    const spec = CAST_CLIP_SPECS[this.castKind];
+    const elapsedClip = (this.castDuration - this.castTimer) * this.castTimeScale;
+    this.castUpperOnly = upperOnly;
+    if (upperOnly) {
+      this.ensureLowerLocomotion();
+      const up = this.actions.get(spec.upperClipName);
+      if (up) {
+        up.reset().setEffectiveTimeScale(this.castTimeScale).setEffectiveWeight(1).play();
+        up.time = Math.min(up.getClip().duration - 1e-4, Math.max(0, elapsedClip));
+        this.castOverlayAction = up;
+      }
+    } else {
+      this.stopOverlay();
+      const full = this.playInternal(spec.clipName, 0.08, true);
+      if (full) {
+        full.setEffectiveTimeScale(this.castTimeScale);
+        full.time = Math.min(full.getClip().duration - 1e-4, Math.max(0, elapsedClip));
+      }
+    }
+  }
+
+  /** 除錯用：即時定格至指定招式的出手幀（供 debugCastPoses 量測杖頭／掌心與發射點距離） */
+  sampleCastAtRelease(kind: CastKind): { releaseSec: number; durationSec: number } {
+    this.cancelCast();
+    this.mixer.stopAllAction();
+    const spec = CAST_CLIP_SPECS[kind];
+    const act = this.actions.get(spec.clipName);
+    if (!act) return { releaseSec: 0, durationSec: 0 };
+    const dur = act.getClip().duration;
+    const rel = dur * spec.releaseRatio;
+    act.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
+    act.time = rel;
+    this.currentAction = act;
+    this.currentName = spec.clipName;
+    this.mixer.update(0);
+    return { releaseSec: Number(rel.toFixed(3)), durationSec: Number(dur.toFixed(3)) };
+  }
+
+  /** 回傳目前施法分階段資訊（預備 → 蓄力 → 出手 → 收招） */
   getCastStageInfo(): CastStageInfo {
     if (this.castTimer <= 0 || this.castDuration <= 0.001) {
       return { stage: 'idle', progress: 0, runeLevel: 0, releaseBurst: 0, clothPulse: 0 };
     }
     const elapsed = Math.max(0, this.castDuration - this.castTimer);
-    const rel = Math.max(0.08, this.castReleaseTime);
+    const rel = Math.max(0.06, this.castReleaseTime);
     const progress = Math.min(1, elapsed / this.castDuration);
 
     if (elapsed < rel * 0.25) {
@@ -126,21 +204,24 @@ export class CharacterAnimController {
       const k = smoothstep01(rel * 0.25, rel, elapsed);
       return { stage: 'charge', progress, runeLevel: 0.45 + k * 0.55, releaseBurst: 0, clothPulse: 0.35 + k * 0.45 };
     }
-    if (elapsed < rel + 0.22) {
-      const k = smoothstep01(rel, rel + 0.22, elapsed);
+    if (elapsed < rel + 0.20) {
+      const k = smoothstep01(rel, rel + 0.20, elapsed);
       return { stage: 'release', progress, runeLevel: 1.0 - k * 0.25, releaseBurst: 1.0 - k * 0.35, clothPulse: 1.0 - k * 0.2 };
     }
-    const fade = 1 - smoothstep01(rel + 0.22, this.castDuration, elapsed);
+    const fade = 1 - smoothstep01(rel + 0.20, this.castDuration, elapsed);
     return { stage: 'followthrough', progress, runeLevel: fade * 0.75, releaseBurst: fade * 0.65, clothPulse: fade * 0.8 };
   }
 
-  /** 強制結束施法狀態（重置或新施法打斷時安全 resolve，避免呼叫端卡死） */
+  /** 強制結束施法狀態（重置或新施法打斷時安全 resolve） */
   cancelCast(): void {
     if (this.pendingCast && !this.pendingCast.resolved) {
       this.pendingCast.resolved = true;
       this.pendingCast.resolve();
     }
+    this.stopOverlay();
     this.pendingCast = null;
+    this.castKind = null;
+    this.castUpperOnly = false;
     this.castTimer = 0;
     this.castDuration = 0;
     this.castReleaseTime = 0;
@@ -158,8 +239,38 @@ export class CharacterAnimController {
     }
     if (this.castTimer > 0) {
       this.castTimer = Math.max(0, this.castTimer - dt);
-      if (this.castTimer === 0) this.pendingCast = null;
+      if (this.castTimer === 0) {
+        const wasUpper = this.castUpperOnly;
+        this.pendingCast = null;
+        this.castKind = null;
+        this.castUpperOnly = false;
+        if (wasUpper) {
+          this.stopOverlay(0.14);
+          this.restoreFullLocomotion();
+        }
+      }
     }
+  }
+
+  private ensureLowerLocomotion(): void {
+    const lowerName = `${this.baseLocoName}_Lower`;
+    if (!this.actions.has(lowerName) || this.currentName === lowerName) return;
+    const prevTime = this.currentAction?.time ?? 0;
+    const act = this.playInternal(lowerName, 0.08, false);
+    if (act) act.time = prevTime % Math.max(0.01, act.getClip().duration);
+  }
+
+  private restoreFullLocomotion(): void {
+    const prevTime = this.currentAction?.time ?? 0;
+    const act = this.playInternal(this.baseLocoName, 0.14, false);
+    if (act) act.time = prevTime % Math.max(0.01, act.getClip().duration);
+  }
+
+  private stopOverlay(fadeOutSec = 0): void {
+    if (!this.castOverlayAction) return;
+    if (fadeOutSec > 0) this.castOverlayAction.fadeOut(fadeOutSec);
+    else this.castOverlayAction.stop();
+    this.castOverlayAction = null;
   }
 
   dispose(): void {

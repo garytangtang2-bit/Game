@@ -4,17 +4,17 @@ import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 import { isInsideMainIslandSurface, sampleVisualGroundY } from './CharacterPhysics';
 
-/** 腳底射線起點高於剛體原點的距離（m）與最大向下長度 */
-const RAY_UP = 0.5;
-const RAY_LEN = 1.1;
+/** 腳底射線起點高於剛體原點的距離（m）與最大向下長度（對齊 1.75 m 寫實身形） */
+const RAY_UP = 0.72;
+const RAY_LEN = 1.45;
 /** 可接受的腳底地面高度差上限（超過即視為牆頂或懸崖，不貼） */
-const MAX_STEP_UP = 0.36;
-const MAX_STEP_DOWN = 0.32;
+const MAX_STEP_UP = 0.46;
+const MAX_STEP_DOWN = 0.42;
 /** 骨盆下沉／上抬限制（m） */
-const HIP_MIN = -0.16;
-const HIP_MAX = 0.06;
+const HIP_MIN = -0.24;
+const HIP_MAX = 0.08;
 /** 單腳最大抬升（m） */
-const LIFT_MAX = 0.22;
+const LIFT_MAX = 0.32;
 
 interface LegChain {
   readonly thigh: Object3D;

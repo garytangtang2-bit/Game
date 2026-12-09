@@ -1,5 +1,5 @@
 {
-  "capsule": { "halfHeight": 0.55, "radius": 0.3 },
+  "capsule": { "halfHeight": 0.48, "radius": 0.42 },
   "move": {
     "runSpeed": 5.4,
     "sprintSpeed": 8.4,

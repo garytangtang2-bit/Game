@@ -84,18 +84,44 @@ function appendClothGrid(
   }
 }
 
+export interface ClothLengthConfig {
+  readonly capeLength: number;
+  readonly sashLength: number;
+  readonly hemLength: number;
+  readonly legRadiusScale: number;
+  readonly backLimitMax: number;
+}
+
+/** 舊版 1.22 m 模型預設布料長度（保留供對手相容） */
+export const DEFAULT_CLOTH_LENGTHS: ClothLengthConfig = {
+  capeLength: 1.24,
+  sashLength: 0.78,
+  hemLength: 0.54,
+  legRadiusScale: 1.0,
+  backLimitMax: 2.2,
+};
+
+/** 1.75 m 寫實主角專用布料長度（加長披風、腰帶飄尾與分層袍擺，貼合長腿不穿模） */
+export const PLAYER_CLOTH_LENGTHS: ClothLengthConfig = {
+  capeLength: 1.66,
+  sashLength: 1.12,
+  hemLength: 0.84,
+  legRadiusScale: 0.92,
+  backLimitMax: 2.8,
+};
+
 /** 組裝披風＋雙腰帶飄尾＋四片分層袍擺成單一幾何體（1 draw call） */
-function buildMergedClothGeometry(): BufferGeometry {
+function buildMergedClothGeometry(len: ClothLengthConfig): BufferGeometry {
   const sink: ClothVertexSink = { pos: [], nrm: [], uv: [], data: [], idx: [] };
 
-  // 1) 主長披風（上窄下寬帶立體直褶，掛於肩後 y=+0.26, z=-0.22，總長 1.24 本地單位）
+  // 1) 主長披風（上窄下寬帶立體直褶，掛於肩後 y=+0.26, z=-0.24）
   appendClothGrid(sink, 10, 14, 0, 0.0, (u, v) => {
     const sx = u * 2 - 1;
-    const halfW = 0.24 + v * 0.28;
+    const halfW = 0.24 + v * 0.30;
     const x = sx * halfW;
-    const y = 0.26 - v * 1.24;
+    const y = 0.26 - v * len.capeLength;
     const pleat = Math.cos(sx * Math.PI * 2.5) * 0.036 * v;
-    const archBack = -0.24 - v * 0.24 - v * v * 0.08 + pleat;
+    const archBack = -0.24 - v * 0.26 - v * v * 0.08 + pleat;
     return [x, y, archBack];
   });
 
@@ -106,8 +132,8 @@ function buildMergedClothGeometry(): BufferGeometry {
       const taper = 1 - v * 0.42;
       const width = 0.085 * taper;
       const x = side * (0.28 + v * 0.14) + sx * width;
-      const y = -0.17 - v * 0.78 + (1 - Math.abs(sx)) * (v > 0.85 ? -0.05 : 0);
-      const z = -0.10 - v * 0.14 + Math.sin(v * Math.PI) * 0.03;
+      const y = -0.17 - v * len.sashLength + (1 - Math.abs(sx)) * (v > 0.85 ? -0.05 : 0);
+      const z = -0.10 - v * 0.15 + Math.sin(v * Math.PI) * 0.03;
       return [x, y, z];
     });
   }
@@ -118,10 +144,10 @@ function buildMergedClothGeometry(): BufferGeometry {
     const centerAng = hemAngles[i]!;
     appendClothGrid(sink, 4, 6, 2, 4.8 + i * 1.15, (u, v) => {
       const a = centerAng + (u - 0.5) * 0.78;
-      const rad = 0.35 + v * 0.15;
+      const rad = 0.35 + v * 0.16;
       const x = Math.sin(a) * rad;
       const z = Math.cos(a) * rad;
-      const y = -0.22 - v * 0.54;
+      const y = -0.22 - v * len.hemLength;
       return [x, y, z];
     });
   }
@@ -278,6 +304,7 @@ export class ShaderCloth {
   private smoothBank = 0;
   private smoothPulse = 0;
   private smoothFlight = 0;
+  private readonly lenCfg: ClothLengthConfig;
   private smoothBackLimit = 2.2;
   private prevYaw = 0;
   private hasYaw = false;
@@ -289,8 +316,11 @@ export class ShaderCloth {
   private readonly tmpChestW = new Vector3();
   private readonly tmpScale = new Vector3();
 
-  constructor(palette: ShaderClothPalette) {
-    this.geo = buildMergedClothGeometry();
+  constructor(palette: ShaderClothPalette, lengths: ClothLengthConfig = DEFAULT_CLOTH_LENGTHS) {
+    this.lenCfg = lengths;
+    this.smoothBackLimit = lengths.backLimitMax;
+    this.uBackLimit.value = lengths.backLimitMax;
+    this.geo = buildMergedClothGeometry(lengths);
     this.mat = new MeshStandardMaterial({
       color: '#ffffff',
       roughness: 0.78,
@@ -456,22 +486,23 @@ export class ShaderCloth {
 
     // 6 顆動態雙腿球（左／右各 3 顆：大腿中點、膝蓋、小腿中點）
     const sphs = this.uLegSph.value;
+    const rScale = this.lenCfg.legRadiusScale;
     let idx = 0;
     for (const leg of this.legBones) {
       leg.thigh.getWorldPosition(this.tmpA);
       leg.shin.getWorldPosition(this.tmpB);
       leg.foot.getWorldPosition(this.tmpC);
       this.tmpMid.lerpVectors(this.tmpA, this.tmpB, 0.48).applyMatrix4(this.invChest);
-      sphs[idx++]?.set(this.tmpMid.x, this.tmpMid.y, this.tmpMid.z, 0.23);
+      sphs[idx++]?.set(this.tmpMid.x, this.tmpMid.y, this.tmpMid.z, 0.23 * rScale);
       this.tmpMid.copy(this.tmpB).applyMatrix4(this.invChest);
-      sphs[idx++]?.set(this.tmpMid.x, this.tmpMid.y, this.tmpMid.z, 0.21);
+      sphs[idx++]?.set(this.tmpMid.x, this.tmpMid.y, this.tmpMid.z, 0.21 * rScale);
       this.tmpMid.lerpVectors(this.tmpB, this.tmpC, 0.50).applyMatrix4(this.invChest);
-      sphs[idx++]?.set(this.tmpMid.x, this.tmpMid.y, this.tmpMid.z, 0.19);
+      sphs[idx++]?.set(this.tmpMid.x, this.tmpMid.y, this.tmpMid.z, 0.19 * rScale);
     }
     while (idx < sphs.length) sphs[idx++]?.set(0, -0.6, 0, 0);
 
     // 背後牆距射線（世界後方 = (+sin yaw, 0, +cos yaw)），避免角色背貼石牆時披風插進牆面
-    let targetBack = 2.2;
+    let targetBack = this.lenCfg.backLimitMax;
     if (physics) {
       parent.getWorldPosition(this.tmpChestW);
       parent.getWorldScale(this.tmpScale);
@@ -481,11 +512,11 @@ export class ShaderCloth {
         { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) },
       );
       const hit = physics.world.castRay(
-        ray, 1.35, true, physics.R.QueryFilterFlags.EXCLUDE_SENSORS, CollisionGroups.solidEnvQuery,
+        ray, 1.55, true, physics.R.QueryFilterFlags.EXCLUDE_SENSORS, CollisionGroups.solidEnvQuery,
       );
       if (hit && hit.timeOfImpact > 0.05) {
         const safeWorld = Math.max(0.18, hit.timeOfImpact - 0.06);
-        targetBack = Math.max(0.32, Math.min(2.2, safeWorld / scale));
+        targetBack = Math.max(0.32, Math.min(this.lenCfg.backLimitMax, safeWorld / scale));
       }
     }
     this.smoothBackLimit += (targetBack - this.smoothBackLimit) * (1 - Math.exp(-14 * dt));

@@ -5,6 +5,7 @@ import { sampleIslandHeight } from '../arena/islandGeo';
 import type { SkillTuning } from '../arena/tuning';
 import type { Input } from '../core/Input';
 import type { Time } from '../core/Time';
+import type { CastKind } from '../gameplay/character/AnimConfig';
 import type { ThirdPersonCamera } from '../gameplay/camera/ThirdPersonCamera';
 import type {
   CombatSkillKind, CombatTarget, DamageEvent, FighterId, SkillHazard,
@@ -266,11 +267,11 @@ export class SkillManager {
     this.syncHandColors();
   }
 
-  /** 立即沿目前鏡頭準星方向發射一發普攻（左鍵連發與 debugFire('basic') 共用） */
+  /** 立即沿目前鏡頭準星方向發射一發普攻（3 段連招：杖頭斜揮 → 左推掌 → 轉身雙推） */
   fireBasicNow(ignoreInterval = true): AimResult {
     this.lastAim = this.samplePlayerAim(this.camera.camera);
-    const hand = this.basicAttack.peekNextHand();
-    this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
+    const comboKind = this.basicAttack.advanceComboCastKind();
+    this.avatar.getCastOriginWorldPosition(comboKind, this.tmpHandPos);
     const firedHand = this.basicAttack.fire(
       'player',
       this.tmpHandPos,
@@ -279,8 +280,14 @@ export class SkillManager {
       ignoreInterval,
     );
     if (firedHand) {
-      this.avatar.pulseHandGlow(firedHand, 0.95);
-      // 普攻不蓄力：僅於手心觸發 0.08 s 閃光並通知施法階段 hook
+      void this.avatar.cast(comboKind);
+      if (comboKind === 'basic3') {
+        this.avatar.pulseHandGlow('left', 0.95);
+        this.avatar.pulseHandGlow('right', 0.95);
+      } else {
+        this.avatar.pulseHandGlow(comboKind === 'basic2' ? 'left' : 'right', 0.95);
+      }
+      // 普攻不蓄力：僅於發射點觸發 0.08 s 閃光並通知施法階段 hook
       if (!this.isCharging) {
         this.castCharge.playBasicFlash(
           this.player.position,
@@ -292,6 +299,21 @@ export class SkillManager {
       this.emitCastPhase('basic', 'release', 1);
     }
     return this.lastAim;
+  }
+
+  /** 取得指定施法動作 ID 的實際發射點世界座標（供發射與 debugCastPoses 共用） */
+  getCastOriginForKind(kind: CastKind, out: Vector3): Vector3 {
+    return this.avatar.getCastOriginWorldPosition(kind, out);
+  }
+
+  private resolveChargeOrigin(kind: CastChargeKind, hand: HandSide, out: Vector3): Vector3 {
+    if (kind === 'basic') {
+      return this.avatar.getCastOriginWorldPosition(this.basicAttack.peekComboCastKind(), out);
+    }
+    if (kind === 'fire' || kind === 'ice' || kind === 'lightning' || kind === 'wind' || kind === 'earth' || kind === 'ultimate') {
+      return this.avatar.getCastOriginWorldPosition(kind, out);
+    }
+    return this.avatar.getHandWorldPosition(hand, out);
   }
 
   /** 依目前所選技能施放（供右鍵與 debugFire('skill') 共用） */
@@ -346,7 +368,7 @@ export class SkillManager {
       hasTargetLock: CAST_CHARGE_SPECS[kind].hasTargetTelegraph,
       token: this.castGen,
     };
-    this.avatar.getHandWorldPosition(hand, this.tmpHandPos);
+    this.resolveChargeOrigin(kind, hand, this.tmpHandPos);
     this.castCharge.setResponseLimits(
       this.chargeTuning.chargeEnvDarkenMax,
       this.chargeTuning.chargeCameraPushIn,
@@ -371,7 +393,7 @@ export class SkillManager {
       return;
     }
 
-    this.avatar.getHandWorldPosition(ch.hand, this.tmpHandPos);
+    this.resolveChargeOrigin(ch.kind, ch.hand, this.tmpHandPos);
     if (ch.phase === 'charge') {
       ch.elapsed += realDt;
       const p = Math.min(1, ch.elapsed / ch.duration);
@@ -425,7 +447,7 @@ export class SkillManager {
 
     const aimRelease = this.samplePlayerAim(this.camera.camera);
     this.lastAim = aimRelease;
-    this.avatar.getHandWorldPosition(ch.hand, this.tmpHandPos);
+    this.resolveChargeOrigin(ch.kind, ch.hand, this.tmpHandPos);
     if (ch.kind === 'ultimate') {
       this.launchUltimateAtRelease(aimRelease);
       return;
@@ -526,13 +548,14 @@ export class SkillManager {
     this.lastAim = aim;
     const dur = getChargeDuration(this.chargeTuning, 'ultimate');
     this.beginCharge('ultimate', 'right', dur, false);
+    void this.avatar.cast('ultimate', dur);
     return aim;
   }
 
   private launchUltimateAtRelease(aim: AimResult): void {
     this.avatar.pulseHandGlow('left', 3.0);
     this.avatar.pulseHandGlow('right', 3.0);
-    this.avatar.getHandWorldPosition('right', this.tmpHandPos);
+    this.avatar.getCastOriginWorldPosition('ultimate', this.tmpHandPos);
     this.juice.triggerCast(0.38, 0.85);
     this.ultimate.cast({
       casterId: 'player', hand: 'right', casterPos: this.player.position,
@@ -570,7 +593,9 @@ export class SkillManager {
       return { kind, durationSec: dur, drawCalls, hasTargetTelegraph: false };
     }
     this.beginCharge(kind, hand, dur, true);
-    if (kind !== 'ultimate') {
+    if (kind === 'ultimate') {
+      void this.avatar.cast('ultimate', dur);
+    } else {
       void this.avatar.cast(ELEMENT_META[kind].castKind, dur);
     }
     // 暫取樣中段以量測實際蓄力 Draw Calls，隨後回到起點正常播放

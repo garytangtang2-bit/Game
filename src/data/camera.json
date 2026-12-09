@@ -1,9 +1,9 @@
 {
   "fov": 62,
-  "distance": 4.4,
-  "minDistance": 0.55,
-  "pivotHeight": 1.65,
-  "shoulderOffset": 1.05,
+  "distance": 5.35,
+  "minDistance": 0.65,
+  "pivotHeight": 2.02,
+  "shoulderOffset": 1.28,
   "sensitivity": 0.0022,
   "pitchMin": -1.0472,
   "pitchMax": 1.2217,

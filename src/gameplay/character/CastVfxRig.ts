@@ -3,9 +3,10 @@ import {
   Matrix4, PlaneGeometry, Quaternion, ShaderMaterial, Vector3,
 } from 'three';
 
-/** 單一 InstancedMesh 內的實例配置：2 手心輝光 + 2 掌心符文環 + 1 腳底懸浮法陣 + 36 蓄力粒子 = 41 實例（1 draw call） */
+/** 單一 InstancedMesh 內的實例配置：2 手心輝光 + 2 掌心符文環 + 1 腳底懸浮法陣 + 1 杖頂魔晶輝光 + 1 杖頂符文環 + 36 蓄力粒子 = 43 實例（1 draw call） */
 const PARTICLE_PER_HAND = 18;
-const TOTAL_INSTANCES = 5 + PARTICLE_PER_HAND * 2;
+const PARTICLE_BASE = 7;
+const TOTAL_INSTANCES = PARTICLE_BASE + PARTICLE_PER_HAND * 2;
 
 const CAST_VFX_VERT = /* glsl */ `
 attribute vec4 aSeed;
@@ -148,6 +149,9 @@ export interface CastVfxUpdateParams {
   /** 腳底懸浮／大招魔法陣強度（0..1） */
   readonly hoverLevel: number;
   readonly hoverY: number;
+  /** 法杖頂部魔晶於角色根空間的座標與發光強度（寫實身形對齊杖頂發射點） */
+  readonly staffTipLocal?: Vector3;
+  readonly staffGlow?: number;
 }
 
 /**
@@ -179,13 +183,15 @@ export class CastVfxRig {
     const seedArr = new Float32Array(TOTAL_INSTANCES * 4);
     const rand = makeSeededRand(seed);
 
-    // 0,1 手光；2,3 掌心符文環；4 腳底懸浮法陣
+    // 0,1 手光；2,3 掌心符文環；4 腳底懸浮法陣；5,6 法杖頂輝光與符文環
     seedArr.set([0, 0, 0.1, 1.0], 0);
     seedArr.set([1, 0, 0.6, 1.0], 4);
     seedArr.set([1, 0, 0.2, 1.0], 8);
     seedArr.set([0, 0, 0.7, 1.15], 12);
     seedArr.set([1, 0, 0.4, 0.85], 16);
-    for (let i = 5; i < TOTAL_INSTANCES; i++) {
+    seedArr.set([0, 0, 0.85, 1.1], 20);
+    seedArr.set([1, 0, 0.35, 1.25], 24);
+    for (let i = PARTICLE_BASE; i < TOTAL_INSTANCES; i++) {
       const o = i * 4;
       seedArr[o] = rand() * Math.PI * 2;
       seedArr[o + 1] = 0.25 + rand() * 0.85;
@@ -226,9 +232,11 @@ export class CastVfxRig {
     this.writeTint(2, this.leftCol);
     this.writeTint(3, this.rightCol);
     this.writeTint(4, this.hoverCol);
+    this.writeTint(5, this.rightCol);
+    this.writeTint(6, this.rightCol);
     for (let i = 0; i < PARTICLE_PER_HAND; i++) {
-      this.writeTint(5 + i, this.leftCol);
-      this.writeTint(5 + PARTICLE_PER_HAND + i, this.rightCol);
+      this.writeTint(PARTICLE_BASE + i, this.leftCol);
+      this.writeTint(PARTICLE_BASE + PARTICLE_PER_HAND + i, this.rightCol);
     }
     this.tintAttr.needsUpdate = true;
   }
@@ -254,30 +262,39 @@ export class CastVfxRig {
     if (p.dt > 0) this.time += p.dt;
     this.mat.uniforms['uTime']!.value = this.time;
 
-    const anyVisible = p.leftGlow > 0.02 || p.rightGlow > 0.02 || p.runeLevel > 0.02 || p.hoverLevel > 0.02;
+    const staffGlow = p.staffGlow ?? 0;
+    const anyVisible = p.leftGlow > 0.02 || p.rightGlow > 0.02 || staffGlow > 0.02 || p.runeLevel > 0.02 || p.hoverLevel > 0.02;
     this.mesh.visible = anyVisible;
     if (!anyVisible) return;
 
     // 0,1) 雙手掌心輝光核心
-    this.setSlot(0, p.leftHandLocal, this.quatId, 0, Math.min(1.5, p.leftGlow), 0.14 + Math.min(0.24, p.leftGlow * 0.12));
-    this.setSlot(1, p.rightHandLocal, this.quatId, 0, Math.min(1.5, p.rightGlow), 0.14 + Math.min(0.24, p.rightGlow * 0.12));
+    this.setSlot(0, p.leftHandLocal, this.quatId, 0, Math.min(1.5, p.leftGlow), 0.16 + Math.min(0.26, p.leftGlow * 0.13));
+    this.setSlot(1, p.rightHandLocal, this.quatId, 0, Math.min(1.5, p.rightGlow), 0.16 + Math.min(0.26, p.rightGlow * 0.13));
 
     // 2,3) 施法掌心旋轉符文環（僅施法／蓄力或高魔光時展開）
     const runeL = Math.max(p.runeLevel, Math.max(0, p.leftGlow - 0.65) * 0.85);
     const runeR = Math.max(p.runeLevel, Math.max(0, p.rightGlow - 0.65) * 0.85);
-    this.setSlot(2, p.leftHandLocal, this.quatPalmL, 1, Math.min(1.2, runeL), 0.34 + runeL * 0.14);
-    this.setSlot(3, p.rightHandLocal, this.quatPalmR, 1, Math.min(1.2, runeR), 0.34 + runeR * 0.14);
+    this.setSlot(2, p.leftHandLocal, this.quatPalmL, 1, Math.min(1.2, runeL), 0.38 + runeL * 0.16);
+    this.setSlot(3, p.rightHandLocal, this.quatPalmR, 1, Math.min(1.2, runeR), 0.38 + runeR * 0.16);
 
-    // 4) 腳底懸浮／飛行／大招魔法陣
+    // 4) 腳底懸浮／飛行／大招魔法陣（配合 1.75 m 身高加大半徑）
     this.tmpFoot.set(0, p.hoverY, 0);
-    this.setSlot(4, this.tmpFoot, this.quatFlat, 1, Math.min(1.15, p.hoverLevel), 0.92 + p.hoverLevel * 0.24);
+    this.setSlot(4, this.tmpFoot, this.quatFlat, 1, Math.min(1.15, p.hoverLevel), 1.12 + p.hoverLevel * 0.28);
 
-    // 5..40) 雙手蓄力內吸粒子（36 顆固定種子粒子全於頂點著色器運算）
+    // 5,6) 法杖頂魔晶核心光與旋轉符文環
+    const tipPos = p.staffTipLocal ?? p.rightHandLocal;
+    const tipAlpha = p.staffTipLocal ? Math.min(1.6, staffGlow) : 0;
+    const tipRune = p.staffTipLocal ? Math.min(1.25, Math.max(p.runeLevel, Math.max(0, staffGlow - 0.5) * 0.9)) : 0;
+    this.setSlot(5, tipPos, this.quatId, 0, tipAlpha, 0.20 + Math.min(0.28, staffGlow * 0.14));
+    this.setSlot(6, tipPos, this.quatPalmR, 1, tipRune, 0.36 + tipRune * 0.16);
+
+    // 7..42) 雙手／杖頂蓄力內吸粒子（36 顆固定種子粒子全於頂點著色器運算）
     const partL = Math.min(1.1, Math.max(p.runeLevel * 0.95, Math.max(0, p.leftGlow - 0.35) * 0.85));
-    const partR = Math.min(1.1, Math.max(p.runeLevel * 0.95, Math.max(0, p.rightGlow - 0.35) * 0.85));
+    const partR = Math.min(1.1, Math.max(p.runeLevel * 0.95, Math.max(0, Math.max(p.rightGlow, staffGlow) - 0.35) * 0.85));
+    const rightEmitter = p.staffTipLocal ?? p.rightHandLocal;
     for (let i = 0; i < PARTICLE_PER_HAND; i++) {
-      this.setSlot(5 + i, p.leftHandLocal, this.quatId, 2, partL, 0.048, p.releaseBurst);
-      this.setSlot(5 + PARTICLE_PER_HAND + i, p.rightHandLocal, this.quatId, 2, partR, 0.048, p.releaseBurst);
+      this.setSlot(PARTICLE_BASE + i, p.leftHandLocal, this.quatId, 2, partL, 0.052, p.releaseBurst);
+      this.setSlot(PARTICLE_BASE + PARTICLE_PER_HAND + i, rightEmitter, this.quatId, 2, partR, 0.052, p.releaseBurst);
     }
 
     this.mesh.instanceMatrix.needsUpdate = true;

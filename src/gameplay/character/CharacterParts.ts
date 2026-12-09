@@ -316,6 +316,9 @@ export function buildHoodTrimMesh(
   return { mesh, partCount };
 }
 
+/** 法杖本地座標中頂端魔晶的中心點（供 MageAvatar 掛載杖頭發光與施法發射錨點） */
+export const STAFF_TIP_LOCAL_POS: readonly [number, number, number] = [0, 0.67, 0];
+
 /**
  * 參照 00GameDevs `objects/weapons/staff.js` 的多零件法器／短法杖（單一 Mesh = 1 draw call）：
  * - 車削木杖身（lathe）＋ 皮革纏柄與金屬箍環 ＋ 底部配重錐

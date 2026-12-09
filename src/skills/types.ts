@@ -26,23 +26,23 @@ export const ELEMENT_ORDER: readonly ElementId[] = ['fire', 'ice', 'lightning', 
 export const ELEMENT_META: Readonly<Record<ElementId, ElementMeta>> = {
   fire: {
     id: 'fire', name: '火', skillName: '火龍捲',
-    color: '#ff6a1a', glowColor: '#ffaa33', unlocked: true, castKind: 'shoot',
+    color: '#ff6a1a', glowColor: '#ffaa33', unlocked: true, castKind: 'fire',
   },
   ice: {
     id: 'ice', name: '冰', skillName: '冰川突刺',
-    color: '#4fd8ff', glowColor: '#a6f4ff', unlocked: true, castKind: 'raise',
+    color: '#4fd8ff', glowColor: '#a6f4ff', unlocked: true, castKind: 'ice',
   },
   lightning: {
     id: 'lightning', name: '雷', skillName: '雷龍',
-    color: '#a855ff', glowColor: '#d9b2ff', unlocked: true, castKind: 'long',
+    color: '#a855ff', glowColor: '#d9b2ff', unlocked: true, castKind: 'lightning',
   },
   wind: {
     id: 'wind', name: '風', skillName: '風刃旋風',
-    color: '#8ff5ff', glowColor: '#e8ffff', unlocked: true, castKind: 'shoot',
+    color: '#8ff5ff', glowColor: '#e8ffff', unlocked: true, castKind: 'wind',
   },
   earth: {
     id: 'earth', name: '土', skillName: '隕石墜落',
-    color: '#e88b2e', glowColor: '#ffcc66', unlocked: true, castKind: 'raise',
+    color: '#e88b2e', glowColor: '#ffcc66', unlocked: true, castKind: 'earth',
   },
 };
 
