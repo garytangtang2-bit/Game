@@ -108,7 +108,8 @@ export class GlacierSpikeSkill implements SkillEffect {
       direction: sp.dir,
       travelSpeed: SPEAR_SPEED,
       color: '#4fd8ff',
-      size: 0.95,
+      // 面試官評審：冰系 0.7 s 時喺 Boss 身上得一點，睇唔到 → 冰錐、冰柱、碎冰都放大約 1.5 倍
+      size: 1.4,
       isOpponent: ctx.casterId === 'opponent',
     });
     gameAudio.play('iceCast', sp.pos, 1, shotIndex);
@@ -203,7 +204,7 @@ export class GlacierSpikeSkill implements SkillEffect {
       position: hitPos,
       normal,
       color: '#22b8f0',
-      size: 0.72,
+      size: 1.1,
       speed: 1.25,
       isOpponent,
     });
@@ -211,7 +212,7 @@ export class GlacierSpikeSkill implements SkillEffect {
       position: hitPos,
       normal,
       color: '#b8e5ff',
-      size: 1.05,
+      size: 1.4,
       isOpponent,
     });
 
