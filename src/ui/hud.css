@@ -7,6 +7,13 @@
 }
 .hud-duel.hidden { opacity: 0; }
 .hud-svg { width: 100%; height: 100%; display: block; }
+.hud-skill-svg,
+.hud-basic-svg {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--elem-col, #ffaa44) 65%, transparent)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85));
+}
+.hud-ult-svg {
+  filter: drop-shadow(0 0 5px rgba(255, 206, 86, 0.72)) drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85));
+}
 
 /* 頂部左右血條列 */
 .hud-top-bar {
@@ -120,7 +127,7 @@
   display: grid;
   place-items: center;
 }
-.hud-orb-icon { width: 78%; height: 78%; }
+.hud-orb-icon { width: 86%; height: 86%; }
 .hud-orb-sweep {
   position: absolute;
   inset: 0;
@@ -182,7 +189,7 @@
   width: clamp(54px, 4.6vw, 78px);
   height: clamp(54px, 4.6vw, 78px);
   border-radius: 6px;
-  padding: 7px;
+  padding: 4px;
   background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--elem-col, #888) 42%, #171622), #0e0e18 85%);
   border: 2.5px solid #c8baa2;
   box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.7), 0 4px 12px rgba(0, 0, 0, 0.65);
@@ -361,7 +368,7 @@
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  padding: 12%;
+  padding: 7%;
   background: radial-gradient(circle at 50% 45%, #5c2210, #160c14 78%);
   border: 2px solid rgba(255, 224, 156, 0.65);
   display: grid;

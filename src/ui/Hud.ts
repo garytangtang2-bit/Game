@@ -1,6 +1,6 @@
 import { ELEMENT_META, ELEMENT_ORDER, type ElementId, type SkillsHudSnapshot } from '../skills/types';
 import { h } from './dom';
-import { bossArmIconSvg, ELEMENT_SVG, hoodPortraitSvg, LOCK_SVG, mouseButtonSvg, ULT_SVG } from './hudIcons';
+import { BASIC_ATTACK_SVG, bossArmIconSvg, ELEMENT_SVG, hoodPortraitSvg, LOCK_SVG, mouseButtonSvg, ULT_SVG } from './hudIcons';
 import type { ReadonlyUiState } from './UiState';
 
 export interface DuelHudState {
@@ -201,7 +201,7 @@ export class Hud {
 
   private buildOrb(side: 'left' | 'right', caption: string, initElem: ElementId): OrbDom {
     const icon = h('div', { class: 'hud-orb-icon' });
-    icon.innerHTML = ELEMENT_SVG[initElem];
+    icon.innerHTML = (side === 'left' ? BASIC_ATTACK_SVG : ELEMENT_SVG)[initElem];
     const sweep = h('div', { class: 'hud-orb-sweep' });
     const cdText = h('span', { class: 'hud-orb-cd' }, '');
     const badge = h('span', { class: 'hud-orb-badge' });
@@ -370,7 +370,8 @@ export class Hud {
     if (orb.root.dataset['elem'] !== elem) {
       orb.root.dataset['elem'] = elem;
       orb.root.style.setProperty('--elem-col', m.color);
-      orb.icon.innerHTML = ELEMENT_SVG[elem];
+      const iconMap = orb.root.classList.contains('left') ? BASIC_ATTACK_SVG : ELEMENT_SVG;
+      orb.icon.innerHTML = iconMap[elem];
     }
     if (orb.subLabel.textContent !== subText) orb.subLabel.textContent = subText;
     const ratio = cdMax > 0 ? Math.max(0, Math.min(1, cd / cdMax)) : 0;
