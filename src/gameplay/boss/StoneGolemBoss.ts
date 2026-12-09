@@ -86,6 +86,8 @@ export class StoneGolemBoss implements BossEvents {
   private weakPointRecoilTimer = 0;
   /** 命中方向後仰＋被打岩塊凹入（手感 T13a） */
   private readonly hitReaction = new BossHitReaction();
+  /** 今次命中閃光峰值（0..1） */
+  private hitFlashPeak = 0.5;
   private sparkTimer = 0;
   private riseDustTimer = 0;
   private slowTimer = 0;
@@ -373,7 +375,8 @@ export class StoneGolemBoss implements BossEvents {
     // 死亡階段：符文由腳向頭逐段熄滅（uDeathSweep 0 -> 17.5 m），然後岩石逐塊鬆脫跌落成塵雲
     const u = this.materials.uniforms;
     u.uBossTime.value = this.elapsed;
-    u.uHitFlash.value = Math.min(1, this.hitFlashTimer / 0.14);
+    // 閃光強度按傷害（普攻約 0.36、重擊上限 0.65），避免每下都成隻變白剪影、睇唔到石面
+    u.uHitFlash.value = this.hitFlashPeak * Math.min(1, this.hitFlashTimer / 0.14);
     u.uWeakPointFlash.value = Math.min(1, this.weakPointFlashTimer / 0.22);
     u.uFistBoost.value = this.attacks.fistChargeBoost;
     u.uCoreCharge.value = this.attacks.coreChargeBoost;
@@ -431,7 +434,8 @@ export class StoneGolemBoss implements BossEvents {
     // 手感：按命中方向推開上身、被打岩塊凹入；命中點噴碎石（重擊加塵環同大碎塊）
     this.hitReaction.onHit(this.rig, this.position, hitPos, finalDamage, isWeakPoint);
     // 命中停頓期間 update 唔行，閃光要喺命中嗰格直接寫入 uniform，定格嗰幾幀先睇到閃
-    this.materials.uniforms.uHitFlash.value = 1;
+    this.hitFlashPeak = MathUtils.clamp(0.22 + finalDamage / 420, 0.3, 0.65);
+    this.materials.uniforms.uHitFlash.value = this.hitFlashPeak;
     if (isWeakPoint) this.materials.uniforms.uWeakPointFlash.value = 1;
     const heavy = finalDamage >= 150 || isWeakPoint;
     this.effects.spawnPebbles(hitPos, heavy ? 9 : 4, heavy ? 5.5 : 3.6, heavy ? 1.1 : 0.75);
