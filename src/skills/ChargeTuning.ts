@@ -74,7 +74,7 @@ export function bindChargeDebugGui(
   folder.add(tuning, 'iceChargeSec', 0.15, 1.00, 0.02).name('冰蓄力 (s)');
   folder.add(tuning, 'lightningChargeSec', 0.15, 1.20, 0.02).name('雷蓄力 (s)');
   folder.add(tuning, 'windChargeSec', 0.15, 1.00, 0.02).name('風蓄力 (s)');
-  folder.add(tuning, 'earthChargeSec', 0.40, 2.00, 0.05).name('隕石蓄力 (s)');
+  folder.add(tuning, 'earthChargeSec', 0.20, 2.00, 0.05).name('隕石蓄力 (s)');
   folder.add(tuning, 'ultimateChargeSec', 0.60, 2.50, 0.05).name('大招蓄力 (s)');
   folder.add(tuning, 'recoverSec', 0.08, 0.50, 0.02).name('收招過渡 (s)');
   folder.add(tuning, 'chargeMoveSpeedMul', 0.15, 1.00, 0.05).name('蓄力移速倍率');
