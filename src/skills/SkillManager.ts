@@ -337,7 +337,10 @@ export class SkillManager {
     // R2-3：手部紫色電弧只喺放雷時全開；放其他元素後 1.5 s 內完全唔出，平時（飛行／衝刺）細細地
     this.arcSuppressSec = Math.max(0, this.arcSuppressSec - realDt);
     const castingLightning = this.activeCharge?.kind === 'lightning';
-    handArcsPolicy.maxLevel = castingLightning ? 1.6 : this.arcSuppressSec > 0 ? 0 : 0.6;
+    // R3-6（第 3 次評審：放雷時手部電弧向畫面左外亂飛、拉走視線）：放雷時上限 1.6 → 0.7
+    handArcsPolicy.maxLevel = castingLightning ? 0.7 : this.arcSuppressSec > 0 ? 0 : 0.6;
+    // 電弧收短到約 1–1.8 m，留喺手邊唔好飛出畫面
+    handArcsPolicy.reachScale = 0.45;
   }
 
   /** 選擇技能索引（0..4 循環）並同步角色雙手元素光色 */

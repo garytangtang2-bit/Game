@@ -116,13 +116,15 @@ export class LightningDragonSkill implements SkillEffect {
     // 雷柱由天貫穿 Boss 直落地面；地面加紫色衝擊波做落點爆光
     const gy = sampleIslandHeight(hit.x, hit.z);
     this.tmpGround.set(hit.x, gy, hit.z);
-    this.vfx.spawn('presets/thunder-strike', { position: this.tmpGround, size: 2.8, isOpponent });
+    // R3-6（第 3 次評審：命中格偏弱）：thunder-strike 頭 0.26 s 係上方聚電，由 0.28 s 開播 → 命中嗰格雷柱已經劈到地
+    this.vfx.spawn('presets/thunder-strike', { position: this.tmpGround, size: 2.8, startTime: 0.28, isOpponent });
     this.vfx.spawn('presets/shockwave', { position: this.tmpGround, size: 1.1, color: '#c48bff', isOpponent });
     gameAudio.play('thunder', hit);
     this.vfx.spawn('presets/energy-burst', { position: hit, size: 1.2, isOpponent });
 
     let totalBroken = ctx.destruction.explode(hit, COMBAT_CONST.lightningImpactRadius, 10.8, 0.40);
-    ctx.onScreenFlash?.(0.40, 'lightning');
+    // R3-6：命中格閃白加強（0.40 → 0.65）做高峰
+    ctx.onScreenFlash?.(0.65, 'lightning');
 
     // 1) 落點主爆發傷害（半徑 4 m，900 傷害）
     this.hitIdSet.clear();

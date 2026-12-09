@@ -45,7 +45,11 @@ void main() {
  * 手部電弧強度上限（R2-3，第 2 次面試官評審：左邊一條紫色閃電成日都喺度，放火放冰都見到）。
  * MageAvatar 喺任何施法期間都將電弧推到 1.45；佢有其他未提交工作唔可以改，所以由 SkillManager 每幀寫呢個上限。
  */
-export const handArcsPolicy = { maxLevel: 1.6 };
+export const handArcsPolicy = {
+  maxLevel: 1.6,
+  /** R3-6：電弧伸出長度倍率（第 3 次評審：電弧向畫面左外亂飛、拉走視線） */
+  reachScale: 1,
+};
 
 export class HandLightningArcs {
   readonly mesh: Mesh;
@@ -155,7 +159,7 @@ export class HandLightningArcs {
     ];
     for (let b = 0; b < MAIN_BOLTS; b++) {
       const bd = baseDirs[b]!;
-      const reach = (2.1 + Math.random() * 1.65) * (0.78 + power * 0.22); // 2.1–4.0 m
+      const reach = (2.1 + Math.random() * 1.65) * (0.78 + power * 0.22) * handArcsPolicy.reachScale; // 2.1–4.0 m × 倍率
       const dx = bd[0] + (Math.random() - 0.5) * 0.45;
       const dy = bd[1] + (Math.random() - 0.5) * 0.42;
       const dz = bd[2] + (Math.random() - 0.5) * 0.45;
