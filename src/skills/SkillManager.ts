@@ -112,7 +112,10 @@ export const FIRE_GOD_SWORD: SkyStrikeConfig = {
   element: 'fire', vfxId: 'standalone/fire-god-sword', vfxSize: 0.6, impactSec: 1.0,
   // R2-4（第 2 次面試官評審：大招橙色大圓球遮六成畫面、0.7 s 後仍然遮住）：劈地後只留 0.55 s 爆炸就收，
   // 之後剩衝擊波環（SkyStrikeSkill.triggerImpact）
-  timeline: [[0, 3.4], [1.0, 4.55], [1.3, 4.9], [1.55, 5.2]],
+  // R3-3（第 3 次評審：命中時劍仲喺半空、包住劍嘅衝擊錐似一個大半球遮天）：時間軸改成命中嗰刻
+  // 劍啱啱插落地（特效 6.25 s），之後快速播完地面火柱同衝擊環；calm 收起大半球
+  timeline: [[0, 3.55], [1.0, 6.25], [1.3, 6.9], [1.6, 7.6]],
+  calm: true,
   blastRadius: 7.0, centerDamage: 2600, edgeDamage: 1000, breakRadius: 7.0, breakForce: 12.0,
   skyHeight: 34,
 };

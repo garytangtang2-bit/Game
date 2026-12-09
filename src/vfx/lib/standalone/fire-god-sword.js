@@ -3458,6 +3458,18 @@ three = __toESM(three, 1);
 				this.skyCloudHalo.material.uniforms.uTime.value = this.time;
 				this.skyCloudHalo.material.uniforms.uAlpha.value = haloAlpha;
 			}
+			// 遊戲改動（第 3 次面試官評審 R3-3：大招一個橙白大半球遮住半個畫面、睇唔到劍）：
+			// 遊戲喺 group.userData.fgsCalm 打旗號時，收起包住劍嘅衝擊錐、天雲光環、撞擊半球同劍尖大光暈，
+			// 只留劍身、地面火柱、衝擊環同碎石；劍身加闊等觀眾睇得出係劍
+			if (this.scene.userData && this.scene.userData.fgsCalm) {
+				this.machCone.visible = false;
+				this.outerBowShock.visible = false;
+				this.skyCloudHalo.visible = false;
+				this.impactDome.visible = false;
+				this.swordTipHalo.visible = false;
+				this.swordGroup.scale.x *= 1.7;
+				this.swordGroup.scale.z *= 1.7;
+			}
 			const rockAlpha = this._smoothstep(8.28, 8.6, this.time) * (1 - this._smoothstep(10.3, 11.6, this.time));
 			this.orbitRockInst.visible = rockAlpha > .02;
 			if (this.orbitRockInst.visible) {

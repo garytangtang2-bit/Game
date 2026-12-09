@@ -31,6 +31,8 @@ export interface SkyStrikeConfig {
   readonly breakForce: number;
   /** 展示鏡頭：特效喺落點上空幾高開始出現（雲層／劍身），鏡頭由呢個高度跟住落 */
   readonly skyHeight: number;
+  /** R3-3：true 時收起特效嘅遮天大半球同劍尖光暈，只留劍身、火柱、衝擊環 */
+  readonly calm?: boolean;
 }
 
 interface StrikeInstance {
@@ -84,6 +86,8 @@ export class SkyStrikeSkill implements SkillEffect {
       speed: 0.25,
       isOpponent: ctx.casterId === 'opponent',
     });
+    // R3-3：火神劍用「清爽」模式（特效庫讀 group.userData.fgsCalm，收起遮天大半球）
+    inst.handle.group.userData['fgsCalm'] = this.cfg.calm === true;
     inst.handle.seek?.(this.cfg.timeline[0]![1]);
     this.tmpSky.copy(inst.targetPos).setY(inst.targetPos.y + this.cfg.skyHeight * 0.5);
     gameAudio.play('meteorFall', this.tmpSky, 1, this.cfg.impactSec);
