@@ -202,7 +202,8 @@ export class PlayerFeel {
       this.invulnTimer = HURT_IFRAME_SEC;
     }
     this.d.avatar.triggerHurtRecoil(dx, dz, p.yaw, heavy ? 1.2 : 0.6);
-    this.vignette.hit(Math.max(0.4, Math.min(1, 0.25 + amt / 450)));
+    // R3-2（第 3 次評審：玩家受擊幾乎冇反饋）：輕傷紅邊下限 0.4 → 0.7，光猛場景都睇得到「中咗」
+    this.vignette.hit(Math.max(0.7, Math.min(1, 0.45 + amt / 450)));
     this.d.camera.addBackKick(heavy ? 0.5 : 0.24, heavy ? 0.42 : 0.3);
     if (heavy && !p.isFlying) {
       const feet = this.d.avatar.root.position;

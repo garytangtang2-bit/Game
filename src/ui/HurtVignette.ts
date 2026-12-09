@@ -15,8 +15,8 @@ const CSS = `
   opacity: 0;
   will-change: opacity;
   background:
-    radial-gradient(ellipse 72% 66% at 50% 50%, rgba(120, 0, 0, 0) 52%, rgba(150, 8, 10, 0.42) 76%, rgba(92, 0, 4, 0.92) 100%);
-  box-shadow: inset 0 0 90px 18px rgba(200, 12, 18, 0.55);
+    radial-gradient(ellipse 72% 66% at 50% 50%, rgba(120, 0, 0, 0) 40%, rgba(170, 10, 12, 0.55) 70%, rgba(100, 0, 4, 0.95) 100%);
+  box-shadow: inset 0 0 120px 30px rgba(220, 14, 20, 0.65);
   mix-blend-mode: normal;
 }
 .hurt-vignette .hurt-vignette-hot {
