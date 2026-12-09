@@ -339,8 +339,8 @@ export class SkillManager {
     const castingLightning = this.activeCharge?.kind === 'lightning';
     // R3-6（第 3 次評審：放雷時手部電弧向畫面左外亂飛、拉走視線）：放雷時上限 1.6 → 0.7
     handArcsPolicy.maxLevel = castingLightning ? 0.7 : this.arcSuppressSec > 0 ? 0 : 0.6;
-    // 電弧收短到約 1–1.8 m，留喺手邊唔好飛出畫面
-    handArcsPolicy.reachScale = 0.45;
+    // 電弧收短到約 0.4–0.8 m（R4-2：0.45 時仍然向左右橫飛拉走視線），只喺手掌附近跳
+    handArcsPolicy.reachScale = 0.2;
   }
 
   /** 選擇技能索引（0..4 循環）並同步角色雙手元素光色 */

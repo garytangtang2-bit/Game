@@ -120,7 +120,8 @@ export class LightningDragonSkill implements SkillEffect {
     this.vfx.spawn('presets/thunder-strike', { position: this.tmpGround, size: 2.8, startTime: 0.28, isOpponent });
     this.vfx.spawn('presets/shockwave', { position: this.tmpGround, size: 1.1, color: '#c48bff', isOpponent });
     gameAudio.play('thunder', hit);
-    this.vfx.spawn('presets/energy-burst', { position: hit, size: 1.2, isOpponent });
+    // R4-2（第 4 次評審：Boss 身上白紫電網太朦、洗白 Boss）：1.2 → 0.6，主雷柱做主角
+    this.vfx.spawn('presets/energy-burst', { position: hit, size: 0.6, isOpponent });
 
     let totalBroken = ctx.destruction.explode(hit, COMBAT_CONST.lightningImpactRadius, 10.8, 0.40);
     // R3-6：命中格閃白加強（0.40 → 0.65）做高峰
