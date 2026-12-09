@@ -1,5 +1,5 @@
 import {
-  type AnimationClip, Box3, Group, type Object3D, type SkinnedMesh, Vector3, VectorKeyframeTrack,
+  type AnimationClip, AnimationMixer, Box3, Quaternion, Group, type Object3D, type SkinnedMesh, Vector3, VectorKeyframeTrack,
 } from 'three';
 import { PLAYER_TARGET_HEIGHT } from './AnimConfig';
 
@@ -45,8 +45,21 @@ function setBoneAxisScale(
 /** 新頭部比例：細個頭令頭身比由 4.4 提升（兜帽下緣同步降低，唔會甩開） */
 const HEAD_SCALE = 0.44;
 
+/**
+ * KayKit 原本係極端 Q 版：盤骨到頭頂約 1.7 單位，盤骨到腳踭只有 0.38，露出嘅腳得身高 14%。
+ * 腳拉長、身軀壓短，令比例接近真人（Gary 2026-12-09：「個人物睇落好奇怪」）
+ */
+const LEG_LEN = 2.3;
+const LEG_GIRTH = 0.96;
+const TORSO_Y = 0.76;
+/**
+ * 待機姿勢連兜帽尖嘅目標實高（m）。rest pose 同待機差好遠（待機實測高 1.5 倍），
+ * 所以最終高度用 Idle 動畫第一格量，唔用 rest pose
+ */
+const IDLE_TARGET_HEIGHT = 2.05;
+
 /** 兜帽下緣蓋過膊頭頂嘅比例（兜帽高 × 0.16） */
-const HOOD_OVERLAP = 0.16;
+const HOOD_OVERLAP = -0.04;
 
 /**
  * 蒙皮網格喺目前骨骼姿勢下嘅模型空間高度範圍。
@@ -93,7 +106,7 @@ function getAccScale(node: Object3D, stopAt: Object3D, out: Vector3): Vector3 {
 }
 
 /**
- * 載入時一次過重塑 KayKit 法師骨骼至風格化寫實比例（約 6.5 頭身、站高 1.75 m）：
+ * 載入時一次過重塑 KayKit 法師骨骼至風格化寫實比例（約 6 頭身、待機連兜帽實高 2.05 m）：
  * - 頭骨抵消父骨縮放並均勻縮至 0.56 倍（兜帽與配件零變形）、頸部微拉長；
  * - 軀幹拉長、肩胸拓寬成成年人比例，上下臂與大小腿拉長，手掌與靴按比例收細；
  * - 同步重映射 KayKit 原始動畫的 position／scale 軌道，確保播放時零每幀重算亦不覆寫比例。
@@ -108,9 +121,8 @@ export function applyHeroProportions(
     if (o.name) restPos.set(o.name, o.position.clone());
   });
 
-  // 注意：three.js 載入 glTF 會刪走骨骼名入面嘅「.」（upperarm.l → upperarml），所以下面手腳嘅
-  // upperarm.l 等查詢其實搵唔到、冇生效；試過改成搵得到，手腳加長後軀幹衣領過高、腳仍然好短，
-  // 身形更怪（2026-12-09 實測），所以維持現狀，只修兜帽位置
+  // 注意：three.js 載入 glTF 會刪走骨骼名入面嘅「.」（upperleg.l → upperlegl），要用冇「.」嘅名先搵到。
+  // 手臂（upperarm.l 等）仍然係舊名、冇生效，係刻意保留：KayKit 手臂長度配新身形已經合理
   const get = (name: string): Object3D | null => model.getObjectByName(name) ?? null;
   const pAcc = new Vector3();
 
@@ -122,11 +134,11 @@ export function applyHeroProportions(
 
   if (hips) hips.scale.set(0.94, 1.02, 0.94);
   if (spine) {
-    spine.scale.set(0.98, 1.12, 0.96);
+    spine.scale.set(0.98, 1.12 * TORSO_Y, 0.96);
     spine.position.y += 0.06;
   }
   if (chest) {
-    chest.scale.set(1.14, 1.10, 1.04);
+    chest.scale.set(1.14, 1.10 * TORSO_Y, 1.04);
     chest.position.y += 0.07;
   }
   if (neck) {
@@ -160,21 +172,12 @@ export function applyHeroProportions(
       ha.scale.set(0.74 / pAcc.x, 0.74 / pAcc.y, 0.74 / pAcc.z);
     }
 
-    const ul = get(`upperleg.${side}`);
-    const ll = get(`lowerleg.${side}`);
-    const ft = get(`foot.${side}`);
-    if (ul) {
-      getAccScale(ul.parent ?? model, model, pAcc);
-      setBoneAxisScale(ul, ll, pAcc, 1.46, 0.90);
-    }
-    if (ll) {
-      getAccScale(ll.parent ?? model, model, pAcc);
-      setBoneAxisScale(ll, ft, pAcc, 1.44, 0.88);
-    }
-    if (ft) {
-      getAccScale(ft.parent ?? model, model, pAcc);
-      ft.scale.set(0.82 / pAcc.x, 0.82 / pAcc.y, 0.82 / pAcc.z);
-    }
+    // 腳：用 three.js 刪咗「.」之後嘅真骨骼名。大腿沿骨長（本地 Y）拉長 LEG_LEN，小腿承繼同一縮放，
+    // 腳掌反向抵消，靴唔會變長；長袍下擺跟大腿一齊落，露出嘅褲腳由 14% 身高增至約 34%
+    const ul = get(`upperleg${side}`);
+    const ft = get(`foot${side}`);
+    if (ul) ul.scale.set(LEG_GIRTH, LEG_LEN, LEG_GIRTH);
+    if (ft) ft.scale.set(1 / LEG_GIRTH, 1 / LEG_LEN, 1 / LEG_GIRTH);
   }
 
   // 兜帽成個綁喺頭骨，頭縮細、身拉長之後兜帽下緣會同膊頭甩開（實測甩開 0.45 m）。
@@ -205,15 +208,14 @@ function finalizeProportions(
   restPos: Map<string, Vector3>,
   boneScaleMap: Map<string, Vector3>,
 ): HeroProportionStats {
-  // 注意：three.js 載入 glTF 會刪走骨骼名入面嘅「.」（upperarm.l → upperarml），所以下面手腳嘅
-  // upperarm.l 等查詢其實搵唔到、冇生效；試過改成搵得到，手腳加長後軀幹衣領過高、腳仍然好短，
-  // 身形更怪（2026-12-09 實測），所以維持現狀，只修兜帽位置
+  // 注意：three.js 載入 glTF 會刪走骨骼名入面嘅「.」（upperleg.l → upperlegl），要用冇「.」嘅名先搵到。
+  // 手臂（upperarm.l 等）仍然係舊名、冇生效，係刻意保留：KayKit 手臂長度配新身形已經合理
   const get = (name: string): Object3D | null => model.getObjectByName(name) ?? null;
   const hips = get('hips');
   const chest = get('chest') ?? model;
   const head = get('head') ?? chest;
   const handR = get('hand.r') ?? model;
-  const footL = get('foot.l');
+  const footL = get('footl');
 
   // 依腳底相對骨盆的拉長量抬升 hips，令原始待機／跑步腳底仍穩貼 y=0
   model.updateMatrixWorld(true);
@@ -241,7 +243,8 @@ function finalizeProportions(
   const chestAcc = new Group();
   chestAcc.name = 'heroChestAccAnchor';
   const chestAccScale = getAccScale(chest, model, new Vector3());
-  chestAcc.scale.set(1.06 / chestAccScale.x, 1.08 / chestAccScale.y, 1.00 / chestAccScale.z);
+  // 身形拉長變瘦之後，披風、肩飾同腰帶收窄（1.06 → 0.92），唔再似一塊闊板
+  chestAcc.scale.set(0.92 / chestAccScale.x, 1.04 / chestAccScale.y, 1.00 / chestAccScale.z);
   chest.add(chestAcc);
 
   const staffMount = new Group();
@@ -263,6 +266,39 @@ function finalizeProportions(
   model.position.y = -rawBox.min.y * rootScale;
   model.updateMatrixWorld(true);
 
+  // rest pose 腳底貼地唔代表待機貼地（實測待機腳底離地 7 cm）：
+  // 用 Idle 動畫第一格量蒙皮後最低點，再將模型落返地面；之後正式 mixer 會接手骨骼姿勢
+  const idleClip = clips.find((c) => c.name === 'Idle');
+  if (idleClip) {
+    // 探針會改骨骼姿勢；正式 mixer 綁定時會將當時姿勢存做「原始狀態」，所以量完要逐骨還原
+    const saved: [Object3D, Vector3, Quaternion, Vector3][] = [];
+    model.traverse((o) => saved.push([o, o.position.clone(), o.quaternion.clone(), o.scale.clone()]));
+    const probe = new AnimationMixer(model);
+    probe.clipAction(idleClip).play();
+    probe.update(0);
+    model.updateMatrixWorld(true);
+    // 仲未掛上場景時 world 就係 model 父空間
+    const toParent = (v: Vector3): Vector3 => (model.parent ? model.parent.worldToLocal(v) : v);
+    let idleBox = new Box3().setFromObject(model, true);
+    const idleH = toParent(idleBox.max.clone()).y - toParent(idleBox.min.clone()).y;
+    if (Number.isFinite(idleH) && idleH > 0.1) {
+      model.scale.multiplyScalar(IDLE_TARGET_HEIGHT / idleH);
+      model.updateMatrixWorld(true);
+      idleBox = new Box3().setFromObject(model, true);
+    }
+    const bottomLocal = toParent(idleBox.min.clone()).y;
+    if (Number.isFinite(bottomLocal)) model.position.y -= bottomLocal;
+    probe.stopAllAction();
+    probe.uncacheRoot(model);
+    for (const [o, p, q, sc] of saved) {
+      if (o === model) continue; // 模型本身只保留剛剛修正嘅 position.y
+      o.position.copy(p);
+      o.quaternion.copy(q);
+      o.scale.copy(sc);
+    }
+    model.updateMatrixWorld(true);
+  }
+
   const finalBox = new Box3().setFromObject(model, true);
   const standingHeightM = Number((finalBox.max.y - finalBox.min.y).toFixed(3));
   const headBaseY = head.getWorldPosition(new Vector3()).y;
@@ -275,7 +311,7 @@ function finalizeProportions(
     standingHeightM,
     headHeightM,
     headToBodyRatio,
-    rootScale: Number(rootScale.toFixed(4)),
+    rootScale: Number(model.scale.x.toFixed(4)),
     anchors: { chestAcc, staffMount, headAcc: head },
   };
 }
