@@ -21,11 +21,10 @@ export function createCapeTextures(
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // 1) 主布料由上至下微漸層
+    // 1) 主布料由上至下輕微變暗（下擺最暗），與長袍與 ShaderCloth 層次一致
     const grad = ctx.createLinearGradient(0, 0, 0, size);
-    grad.addColorStop(0, darkHex);
-    grad.addColorStop(0.28, baseHex);
-    grad.addColorStop(0.85, baseHex);
+    grad.addColorStop(0, baseHex);
+    grad.addColorStop(0.45, baseHex);
     grad.addColorStop(1, darkHex);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);

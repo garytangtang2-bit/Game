@@ -28,7 +28,8 @@ export const PLAYER_CLOTH_PALETTE: ShaderClothPalette = {
   sashHex: '#a31624',
   rimHex: '#ffb56c',
   fillHex: '#ffaa6e',
-  fillStrength: 0.36,
+  // 降低視角補光強度，避免披風背面被洗平泛橙
+  fillStrength: 0.15,
 };
 
 export const OPPONENT_CLOTH_PALETTE: ShaderClothPalette = {
@@ -40,7 +41,7 @@ export const OPPONENT_CLOTH_PALETTE: ShaderClothPalette = {
   sashHex: '#37288e',
   rimHex: '#b8d4ff',
   fillHex: '#9eb6ff',
-  fillStrength: 0.22,
+  fillStrength: 0.12,
 };
 
 interface ClothVertexSink {
@@ -259,12 +260,17 @@ float isOuterTrim = (edgeX < outerBand || edgeBot < (cKind < 0.5 ? 0.095 : 0.12)
 float trimMask = max(isOuterTrim, innerLine * 0.85);
 float hiStripe = (abs(edgeX - outerBand * 0.45) < 0.018 || abs(edgeBot - 0.048) < 0.02) ? 1.0 : 0.0;
 
-vec3 clothBase = mix(uDarkCol, cKind > 0.5 && cKind < 1.5 ? uSashCol : uBaseCol, smoothstep(0.0, 0.25, v) * (1.0 - smoothstep(0.84, 1.0, v) * 0.35));
-float pleatShade = sin(u * 18.85 + v * 2.2) * 0.14 * (0.35 + v * 0.65);
+// 由上至下輕微變暗（下擺 v=1 最暗），搭配低頻直向布褶噪聲營造柔和層次
+vec3 mainCloth = cKind > 0.5 && cKind < 1.5 ? uSashCol : uBaseCol;
+float topToBot = smoothstep(0.06, 1.0, v);
+vec3 clothBase = mix(mainCloth * 1.06, uDarkCol * 0.94, topToBot * 0.72);
+float pleatShade = sin(u * 18.85 + v * 2.2) * 0.13 * (0.35 + v * 0.65);
 vec3 cp = vClothLocal * 2.4;
-float weave = chClothWeave(cp);
-float wash = (chNoise(cp * 2.2) - 0.5) * 0.16;
-clothBase *= 1.0 + pleatShade + weave + wash;
+float lowDrape = (chNoise(vec3(u * 4.2, v * 1.35, vClothLocal.z * 2.0)) - 0.5) * 0.24;
+float weave = chClothWeave(cp) * 0.72;
+float wash = (chNoise(cp * 2.0) - 0.5) * 0.12;
+clothBase *= 1.0 + pleatShade + lowDrape + weave + wash;
+clothBase = mix(clothBase, clothBase * vec3(0.94, 0.92, 1.06), topToBot * 0.45);
 
 vec3 trimCol = mix(uTrimCol, uTrimBrightCol, hiStripe * 0.8 + innerLine * 0.5);
 diffuseColor.rgb = mix(clothBase, trimCol, trimMask);
@@ -370,25 +376,29 @@ export class ShaderCloth {
           `varying vec3 vClothLocal, vClothWorldN, vClothWorldV;\nvarying vec4 vClothData;\nvarying vec2 vClothUv;\nuniform vec3 uBaseCol, uDarkCol, uTrimCol, uTrimBrightCol, uSashCol, uRimCol, uFillCol, uSunDir;\nuniform float uFillStrength;\n${CHAR_NOISE_GLSL}\n` +
           shader.fragmentShader
             .replace('#include <color_fragment>', `#include <color_fragment>\n${CLOTH_COLOR_INJECT}`)
-            .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.28, trimMask);`)
-            .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.76, trimMask);`)
+            .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.42, trimMask);`)
+            .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.55, trimMask);`)
             .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
               vec3 cN = normalize(normal);
               vec3 cV = normalize(vViewPosition);
-              vec3 cWN = normalize(vClothWorldN);
+              // DoubleSide 布料須依 gl_FrontFacing 翻轉世界法線，確保內外側方向性輪廓光正確
+              vec3 cWN = normalize(vClothWorldN) * (gl_FrontFacing ? 1.0 : -1.0);
+              vec3 cWV = normalize(vClothWorldV);
               float cNdv = clamp(abs(dot(cN, cV)), 0.0, 1.0);
-              float cSun = 0.35 + 0.65 * clamp(dot(cWN, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
-              vec3 cGlow = uRimCol * pow(1.0 - cNdv, 3.2) * 0.30 * cSun;
+              float cRimMask = chDirectionalRimMask(cWN, cWV, uSunDir);
+              // 輪廓光強度上限降至原 0.30 的 40%（0.12），冪次升至 4.8，由背後望僅剩向陽側一條幼線
+              vec3 cGlow = uRimCol * pow(1.0 - cNdv, 4.8) * 0.12 * cRimMask;
               if (uFillStrength > 0.001) {
                 float fNdl = max(dot(cN, normalize(vec3(-0.42, 0.48, 0.77))), 0.0) * 0.65 + 0.35;
-                cGlow += diffuseColor.rgb * uFillCol * (fNdl * uFillStrength * 0.72);
+                cGlow += diffuseColor.rgb * uFillCol * (fNdl * uFillStrength * 0.55);
               }
               if (trimMask > 0.4) {
-                cGlow += uTrimBrightCol * chGoldSparkle(vClothLocal * 2.5, cWN, normalize(vClothWorldV), uSunDir) * 0.75 * trimMask;
+                // 金邊閃點只喺鏡面反光角度出現（扣走 chGoldSparkle 嘅固定底值），避免背面成條金邊一直發光（B1）
+                cGlow += uTrimBrightCol * max(0.0, chGoldSparkle(vClothLocal * 2.5, cWN, cWV, uSunDir) - 0.3) * 0.5 * trimMask;
               }
               totalEmissiveRadiance += vec3(1.0) - exp(-cGlow);`);
       },
-      `char_shader_cloth_v3_${palette.id}`,
+      `char_shader_cloth_v5_${palette.id}`,
     );
 
     // 同步陰影深度材質：確保布料投影與飄動輪廓完全一致，無殘留靜止剪影

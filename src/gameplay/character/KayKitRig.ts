@@ -4,6 +4,7 @@ import {
 } from 'three';
 import { addShaderPatch } from '../../render/ShaderPatches';
 import { createCapeTextures } from './CapeTexture';
+import { CHARACTER_SUN_DIR } from './CharacterMaterials';
 
 export interface CharacterRenderStats {
   readonly drawCalls: number;
@@ -57,14 +58,14 @@ export interface CharacterLightOptions {
 }
 
 /**
- * 為角色材質加上視角跟隨暖補光與 Fresnel 輪廓光：
- * - 補光以視空間方向計算（永遠從鏡頭左上方輕柔補光），並依反照率峰值做壓縮提亮，
- *   能把暗紅兜帽與袍背提亮為鮮活暖紅（避免逆光或轉身時變啡黑），同時不把金邊過曝，也不影響場景其他物件。
+ * 為角色材質加上視角跟隨暖補光與方向性 Fresnel 輪廓光：
+ * - 輪廓光依場景主光方向（uSunDir）做方向性遮罩，只喺向陽側邊緣與極微弱逆光透邊出現，避免背光時成圈發光；
+ * - 補光以視空間方向計算，並依反照率峰值做壓縮提亮，保留立體明暗過渡且不污染場景其他物件。
  */
 export function attachCharacterFillAndRim(mat: MeshStandardMaterial, opts: CharacterLightOptions): void {
   const rimCol = new Color(opts.rimHex);
   const fillCol = new Color(opts.fillHex ?? opts.rimHex);
-  const rimPower = opts.rimPower ?? 4.0;
+  const rimPower = opts.rimPower ?? 4.8;
   const fillStrength = opts.fillStrength ?? 0;
   addShaderPatch(
     mat,
@@ -74,26 +75,39 @@ export function attachCharacterFillAndRim(mat: MeshStandardMaterial, opts: Chara
       shader.uniforms['uRimPower'] = { value: rimPower };
       shader.uniforms['uFillColor'] = { value: fillCol };
       shader.uniforms['uFillStrength'] = { value: fillStrength };
+      shader.uniforms['uSunDir'] = { value: CHARACTER_SUN_DIR };
+      shader.vertexShader =
+        `varying vec3 vRigWorldN;\nvarying vec3 vRigWorldV;\n` +
+        shader.vertexShader
+          .replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>\nvRigWorldN = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz);`)
+          .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>\nvRigWorldV = cameraPosition - (modelMatrix * vec4(transformed, 1.0)).xyz;`);
       shader.fragmentShader =
-        `uniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uRimPower;\nuniform vec3 uFillColor;\nuniform float uFillStrength;\n` +
+        `varying vec3 vRigWorldN;\nvarying vec3 vRigWorldV;\nuniform vec3 uRimColor, uFillColor, uSunDir;\nuniform float uRimStrength, uRimPower, uFillStrength;\n` +
         shader.fragmentShader.replace(
           '#include <emissivemap_fragment>',
           `#include <emissivemap_fragment>
           vec3 rimN = normalize(normal);
           vec3 rimV = normalize(vViewPosition);
-          float rimF = pow(1.0 - clamp(abs(dot(rimN, rimV)), 0.0, 1.0), uRimPower);
+          // 雙面材質（如披風）依 gl_FrontFacing 翻轉世界法線，確保兩面方向性一致
+          vec3 rimWN = normalize(vRigWorldN) * (gl_FrontFacing ? 1.0 : -1.0);
+          vec3 rimWV = normalize(vRigWorldV);
+          float rimNdl = dot(rimWN, uSunDir);
+          float rimSunFace = smoothstep(0.08, 0.65, rimNdl);
+          float rimBackView = smoothstep(0.25, 0.90, dot(-rimWV, uSunDir));
+          float rimDirMask = clamp(rimSunFace + rimBackView * 0.18 * smoothstep(-0.25, 0.35, rimNdl), 0.0, 1.0);
+          float rimF = pow(1.0 - clamp(abs(dot(rimN, rimV)), 0.0, 1.0), uRimPower) * rimDirMask;
           if (uFillStrength > 0.001) {
             // 鏡頭左上方虛擬跟隨補光（視空間）：保留立體明暗過渡，且依反照率動態提亮暗部色塊
             vec3 fillDir = normalize(vec3(-0.42, 0.48, 0.77));
             float fillNdl = max(dot(rimN, fillDir), 0.0) * 0.65 + 0.35;
             float albedoPeak = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
-            float shadowLift = uFillStrength / (albedoPeak + 0.14);
+            float shadowLift = uFillStrength / (albedoPeak + 0.20);
             totalEmissiveRadiance += diffuseColor.rgb * uFillColor * (fillNdl * shadowLift);
           }
           totalEmissiveRadiance += uRimColor * rimF * uRimStrength;`,
         );
     },
-    `kaykit_fillrim_${opts.rimHex}_${opts.rimStrength}_${opts.fillHex ?? 'none'}_${fillStrength}`,
+    `kaykit_fillrim_v2_${opts.rimHex}_${opts.rimStrength}_${opts.fillHex ?? 'none'}_${fillStrength}`,
   );
 }
 
@@ -187,10 +201,10 @@ export class FlowingCape {
     });
     attachCharacterFillAndRim(mat, {
       rimHex: style.rimHex,
-      rimStrength: 0.24,
-      rimPower: 4.0,
+      rimStrength: 0.10,
+      rimPower: 4.8,
       fillHex: style.fillHex,
-      fillStrength: style.fillStrength,
+      fillStrength: (style.fillStrength ?? 0) * 0.5,
     });
     this.mesh = new Mesh(this.geo, mat);
     this.mesh.name = 'flowingCape';
