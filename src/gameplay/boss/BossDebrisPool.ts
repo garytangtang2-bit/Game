@@ -52,12 +52,16 @@ export class BossDebrisPool {
     this.instMesh.visible = false;
     this.group.add(this.instMesh);
 
+    // R2-8（第 2 次面試官評審：擲出嘅石頭似一粒灰色方塊）：未指定 shape 會用方柱 → 改多面體劈面岩，
+    // 三軸唔對稱、帶少少苔泥頂，遠望都係一嚿崩角大石
     const boulderGeo = buildAngularRockGeo({
-      scale: [1.55, 1.35, 1.48],
+      scale: [1.85, 1.3, 1.55],
       pos: [0, 0, 0],
       seed: 888,
       detail: 2,
-      tone: 0.96,
+      tone: 0.9,
+      shape: 'angular',
+      mossTop: 0.35,
     });
     this.thrownRock = new Mesh(boulderGeo, mats.stoneRune);
     this.thrownRock.name = 'bossThrownBoulder';
