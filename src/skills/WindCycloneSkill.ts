@@ -22,7 +22,16 @@ interface WindInstance {
   ctx: SkillCastContext | null;
   /** 旋風循環音效 token（0 = 冇） */
   sfx: number;
+  /** 離地高度：出手時 liftStart，飛到準星水平距離時變成 liftEnd */
+  lift: number;
+  liftStart: number;
+  liftEnd: number;
+  aimDist: number;
+  travelled: number;
 }
+
+/** 旋風最高離地（m）：瞄天空時唔好飛出畫面 */
+const MAX_LIFT = 28;
 
 interface PendingWindCombo {
   target: CombatTarget;
@@ -65,6 +74,11 @@ export class WindCycloneSkill implements SkillEffect {
         dustVfx: null,
         ctx: null,
         sfx: 0,
+        lift: 0,
+        liftStart: 0,
+        liftEnd: 0,
+        aimDist: 1,
+        travelled: 0,
       });
     }
   }
@@ -97,18 +111,29 @@ export class WindCycloneSkill implements SkillEffect {
     else inst.dir.normalize();
 
     inst.pos.copy(ctx.handPos).addScaledVector(inst.dir, 1.6);
-    inst.pos.y = sampleIslandHeight(inst.pos.x, inst.pos.z);
+    // 立體路徑（Gary 2026-12-09：龍捲風唔好永遠貼地）：
+    // 由施法者腳下高度出發，飛到準星水平距離時升／降到準星離地高度，之後保持；
+    // 主角喺半空時旋風由半空出發，瞄空中目標就飛上去，瞄地面就照舊貼地
+    const ground0 = sampleIslandHeight(inst.pos.x, inst.pos.z);
+    inst.liftStart = Math.max(0, Math.min(MAX_LIFT, ctx.handPos.y - 1.5 - ground0));
+    const aimGround = sampleIslandHeight(ctx.aim.point.x, ctx.aim.point.z);
+    inst.liftEnd = Math.max(0, Math.min(MAX_LIFT, ctx.aim.point.y - 1.0 - aimGround));
+    inst.aimDist = Math.max(4, Math.hypot(ctx.aim.point.x - inst.pos.x, ctx.aim.point.z - inst.pos.z));
+    inst.travelled = 0;
+    inst.lift = inst.liftStart;
+    inst.pos.y = ground0 + inst.lift;
 
     const isOpponent = ctx.casterId === 'opponent';
     inst.vortexVfx = this.vfx.spawn('presets/wind-vortex', {
       position: inst.pos,
-      size: 1.35,
+      // 展示級：旋風體積加大 ~40%
+      size: 1.9,
       speed: 1.3,
       isOpponent,
     });
     inst.dustVfx = this.vfx.spawn('presets/dust-devil', {
-      position: inst.pos,
-      size: 0.95,
+      position: this.tmpHitCenter.set(inst.pos.x, ground0, inst.pos.z),
+      size: 1.35,
       speed: 1.25,
       isOpponent,
     });
@@ -135,13 +160,19 @@ export class WindCycloneSkill implements SkillEffect {
       }
 
       inst.pos.addScaledVector(inst.dir, inst.speed * dt);
-      inst.pos.y = sampleIslandHeight(inst.pos.x, inst.pos.z);
+      inst.travelled += inst.speed * dt;
+      const k = Math.min(1, inst.travelled / inst.aimDist);
+      const ease = k * k * (3 - 2 * k);
+      inst.lift = inst.liftStart + (inst.liftEnd - inst.liftStart) * ease;
+      const ground = sampleIslandHeight(inst.pos.x, inst.pos.z);
+      inst.pos.y = ground + inst.lift;
 
       if (inst.vortexVfx && !inst.vortexVfx.finished) {
         inst.vortexVfx.group.position.copy(inst.pos);
       }
+      // 地面塵捲永遠喺旋風正下方嘅地面（旋風喺半空時就好似氣流壓落地揚起沙塵）
       if (inst.dustVfx && !inst.dustVfx.finished) {
-        inst.dustVfx.group.position.copy(inst.pos);
+        inst.dustVfx.group.position.set(inst.pos.x, ground, inst.pos.z);
       }
       gameAudio.moveLoop(inst.sfx, inst.pos);
 
@@ -150,15 +181,15 @@ export class WindCycloneSkill implements SkillEffect {
       if (inst.swirlTimer <= 0) {
         inst.swirlTimer = 0.08;
         this.tmpHitCenter.set(inst.pos.x, inst.pos.y + 1.8, inst.pos.z);
-        inst.ctx.destruction.swirlDebris(this.tmpHitCenter, 5.4, 11.5, 6.2, -2.0);
-        inst.ctx.destruction.pushDebris(this.tmpHitCenter, 4.6, inst.dir, 5.2, 1.4);
+        inst.ctx.destruction.swirlDebris(this.tmpHitCenter, 7.4, 11.5, 6.2, -2.0);
+        inst.ctx.destruction.pushDebris(this.tmpHitCenter, 6.4, inst.dir, 5.2, 1.4);
       }
 
       // 撞到建築時觸發 explode(medium) 並於破牆處噴出 presets/shockwave
       inst.blastCooldown = Math.max(0, inst.blastCooldown - dt);
       if (inst.blastCooldown <= 0) {
         this.tmpHitCenter.set(inst.pos.x, inst.pos.y + 1.8, inst.pos.z);
-        if (inst.ctx.destruction.hasStaticBrickInRadius(this.tmpHitCenter, 2.5)) {
+        if (inst.ctx.destruction.hasStaticBrickInRadius(this.tmpHitCenter, 3.4)) {
           inst.blastCooldown = 0.16;
           const med = EXPLOSION_PRESETS.medium;
           const broken = inst.ctx.destruction.explode(this.tmpHitCenter, med.radius, med.force, med.upward);
@@ -189,7 +220,7 @@ export class WindCycloneSkill implements SkillEffect {
       const dz = t.position.z - inst.pos.z;
       const rSum = hitR + t.radius;
       if (dx * dx + dz * dz > rSum * rSum) continue;
-      if (t.position.y > inst.pos.y + 5.6 || t.position.y + t.height < inst.pos.y - 1.2) continue;
+      if (t.position.y > inst.pos.y + 7.8 || t.position.y + t.height < inst.pos.y - 1.6) continue;
 
       inst.hitTargets.add(t.id);
       this.applyComboHit(t, ctx, inst.dir, true);

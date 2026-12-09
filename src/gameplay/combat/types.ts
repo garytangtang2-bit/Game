@@ -73,7 +73,8 @@ export const COMBAT_CONST = {
   windHitDamage: 150,
   windHitCount: 3,
   windHitInterval: 0.12,
-  windHitRadius: 2.3,
+  // 旋風加大 40%，命中半徑跟住 2.3 → 3.3 m
+  windHitRadius: 3.3,
   windKnockbackXZ: 11.5,
   windKnockbackY: 5.8,
   /** 大招「天降光柱」：持續 2 秒每 0.25 秒一次傷害（8 段 × 225 = 1800） */
