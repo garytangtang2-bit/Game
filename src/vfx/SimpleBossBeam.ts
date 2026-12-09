@@ -1,10 +1,13 @@
 import {
   AdditiveBlending,
+  Color,
   CylinderGeometry,
   Group,
   Mesh,
   MeshBasicMaterial,
   RingGeometry,
+  ShaderMaterial,
+  SphereGeometry,
   Vector3,
   type Camera,
   type Scene,
@@ -22,13 +25,68 @@ import {
  * - 配色內白外橙，同 Boss 胸口符文暖橙金（#ffb24a）一致（面試官評審：粉紅平塗似 placeholder）
  * 寬度對齊傷害判定（BOSS_CONST.beamWidth × 0.72），睇到幾闊就打幾闊。
  */
+/**
+ * R2-5（第 2 次面試官評審：光束似硬邊三角透明片、似電筒）：柔邊能量材質——
+ * 視線同法線越垂直（邊緣）越透明，中間最亮；沿光束長度有流動能量帶，唔再係平塗。
+ * 芯、光暈、胸口聚能球共用同一個 shader（只編一次 program）。
+ */
+const BEAM_VERT = /* glsl */ `
+varying vec3 vN;
+varying vec3 vV;
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vN = normalize(normalMatrix * normal);
+  vV = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}`;
+const BEAM_FRAG = /* glsl */ `
+uniform vec3 uColor;
+uniform float uOpacity;
+uniform float uTime;
+uniform float uSharp;
+uniform float uFlow;
+varying vec3 vN;
+varying vec3 vV;
+varying vec2 vUv;
+void main() {
+  float facing = abs(dot(normalize(vN), normalize(vV)));
+  float soft = pow(facing, uSharp);
+  float bands = 0.5 + 0.5 * sin(vUv.y * 46.0 - uTime * 34.0) * sin(vUv.y * 15.0 - uTime * 19.0 + vUv.x * 6.2832);
+  float flow = mix(1.0, 0.62 + 0.6 * bands, uFlow);
+  float a = soft * flow * uOpacity;
+  gl_FragColor = vec4(uColor * a, a);
+}`;
+
+function makeBeamMat(color: string, sharp: number, flow: number): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: {
+      uColor: { value: new Color(color) },
+      uOpacity: { value: 0 },
+      uTime: { value: 0 },
+      uSharp: { value: sharp },
+      uFlow: { value: flow },
+    },
+    vertexShader: BEAM_VERT,
+    fragmentShader: BEAM_FRAG,
+    transparent: true,
+    blending: AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+}
+
 export class SimpleBossBeam {
   readonly group = new Group();
   private readonly core: Mesh;
   private readonly glow: Mesh;
   private readonly impact: Mesh;
-  private readonly coreMat: MeshBasicMaterial;
-  private readonly glowMat: MeshBasicMaterial;
+  private readonly coreMat: ShaderMaterial;
+  private readonly glowMat: ShaderMaterial;
+  /** 胸口聚能球（蓄力時由細變大，話畀玩家知 Boss 準備射光束） */
+  private readonly orb: Mesh;
+  private readonly orbMat: ShaderMaterial;
   private readonly impactMat: MeshBasicMaterial;
   private readonly emitter = new Vector3();
   private readonly aim = new Vector3();
@@ -47,13 +105,9 @@ export class SimpleBossBeam {
     // 單位高度圓柱，沿 Y 軸；每幀按兩端距離拉長
     const cyl = new CylinderGeometry(1, 1, 1, 18, 1, true);
     cyl.translate(0, 0.5, 0);
-    this.coreMat = new MeshBasicMaterial({
-      color: '#fff6e6', transparent: true, opacity: 1, depthWrite: false, toneMapped: false,
-    });
-    this.glowMat = new MeshBasicMaterial({
-      color: '#ff8a2a', transparent: true, opacity: 0.45, blending: AdditiveBlending,
-      depthWrite: false, toneMapped: false,
-    });
+    this.coreMat = makeBeamMat('#fff3dc', 1.2, 0.35);
+    this.glowMat = makeBeamMat('#ff8a2a', 2.2, 1.0);
+    this.orbMat = makeBeamMat('#ffc070', 1.4, 0.0);
     this.impactMat = new MeshBasicMaterial({
       color: '#ffb24a', transparent: true, opacity: 0.8, blending: AdditiveBlending,
       depthWrite: false, toneMapped: false, side: 2,
@@ -65,7 +119,9 @@ export class SimpleBossBeam {
     this.impact = new Mesh(new RingGeometry(0.6, 1.0, 40), this.impactMat);
     this.impact.name = 'simple-beam-impact';
     this.impact.rotation.x = -Math.PI / 2;
-    this.group.add(this.core, this.glow, this.impact);
+    this.orb = new Mesh(new SphereGeometry(1, 20, 14), this.orbMat);
+    this.orb.name = 'simple-beam-orb';
+    this.group.add(this.core, this.glow, this.impact, this.orb);
     this.hideIdle();
   }
 
@@ -75,10 +131,11 @@ export class SimpleBossBeam {
    */
   private hideIdle(): void {
     this.group.visible = true;
-    this.coreMat.opacity = 0;
-    this.glowMat.opacity = 0;
+    this.coreMat.uniforms.uOpacity!.value = 0;
+    this.glowMat.uniforms.uOpacity!.value = 0;
+    this.orbMat.uniforms.uOpacity!.value = 0;
     this.impactMat.opacity = 0;
-    for (const m of [this.core, this.glow, this.impact]) m.scale.setScalar(0.0001);
+    for (const m of [this.core, this.glow, this.impact, this.orb]) m.scale.setScalar(0.0001);
   }
 
   /** 開始一次光束：windupSec 蓄力（瞄準線），sustainSec 發射 */
@@ -107,8 +164,11 @@ export class SimpleBossBeam {
   update(dt: number): void {
     if (!this.active) return;
     this.age += dt;
+    for (const m of [this.coreMat, this.glowMat]) m.uniforms.uTime!.value = this.age;
     let w: number;
     let glowA: number;
+    let orbR = 0;
+    let orbA = 0;
     if (this.stopAge >= 0 || this.age > this.windup + this.sustain) {
       // 收招：0.15 s 收窄
       this.stopAge = Math.max(0, this.stopAge) + dt;
@@ -119,23 +179,35 @@ export class SimpleBossBeam {
         return;
       }
       w = this.radius * k;
-      glowA = 0.45 * k;
+      glowA = 0.9 * k;
+      orbR = this.radius * 0.9 * k;
+      orbA = 0.8 * k;
     } else if (this.age < this.windup) {
       // 蓄力：幼瞄準線，愈近發射閃得愈快
+      // R2-5：瞄準線加粗加亮（0.12 → 0.4 m），胸口聚能球由 0.3 m 脹到 1.6 m，最後 0.3 s 閃得更急
       const p = this.age / this.windup;
-      const flick = 0.55 + 0.45 * Math.sin(this.age * (14 + p * 30));
-      w = 0.06 + 0.1 * p;
-      glowA = 0.25 * flick;
+      const flick = 0.6 + 0.4 * Math.sin(this.age * (14 + p * 36));
+      w = 0.12 + 0.28 * p;
+      glowA = (0.35 + 0.45 * p) * flick;
+      orbR = 0.3 + 1.3 * p * p;
+      orbA = (0.55 + 0.45 * p) * (0.75 + 0.25 * flick);
     } else {
       // 發射：頭 0.08 s 由幼爆闊（衝擊感），之後穩定輕微脈動
       const s = this.age - this.windup;
       const open = Math.min(1, s / 0.08);
       w = this.radius * (0.25 + 0.75 * open) * (1 + 0.06 * Math.sin(s * 40));
-      glowA = 0.45;
+      glowA = 0.9;
+      orbR = this.radius * 0.9;
+      orbA = 0.8;
+      // 落點光環脈動
+      this.impactMat.opacity = 0.65 + 0.3 * Math.sin(s * 22);
     }
-    this.glowMat.opacity = glowA;
-    this.coreMat.opacity = Math.min(1, glowA * 2.2);
-    this.layout(w * 0.38, w);
+    this.glowMat.uniforms.uOpacity!.value = glowA;
+    this.coreMat.uniforms.uOpacity!.value = Math.min(1.6, glowA * 1.8);
+    this.orbMat.uniforms.uOpacity!.value = orbA;
+    this.orb.position.copy(this.emitter);
+    this.orb.scale.setScalar(Math.max(0.0001, orbR));
+    this.layout(w * 0.4, w);
   }
 
   /** 將圓柱擺喺 emitter → aim 之間，芯半徑 coreR，光暈半徑 glowR */
