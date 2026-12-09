@@ -34,6 +34,8 @@ export class MeteorFallSkill implements SkillEffect {
   readonly element = 'earth' as const;
   readonly group = new Group();
   private readonly pool: MeteorInstance[] = [];
+  /** R3-7：撞擊閃光擺喺 Boss 朝玩家嗰面 */
+  private readonly tmpFront = new Vector3();
   private readonly tmpSky = new Vector3();
   private cursor = 0;
 
@@ -116,6 +118,16 @@ export class MeteorFallSkill implements SkillEffect {
     this.vfx.spawn('presets/shockwave', { position: hit, size: 1.4, color: '#ffb24a' });
     // R2-6：落地加地面熔岩裂痕（同 Boss 砸地同一個預熱過嘅特效），交代「撞落地」
     this.vfx.spawn('presets/magma-fissure', { position: hit, size: 0.9, color: '#ff8a2a' });
+    // R3-7（第 3 次評審：命中格睇唔到隕石撞擊）：落點喺 Boss 腳下，由玩家鏡頭望過去俾 Boss 身體遮住；
+    // 喺落點朝玩家方向 3.2 m、離地 1.6 m 加白熱撞擊閃光＋火爆，再喺地面加一圈揚塵，命中格一眼見到「撞落地」
+    const fdx = ctx.casterPos.x - hit.x;
+    const fdz = ctx.casterPos.z - hit.z;
+    const fLen = Math.hypot(fdx, fdz) || 1;
+    this.tmpFront.set(hit.x + (fdx / fLen) * 3.2, hit.y + 1.6, hit.z + (fdz / fLen) * 3.2);
+    this.vfx.spawn('presets/energy-burst', { position: this.tmpFront, size: 1.5, color: '#fff2c0' });
+    this.vfx.spawn('presets/fire-explosion', { position: this.tmpFront, size: 1.0, color: '#ff7a1a' });
+    this.tmpFront.y = hit.y;
+    this.vfx.spawn('presets/smoke-puff', { position: this.tmpFront, size: 1.6, color: '#b8a48c' });
 
     const blastR = COMBAT_CONST.meteorBlastRadius;
     for (const t of ctx.targets) {
