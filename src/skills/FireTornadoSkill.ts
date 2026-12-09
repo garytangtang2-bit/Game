@@ -1,5 +1,6 @@
 import { Group, Quaternion, Vector3 } from 'three';
 import { EXPLOSION_PRESETS } from '../arena/destruction/types';
+import { sampleIslandHeight } from '../arena/islandGeo';
 import { gameAudio } from '../audio';
 import { COMBAT_CONST, type SkillHazard } from '../gameplay/combat/types';
 import { CollisionGroups, Group as PhysicsGroup } from '../physics/Groups';
@@ -36,6 +37,8 @@ export class FireTornadoSkill implements SkillEffect {
   readonly group = new Group();
   private readonly pool: FireVortexInstance[] = [];
   private readonly tmpQuat = new Quaternion();
+  /** R2-2：火柱落地位置 */
+  private readonly tmpGround = new Vector3();
   private readonly tmpHitPos = new Vector3();
   private cursor = 0;
 
@@ -174,6 +177,15 @@ export class FireTornadoSkill implements SkillEffect {
       position: hitPos,
       color: '#ff5c26',
       size: 1.2,
+      isOpponent,
+    });
+    // R2-2（第 2 次面試官評審：火系似平面圓環、冇自己形狀）：命中位沖起一條直立獄炎火柱，
+    // 遮住技能名淨睇剪影都知係火；播快 1.8 倍，約 1 s 內收
+    this.tmpGround.set(hitPos.x, sampleIslandHeight(hitPos.x, hitPos.z), hitPos.z);
+    this.vfx.spawn('standalone/hellfire-pillar', {
+      position: this.tmpGround,
+      size: 0.75,
+      speed: 2.6,
       isOpponent,
     });
 
