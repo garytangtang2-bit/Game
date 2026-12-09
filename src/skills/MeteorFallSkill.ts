@@ -66,7 +66,8 @@ export class MeteorFallSkill implements SkillEffect {
       position: inst.targetPos,
       // 1.45 時地面煙環擴到 30 m、每團煙 7 m，玩家喺正常距離（約 28 m）都會被煙牆填滿畫面；
       // 0.95 時煙環約 19 m，仍然遠大過 7 m 傷害範圍，但鏡頭睇到完整爆炸形狀（A5）
-      size: 0.95,
+      // 0.75（I1）：再細一級，撞地煙環唔好蓋過畫面；傷害範圍 7 m 仍然對得上火球大細
+      size: 0.75,
       speed: 1.0,
       isOpponent: ctx.casterId === 'opponent',
     });

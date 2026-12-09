@@ -26,6 +26,7 @@ import { createChargeTuning, getChargeDuration, type ChargeTuning } from './Char
 import { SkyStrikeSkill, type SkyStrikeConfig } from './SkyStrikeSkill';
 import { GlacierSpikeSkill } from './GlacierSpikeSkill';
 import { LightningDragonSkill } from './LightningDragonSkill';
+import { MeteorFallSkill } from './MeteorFallSkill';
 import { UltimatePillarSkill } from './UltimatePillarSkill';
 import { WindCycloneSkill } from './WindCycloneSkill';
 import {
@@ -108,15 +109,6 @@ const FIRE_GOD_SWORD: SkyStrikeConfig = {
   blastRadius: 7.0, centerDamage: 1400, edgeDamage: 500, breakRadius: 7.0, breakForce: 12.0,
   skyHeight: 34,
 };
-/** 土：極大末日隕石（doomsday-meteor）。實測原速時間線：雲層裂開、4.5 s 巨型火隕石壓頂、約 5.3 s 撞地、之後火柱同熔岩裂地擴散 */
-// 快版：由隕石已經壓頂（3.7 s）開始，1 秒撞地；撞地後 0.8 s 爆炸、0.6 s 快進收煙罩（6 → 12 s 嗰段全畫面沙塵）、
-// 再 1.2 s 收熔岩裂地；特效 0.6 倍，傷害範圍 8 m 對齊火球實際大細
-const DOOMSDAY_METEOR: SkyStrikeConfig = {
-  element: 'earth', vfxId: 'standalone/doomsday-meteor', vfxSize: 0.6, impactSec: 1.0,
-  timeline: [[0, 3.7], [1.0, 5.2], [1.8, 6.0], [2.4, 12.0], [3.6, 20.5]],
-  blastRadius: 8.0, centerDamage: 1600, edgeDamage: 600, breakRadius: 8.0, breakForce: 13.0,
-  skyHeight: 42,
-};
 export class SkillManager {
   readonly group = new Group();
   readonly juice: CastJuice;
@@ -181,12 +173,13 @@ export class SkillManager {
     this.juice = new CastJuice(time, camera, pipeline, tuning);
     this.basicAttack = new BasicAttackSystem(physics, destruction, vfx);
 
-    // 火、土改用展示級天降技（Gary 2026-12-09：火神劍墜落、極大末日隕石；原速播放完整時間線）
+    // 火系暫時用火神劍快版（I4 會改巨型火球、火神劍搬去大招）；土系用清晰單粒火隕石（I1）
     const fire = new SkyStrikeSkill(vfx, FIRE_GOD_SWORD);
     const ice = new GlacierSpikeSkill(vfx);
     const lightning = new LightningDragonSkill(vfx);
     const wind = new WindCycloneSkill(vfx);
-    const earth = new SkyStrikeSkill(vfx, DOOMSDAY_METEOR);
+    // Gary 2026-12-10：極大末日隕石前段白色雲同符文圈遮晒畫面，唔知自己放咗乜 → 換返清晰嘅單粒火隕石
+    const earth = new MeteorFallSkill(vfx);
     this.ultimate = new UltimatePillarSkill(vfx);
     this.skills.set('fire', fire);
     this.skills.set('ice', ice);
