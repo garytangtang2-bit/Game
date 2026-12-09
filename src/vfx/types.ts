@@ -9,6 +9,7 @@ export type PlayerVfxId =
   | 'presets/ice-shard'
   | 'presets/plasma-bolt'
   | 'presets/spiral-gale'
+  | 'presets/azure-sweep'
   | 'presets/fire-vortex'
   | 'presets/fire-explosion'
   | 'presets/billowing-airburst'

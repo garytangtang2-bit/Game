@@ -1,4 +1,4 @@
-import { Group, Vector3 } from 'three';
+import { Euler, Group, Vector3 } from 'three';
 import { EXPLOSION_PRESETS } from '../arena/destruction/types';
 import { sampleIslandHeight } from '../arena/islandGeo';
 import { gameAudio } from '../audio';
@@ -55,6 +55,9 @@ export class WindCycloneSkill implements SkillEffect {
   private readonly pool: WindInstance[] = [];
   private readonly combos: PendingWindCombo[] = [];
   private readonly tmpHitCenter = new Vector3();
+  /** R3-5：月牙刀光角度同計數 */
+  private readonly tmpSlashRot = new Euler();
+  private slashCount = 0;
   private cursor = 0;
 
   constructor(private readonly vfx: VfxManager) {
@@ -268,6 +271,17 @@ export class WindCycloneSkill implements SkillEffect {
       slowSec: 0,
     });
     gameAudio.play('windSlash', target.position, firstHit ? 1 : 0.7);
+    // R3-5（第 3 次評審：風刃差唔多睇唔到、冇「刃」嘅形狀）：每下連擊喺目標身上斬一道青白月牙刀光，
+    // 角度每下轉，一連幾下睇得出「風刃亂斬」
+    this.slashCount++;
+    this.tmpSlashRot.set(0.35 * Math.sin(this.slashCount * 2.1), this.slashCount * 1.3, (this.slashCount % 2 ? 0.55 : -0.55));
+    this.vfx.spawn('presets/azure-sweep', {
+      position: target.position.clone().setY(target.position.y + 2.6),
+      rotation: this.tmpSlashRot,
+      // 2.6／#7ff7dd 時刀光偏淡 → 加大、偏白青，同灰石對比拉開
+      size: firstHit ? 3.4 : 2.8,
+      color: '#c4fff0',
+    });
     if (firstHit) {
       this.vfx.spawn('presets/shockwave', {
         position: target.position.clone().setY(target.position.y + 0.5),

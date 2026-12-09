@@ -12,6 +12,8 @@ import createPrismParry, { defaultOptions as prismParryDefaults } from './lib/pr
 import createShockwave, { defaultOptions as shockwaveDefaults } from './lib/presets/shockwave.js';
 import createSmokePuff, { defaultOptions as smokePuffDefaults } from './lib/presets/smoke-puff.js';
 import createSpiralGale, { defaultOptions as spiralGaleDefaults } from './lib/presets/spiral-gale.js';
+// R3-5：風刃連擊每下一道月牙刀光
+import createAzureSweep, { defaultOptions as azureSweepDefaults } from './lib/presets/azure-sweep.js';
 import createThunderStrike, { defaultOptions as thunderStrikeDefaults } from './lib/presets/thunder-strike.js';
 import createWindVortex, { defaultOptions as windVortexDefaults } from './lib/presets/wind-vortex.js';
 
@@ -96,6 +98,7 @@ export const VFX_LIBRARY: Readonly<Record<VfxId, VfxRegistryEntry>> = {
   'presets/ice-shard': entry(createIceShard, iceShardDefaults, 'projectile', 'player', 14, [0.1, 0.5]),
   'presets/plasma-bolt': entry(createPlasmaBolt, plasmaBoltDefaults, 'projectile', 'player', 14, [0.1, 0.5]),
   'presets/spiral-gale': entry(createSpiralGale, spiralGaleDefaults, 'projectile', 'player', 10, [0.1, 0.5]),
+  'presets/azure-sweep': entry(createAzureSweep, azureSweepDefaults, 'burst', 'player', 6, [0.1, 0.32]),
   // ── 玩家：火 ──
   'presets/fire-vortex': entry(createFireVortex, fireVortexDefaults, 'vortex', 'player', 3, [0.3, 1.8]),
   'presets/fire-explosion': entry(createFireExplosion, fireExplosionDefaults, 'burst', 'player', 4, [0.15, 0.6]),
