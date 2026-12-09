@@ -41,6 +41,12 @@ void main() {
  * - 長度 2.2–4.0 m、4 主弧＋多級分支，粗度由手心漸細至電尖，additive HDR 觸發 Bloom
  * - 每 50–80 ms 重新生成鋸齒路徑，成為施法畫面主角級視覺元素
  */
+/**
+ * 手部電弧強度上限（R2-3，第 2 次面試官評審：左邊一條紫色閃電成日都喺度，放火放冰都見到）。
+ * MageAvatar 喺任何施法期間都將電弧推到 1.45；佢有其他未提交工作唔可以改，所以由 SkillManager 每幀寫呢個上限。
+ */
+export const handArcsPolicy = { maxLevel: 1.6 };
+
 export class HandLightningArcs {
   readonly mesh: Mesh;
   private readonly positions: Float32Array;
@@ -94,7 +100,9 @@ export class HandLightningArcs {
   }
 
   /** 更新電弧強度（0..1.6），每 50–80 ms 重新隨機生成 2–4 m 粗細漸變多分支閃電 */
-  update(dt: number, targetLevel: number, forceRebuild = false): void {
+  update(dt: number, targetLevelIn: number, forceRebuild = false): void {
+    // R2-3：由 SkillManager 決定上限（放雷先全開；放其他元素時唔出，等玩家唔會以為自己放緊雷）
+    const targetLevel = Math.min(targetLevelIn, handArcsPolicy.maxLevel);
     if (dt > 0) this.activeLevel += (targetLevel - this.activeLevel) * Math.min(1, dt * 14);
     else this.activeLevel = targetLevel;
     if (this.activeLevel < 0.04) {

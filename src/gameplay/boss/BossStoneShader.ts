@@ -128,7 +128,8 @@ vec2 bossRuneRes = vec2(0.0);
       }
     }
   }
-  rgb = mix(rgb, uHitTint, uHitFlash * 0.36);
+  // R2-1（第 2 次面試官評審：命中成隻變白、似鬼魂冇輪廓）：底色只輕微偏暖，主要閃光改喺輪廓邊緣
+  rgb = mix(rgb, uHitTint, uHitFlash * 0.12);
   diffuseColor.rgb = rgb;
 }
 `;
@@ -222,6 +223,6 @@ const STONE_EMISSIVE_FRAG = /* glsl */ `
     }
   }
 
-  totalEmissiveRadiance += runeLight + scorchGlow + sunsetRim + uHitTint * uHitFlash * 0.48 + elemGlow * deathMask;
+  totalEmissiveRadiance += runeLight + scorchGlow + sunsetRim + uHitTint * uHitFlash * (0.1 + fr * 2.6) + elemGlow * deathMask;
 }
 `;

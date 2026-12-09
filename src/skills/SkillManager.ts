@@ -27,6 +27,7 @@ import { SkyStrikeSkill, type SkyStrikeConfig } from './SkyStrikeSkill';
 import { FireTornadoSkill } from './FireTornadoSkill';
 import { skillCallout } from '../ui/SkillCallout';
 import { deflectables } from '../gameplay/combat/Deflectables';
+import { handArcsPolicy } from './HandLightningArcs';
 import { GlacierSpikeSkill } from './GlacierSpikeSkill';
 import { LightningDragonSkill } from './LightningDragonSkill';
 import { MeteorFallSkill } from './MeteorFallSkill';
@@ -118,6 +119,8 @@ export class SkillManager {
   readonly juice: CastJuice;
   readonly basicAttack: BasicAttackSystem;
   readonly ultimate: UltimatePillarSkill;
+  /** R2-3：放非雷元素後壓住手部電弧嘅剩餘秒數 */
+  private arcSuppressSec = 0;
   /** 玩家大招：火神劍（H4） */
   readonly ultSword: SkyStrikeSkill;
   readonly castCharge = new CastCharge();
@@ -326,6 +329,10 @@ export class SkillManager {
     this.ultimate.update(realDt);
     this.ultSword.update(gameDt);
     this.updateDodgeSlash();
+    // R2-3：手部紫色電弧只喺放雷時全開；放其他元素後 1.5 s 內完全唔出，平時（飛行／衝刺）細細地
+    this.arcSuppressSec = Math.max(0, this.arcSuppressSec - realDt);
+    const castingLightning = this.activeCharge?.kind === 'lightning';
+    handArcsPolicy.maxLevel = castingLightning ? 1.6 : this.arcSuppressSec > 0 ? 0 : 0.6;
   }
 
   /** 選擇技能索引（0..4 循環）並同步角色雙手元素光色 */
@@ -495,6 +502,7 @@ export class SkillManager {
     void this.avatar.cast(meta.castKind, dur);
     // I2：準星下面彈出元素色技能名，玩家即刻知自己放咗乜
     skillCallout.show(element);
+    if (element !== 'lightning') this.arcSuppressSec = 1.5;
     return true;
   }
 
@@ -702,6 +710,7 @@ export class SkillManager {
     this.lastAim = aim;
     const dur = windupSec ?? getChargeDuration(this.chargeTuning, 'ultimate');
     this.beginCharge('ultimate', 'right', dur, false);
+    this.arcSuppressSec = dur + 3.5;
     void this.avatar.cast('ultimate', dur);
     return aim;
   }
