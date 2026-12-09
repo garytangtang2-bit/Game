@@ -4,7 +4,7 @@ import { sampleIslandHeight } from '../../arena/islandGeo';
 import type { TerrainDeformer } from '../../arena/terrain/TerrainDeformer';
 import { gameAudio } from '../../audio';
 import type { DamageEvent } from '../combat/types';
-import { BOSS_VFX_TIMING, type BossVfx } from '../../vfx/BossVfx';
+import { type BossVfx } from '../../vfx/BossVfx';
 import type { VfxHandle } from '../../vfx/types';
 import type { BossDebrisPool } from './BossDebrisPool';
 import type { BossRig } from './BossRig';
@@ -38,8 +38,8 @@ export class BossAttacks {
   private beamTickTimer = 0;
   private beamExplodeTimer = 0;
   private telegraphHandle: VfxHandle | null = null;
-  private beamHandle: VfxHandle | null = null;
-  private rockVfxHandle: VfxHandle | null = null;
+  /** 飛岩已經擲出（I3：唔再生成粉紅暗黑重力球，只用真石頭＋落地衝擊波） */
+  private rockReleased = false;
   /** 前搖音效與光束循環音效 token（0 = 冇；招式中斷時收聲） */
   private windupSfx = 0;
   private beamSfx = 0;
@@ -117,15 +117,20 @@ export class BossAttacks {
       // dark-annihilation-beam 蓄力段自動對齊 1.5 s（除以 speedMul）
       this.rig.root.updateMatrixWorld(true);
       this.rig.getCoreWorldPos(this.tmpCore);
-      const beamSpeed = (BOSS_VFX_TIMING.coreBeamImpact / BOSS_CONST.beamWindup) * this.speedMul;
-      const sustainVisual = (BOSS_CONST.beamSustain / this.speedMul) * beamSpeed;
-      this.beamHandle = this.bossVfx.coreBeam(this.tmpCore, this.beamAim, 1.15, sustainVisual, beamSpeed);
+      // I3：改用自製簡單光束（實心光柱＋落點光環），寬度＝傷害判定寬度
+      this.bossVfx.beam.start(
+        this.tmpCore, this.beamAim,
+        BOSS_CONST.beamWindup / this.speedMul, BOSS_CONST.beamSustain / this.speedMul,
+        BOSS_CONST.beamWidth * 0.72,
+      );
       this.windupSfx = gameAudio.startLoop('bossBeamCharge', this.tmpCore, 1, BOSS_CONST.beamWindup / this.speedMul);
     }
   }
 
   /** 每幀推進招式時間線、更新預警進度、結算命中與場景破壞 */
   update(dt: number, ctx: BossAttackRuntimeContext): void {
+    // 簡化光束自己有收招淡出，攻擊結束後都要繼續推進
+    this.bossVfx.beam.update(dt);
     if (!this.kind) {
       this.telegraphProgress = 0;
       this.fistChargeBoost = Math.max(0, this.fistChargeBoost - dt * 3);
@@ -236,16 +241,10 @@ export class BossAttacks {
       return;
     }
 
-    if (!this.rockVfxHandle) {
-      // 擲出瞬間生成 dark-gravity-sphere，透過 startTime 對齊飛岩落地瞬間
-      const vfxSpeed = 1.65;
-      const startT = Math.max(0.2, BOSS_VFX_TIMING.rockThrowImpact - flight * vfxSpeed);
-      const groundTarget = new Vector3(
-        this.lockedTarget.x,
-        sampleIslandHeight(this.lockedTarget.x, this.lockedTarget.z) + 0.06,
-        this.lockedTarget.z,
-      );
-      this.rockVfxHandle = this.bossVfx.rockThrow(groundTarget, 1.1, vfxSpeed, startT);
+    if (!this.rockReleased) {
+      // Gary 2026-12-10（I3）：以前擲出瞬間生成 dark-gravity-sphere（粉紅重力球），爆開成全畫面粉紅，
+      // 玩家完全睇唔到發生咩事 → 只保留真實飛岩＋地面紅色預警圈，落地先出一下簡單衝擊波
+      this.rockReleased = true;
       gameAudio.play('bossThrowRelease', this.throwOrigin, 1, flight);
     }
 
@@ -264,6 +263,7 @@ export class BossAttacks {
         this.debris.setThrownRock(false);
         this.debris.spawnBurst(this.lockedTarget, 12, 9.5, 0.6, 1.35);
         this.destruction.explode(this.lockedTarget, 5.2, 12.5, 0.45);
+        this.bossVfx.impactBurst(this.lockedTarget, BOSS_CONST.throwRadius);
         ctx.onImpact('throw', this.lockedTarget, BOSS_CONST.throwRadius);
         gameAudio.play('bossThrowImpact', this.lockedTarget);
 
@@ -288,6 +288,7 @@ export class BossAttacks {
 
     this.rig.root.updateMatrixWorld(true);
     this.rig.getCoreWorldPos(this.tmpCore);
+    this.bossVfx.beam.setEmitter(this.tmpCore);
 
     if (this.elapsed < windup) {
       const p = this.elapsed / windup;
@@ -297,7 +298,7 @@ export class BossAttacks {
       // 蓄力前段微調預警方向
       if (p < 0.72) {
         this.beamAim.lerp(ctx.playerPos, Math.min(1, dt * 2.5));
-        this.beamHandle?.setAim?.(this.beamAim);
+        this.bossVfx.beam.setAim(this.beamAim);
       }
       return;
     }
@@ -316,7 +317,7 @@ export class BossAttacks {
       // 慢慢追蹤玩家 2 秒，讓玩家可透過側跑或飛行脫離
       const step = Math.min(1, (BOSS_CONST.beamTrackSpeed * dt) / Math.max(0.25, this.beamAim.distanceTo(ctx.playerPos)));
       this.beamAim.lerp(ctx.playerPos, step);
-      this.beamHandle?.setAim?.(this.beamAim);
+      this.bossVfx.beam.setAim(this.beamAim);
       // 光束轟鳴聲源放喺核心同落點中間，跟住光束追蹤
       this.tmpBeamMid.lerpVectors(this.tmpCore, this.beamAim, 0.5);
       gameAudio.moveLoop(this.beamSfx, this.tmpBeamMid);
@@ -370,14 +371,8 @@ export class BossAttacks {
       this.telegraphHandle.stop();
       this.telegraphHandle = null;
     }
-    if (this.beamHandle) {
-      this.beamHandle.stop();
-      this.beamHandle = null;
-    }
-    if (this.rockVfxHandle) {
-      this.rockVfxHandle.stop();
-      this.rockVfxHandle = null;
-    }
+    this.bossVfx.beam.stop();
+    this.rockReleased = false;
   }
 }
 

@@ -1,6 +1,7 @@
 import { Vector3, type Camera, type Scene, type WebGLRenderer } from 'three';
 import type { VfxHandle, VfxId } from './types';
 import type { PrewarmBatch, VfxManager } from './VfxManager';
+import { SimpleBossBeam } from './SimpleBossBeam';
 
 /** 全部 Boss 專用特效 ID（預警＋攻擊＋狂暴＋登場＋死亡） */
 export const BOSS_VFX_IDS: readonly VfxId[] = [
@@ -74,7 +75,12 @@ function flatDir(direction: Vector3): Vector3 {
  * 所有位置皆為世界座標、放在地面（特效本地 y=0 為地面）。
  */
 export class BossVfx {
-  constructor(private readonly vfx: VfxManager) {}
+  /** 自製簡單核心光束（I3，取代 dark-annihilation-beam） */
+  readonly beam = new SimpleBossBeam();
+
+  constructor(private readonly vfx: VfxManager) {
+    this.vfx.group.add(this.beam.group);
+  }
 
   /**
    * 載入期深度預熱全部 Boss 特效（預警圈＋4 招攻擊＋狂暴＋登場＋死亡）：
@@ -87,6 +93,7 @@ export class BossVfx {
 
   async prewarm(renderer: WebGLRenderer, camera: Camera, scene: Scene): Promise<void> {
     await this.vfx.prewarmIds(BOSS_VFX_IDS, renderer, camera, scene, BOSS_PREWARM_SAMPLES);
+    this.beam.prewarm(renderer, camera, scene);
   }
 
   /**
@@ -129,12 +136,11 @@ export class BossVfx {
   smash(
     position: Vector3, forward: Vector3, size = 1.4, pillarSize = 0.4,
   ): { fissure: VfxHandle; pillar: VfxHandle } {
+    // Gary 2026-12-10（I3）：Boss 招式極度簡化——唔再沿前方推出獄炎火柱（火牆遮晒主角），
+    // 只留熔岩地裂＋一圈塵土衝擊波；forward／pillarSize 保留參數方便日後調返
+    void forward; void pillarSize;
     const fissure = this.vfx.spawn('presets/magma-fissure', { position, size, color: '#ff6a2b' });
-    const fwd = flatDir(forward);
-    const pillarCenter = position.clone().addScaledVector(fwd, 13.8 * pillarSize);
-    const pillar = this.vfx.spawn('standalone/hellfire-pillar', {
-      position: pillarCenter, direction: fwd, size: pillarSize, speed: 1.2,
-    });
+    const pillar = this.impactBurst(position, size * 4.2);
     return { fissure, pillar };
   }
 
@@ -165,6 +171,15 @@ export class BossVfx {
       beamDuration,
       speed,
     });
+  }
+
+  /**
+   * 簡單落地衝擊（I3）：一圈塵土色衝擊波＋一團細煙，大細對齊傷害半徑（米），0.5 s 內散晒；
+   * 取代以前粉紅重力球／獄炎火柱等全畫面特效，等玩家一眼睇到「邊度被打中」
+   */
+  impactBurst(position: Vector3, radius: number): VfxHandle {
+    this.vfx.spawn('presets/smoke-puff', { position, size: Math.min(0.9, radius * 0.14), color: '#b9a48c' });
+    return this.vfx.spawn('presets/shockwave', { position, size: Math.min(1.4, radius * 0.2), color: '#ffb070' });
   }
 
   /** 狂暴：暗雷風暴（dark-lightning）落在 Boss 腳下 */

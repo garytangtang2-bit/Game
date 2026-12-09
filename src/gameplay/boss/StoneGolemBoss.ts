@@ -194,7 +194,7 @@ export class StoneGolemBoss implements BossEvents {
 
     if (playRise) {
       // 破土登場：黑暗光柱爆發＋塵土圈與碎石彈起
-      this.bossVfx.rise(this.position, 2.0, 2.6);
+      // I3：唔再播黑暗光柱爆發（開場約 7 s 白色光柱遮住 Boss 同主角），只留塵土圈同碎石
       gameAudio.play('bossRise', this.position);
       this.debris.spawnBurst(this.position, 12, 6.5, 0.5, 1.15);
       this.effects.spawnDustRing(this.position, 14, 2.4, 5.2, 1.35);
@@ -539,7 +539,8 @@ export class StoneGolemBoss implements BossEvents {
     const prev = this.ai.state;
     this.ai.enterEnrage();
     this.onStateChange?.(prev, 'enraged');
-    this.bossVfx.enrage(this.position, phase === 3 ? 1.65 : 1.2);
+    // I3：狂暴雷暴縮細，唔好蓋過成個畫面
+    this.bossVfx.enrage(this.position, phase === 3 ? 0.9 : 0.7);
     gameAudio.play('bossEnrage', this.position);
     this.onImpact?.('enrage', this.position, phase === 3 ? 9.0 : 7.0);
   }

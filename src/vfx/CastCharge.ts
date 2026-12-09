@@ -477,13 +477,16 @@ export class CastCharge {
     coronaMat.uniforms['uAlpha']!.value = Math.max(chargeAlpha, releaseFlash);
     coronaMat.uniforms['uFlashBoost']!.value = releaseFlash * 1.45;
     shockMat.uniforms['uAlpha']!.value = stopFade;
+    // Gary 2026-12-10（I2）：五元素蓄力以前有直立光環、內吸光帶、粒子、雙層法陣，白色一大堆包住主角，
+    // 放咗乜都睇唔到 → 元素技只留腳下細元素色法陣＋手上能量球＋少量元素粒子；只有大招保留全套
+    const full = this.kind === 'ultimate';
     this.groundSigil.visible = showCharge;
-    this.groundSigilUpper.visible = showCharge && (this.kind === 'earth' || this.kind === 'ultimate');
-    this.verticalRings.visible = showCharge;
+    this.groundSigilUpper.visible = showCharge && full;
+    this.verticalRings.visible = showCharge && full;
     this.focusOrb.visible = showCharge && !isRel;
-    this.focusCorona.visible = showCharge || releaseFlash > 0.005;
-    this.inwardRibbons.visible = showCharge && !isRel;
-    this.inwardParticles.visible = showCharge && !isRel;
+    this.focusCorona.visible = full ? (showCharge || releaseFlash > 0.005) : releaseFlash > 0.005;
+    this.inwardRibbons.visible = showCharge && !isRel && full;
+    this.inwardParticles.visible = showCharge && !isRel && full;
     this.releaseShockwave.visible = isRel && relNorm < 0.99;
 
     const showTarget = showCharge && this.spec.hasTargetTelegraph;
