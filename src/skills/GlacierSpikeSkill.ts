@@ -1,6 +1,7 @@
 import { Group, Vector3 } from 'three';
 import { gameAudio } from '../audio';
 import { sampleIslandHeight } from '../arena/islandGeo';
+import { IceCrystalCluster } from '../vfx/IceCrystalCluster';
 import { COMBAT_CONST, type FighterId, type SkillHazard } from '../gameplay/combat/types';
 import { CollisionGroups, Group as PhysicsGroup } from '../physics/Groups';
 import type { VfxHandle } from '../vfx/types';
@@ -48,12 +49,14 @@ export class GlacierSpikeSkill implements SkillEffect {
   private readonly tmpPos = new Vector3();
   /** R2-2：地面尖冰位置同向上法線 */
   private readonly tmpGround = new Vector3();
-  private readonly upNormal = new Vector3(0, 1, 0);
+  /** R3-4：地面冰晶簇 */
+  private readonly crystals = new IceCrystalCluster();
   private readonly tmpNorm = new Vector3();
   private readonly tmpTanA = new Vector3();
 
   constructor(private readonly vfx: VfxManager) {
     this.group.name = 'glacierSpikeSkill';
+    this.group.add(this.crystals.group);
     for (let i = 0; i < MAX_SPEARS; i++) {
       this.spears.push({
         active: false,
@@ -72,6 +75,7 @@ export class GlacierSpikeSkill implements SkillEffect {
 
   update(dt: number): void {
     this.simTime += Math.max(0, dt);
+    this.crystals.update(dt);
 
     // 1) 依序射出 3 支連發冰矢
     for (let i = this.bursts.length - 1; i >= 0; i--) {
@@ -204,33 +208,19 @@ export class GlacierSpikeSkill implements SkillEffect {
     isBuilding: boolean,
   ): void {
     const isOpponent = ctx.casterId === 'opponent';
-    this.vfx.spawn('standalone/ice-pillar-skill', {
-      position: hitPos,
-      normal,
-      color: '#22b8f0',
-      size: 1.1,
-      speed: 1.25,
-      isOpponent,
-    });
+    // R3-4：表面光柱（似瀑布）拎走，主角交返地面冰晶簇；碎冰縮細（1.4 時似噴泉水花）
     this.vfx.spawn('presets/ice-shatter', {
       position: hitPos,
       normal,
       color: '#b8e5ff',
-      size: 1.4,
+      size: 0.8,
       isOpponent,
     });
     // R2-2（第 2 次面試官評審：冰冇冰柱、只係 Boss 變白藍）：命中位正下方地面再由地底刺出一組大尖冰，
     // 遮住技能名淨睇剪影都知係冰
+    // R3-4（第 3 次評審：地面冰柱似瀑布／噴泉）：改用自製有棱角冰晶簇（IceCrystalCluster）
     this.tmpGround.set(hitPos.x, sampleIslandHeight(hitPos.x, hitPos.z), hitPos.z);
-    this.vfx.spawn('standalone/ice-pillar-skill', {
-      position: this.tmpGround,
-      normal: this.upNormal,
-      color: '#22b8f0',
-      // 1.7 時尖冰高出畫面、碎冰塞滿成個畫面 → 0.9 約同 Boss 一樣高
-      size: 0.9,
-      speed: 1.4,
-      isOpponent,
-    });
+    this.crystals.spawn(this.tmpGround);
 
     const broken = ctx.destruction.explode(hitPos, 2.2, 10.5, 0.36);
     gameAudio.play('iceShatter', hitPos, Math.min(1, 0.4 + broken / 15));
@@ -277,6 +267,7 @@ export class GlacierSpikeSkill implements SkillEffect {
   }
 
   reset(): void {
+    this.crystals.reset();
     this.bursts.length = 0;
     this.lastHitTime.clear();
     this.simTime = 0;
@@ -290,5 +281,6 @@ export class GlacierSpikeSkill implements SkillEffect {
 
   dispose(): void {
     this.reset();
+    this.crystals.dispose();
   }
 }
