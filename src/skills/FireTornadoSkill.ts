@@ -185,9 +185,14 @@ export class FireTornadoSkill implements SkillEffect {
     this.vfx.spawn('standalone/hellfire-pillar', {
       position: this.tmpGround,
       size: 0.75,
-      speed: 2.6,
+      speed: 1.3,
+      // R3-1（第 3 次評審：火柱遲過傷害 1.5 s 先出）：螺旋火柱喺特效第 4 段（3.1–4.2 s），
+      // 直接由 2.8 s 開播，命中嗰刻已經沖起，約 1.1 s 收
+      startTime: 2.8,
       isOpponent,
     });
+    // R3-1：命中格一下暖色閃光做高峰
+    ctx.onScreenFlash?.(0.3, 'earth');
 
     const med = EXPLOSION_PRESETS.medium;
     const broken = ctx.destruction.explode(hitPos, med.radius, med.force, med.upward);
