@@ -23,7 +23,7 @@ import { AIM_MAX_DISTANCE, AimRaycaster } from './AimRaycaster';
 import { BasicAttackSystem, type BasicAttackHitInfo } from './BasicAttackSystem';
 import { CastJuice } from './CastJuice';
 import { createChargeTuning, getChargeDuration, type ChargeTuning } from './ChargeTuning';
-import type { SkyStrikeConfig } from './SkyStrikeSkill';
+import { SkyStrikeSkill, type SkyStrikeConfig } from './SkyStrikeSkill';
 import { FireTornadoSkill } from './FireTornadoSkill';
 import { skillCallout } from '../ui/SkillCallout';
 import { GlacierSpikeSkill } from './GlacierSpikeSkill';
@@ -109,7 +109,7 @@ export type WorldHitCallback = (kind: 'basic' | 'skill', hitPos: Vector3, isBuil
 export const FIRE_GOD_SWORD: SkyStrikeConfig = {
   element: 'fire', vfxId: 'standalone/fire-god-sword', vfxSize: 0.6, impactSec: 1.0,
   timeline: [[0, 3.4], [1.0, 4.55], [1.8, 5.4], [2.6, 9.0], [3.4, 12.45]],
-  blastRadius: 7.0, centerDamage: 1400, edgeDamage: 500, breakRadius: 7.0, breakForce: 12.0,
+  blastRadius: 7.0, centerDamage: 2600, edgeDamage: 1000, breakRadius: 7.0, breakForce: 12.0,
   skyHeight: 34,
 };
 export class SkillManager {
@@ -117,6 +117,8 @@ export class SkillManager {
   readonly juice: CastJuice;
   readonly basicAttack: BasicAttackSystem;
   readonly ultimate: UltimatePillarSkill;
+  /** 玩家大招：火神劍（H4） */
+  readonly ultSword: SkyStrikeSkill;
   readonly castCharge = new CastCharge();
   readonly chargeTuning: ChargeTuning = createChargeTuning();
   private readonly aim: AimRaycaster;
@@ -184,6 +186,8 @@ export class SkillManager {
     // Gary 2026-12-10：極大末日隕石前段白色雲同符文圈遮晒畫面，唔知自己放咗乜 → 換返清晰嘅單粒火隕石
     const earth = new MeteorFallSkill(vfx);
     this.ultimate = new UltimatePillarSkill(vfx);
+    // H4（Gary 2026-12-10 二揀一揀咗火神劍做大招）：釋放時由目標上空劈落火神劍快版，1 s 劈地、3.4 s 完
+    this.ultSword = new SkyStrikeSkill(vfx, FIRE_GOD_SWORD);
     this.skills.set('fire', fire);
     this.skills.set('ice', ice);
     this.skills.set('lightning', lightning);
@@ -197,7 +201,7 @@ export class SkillManager {
     this.group.add(
       this.castCharge.group,
       this.basicAttack.group,
-      fire.group, ice.group, lightning.group, wind.group, earth.group, this.ultimate.group,
+      fire.group, ice.group, lightning.group, wind.group, earth.group, this.ultimate.group, this.ultSword.group,
     );
     this.syncHandColors();
   }
@@ -319,6 +323,7 @@ export class SkillManager {
     const camPos = this.camera.camera.position;
     for (const s of this.skills.values()) s.update(gameDt, elapsed, camPos);
     this.ultimate.update(realDt);
+    this.ultSword.update(gameDt);
   }
 
   /** 選擇技能索引（0..4 循環）並同步角色雙手元素光色 */
@@ -637,6 +642,7 @@ export class SkillManager {
     this.hazards.length = 0;
     for (const s of this.skills.values()) s.collectHazards?.(this.hazards);
     this.ultimate.collectHazards(this.hazards);
+    this.ultSword.collectHazards(this.hazards);
     return this.hazards.filter((h) => h.casterId !== forFighter);
   }
 
@@ -702,20 +708,32 @@ export class SkillManager {
     this.avatar.pulseHandGlow('right', 3.0);
     this.avatar.getCastOriginWorldPosition('ultimate', this.tmpHandPos);
     this.juice.triggerCast(0.38, 0.85);
-    this.ultimate.cast({
+    // H4：大招改火神劍（原星劍光柱 UltimatePillarSkill 保留俾對手用）。
+    // 大招自動鎖定 60 m 內最近嘅敵人：電影運鏡期間玩家冇得瞄準，劈喺自己面前會被火焰遮晒畫面
+    let lockAim = aim;
+    let best = 60;
+    for (const t of this.targets) {
+      if (t.id === 'player' || !t.alive) continue;
+      const dist = t.position.distanceTo(this.player.position);
+      if (dist < best) {
+        best = dist;
+        const p = t.position.clone();
+        p.y = sampleIslandHeight(p.x, p.z);
+        const dir = p.clone().sub(this.player.position).normalize();
+        const flat = dir.clone().setY(0).normalize();
+        lockAim = { ...aim, point: p, normal: new Vector3(0, 1, 0), direction: dir, flatDirection: flat, hit: true };
+      }
+    }
+    this.ultSword.cast({
       casterId: 'player', hand: 'right', casterPos: this.player.position,
-      handPos: this.tmpHandPos.clone(), aim, physics: this.physics,
+      handPos: this.tmpHandPos.clone(), aim: lockAim, physics: this.physics,
       destruction: this.destruction, tuning: this.tuning, targets: this.getForgivingTargets('ultimate', 'player'),
       onImpact: (b, t, bl) => this.juice.triggerImpact(b, t, bl),
       onDamage: this.damageHandler,
       onWorldHit: (hitPos, isBuilding) => this.worldHitHandler('skill', hitPos, isBuilding, 0),
+      onSkyDarken: (dur) => this.juice.triggerSkyDarken(dur),
       onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt, kind),
       onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
-      onImpactFrame: (hitPos) => this.pipeline.triggerImpactFrame(hitPos),
-      onCasterFloat: (h, raising) => this.avatar.setUltFloat(h, raising),
-      onCameraFraming: (w) => this.camera.setUltFraming(w),
-      onUltDim: (w) => this.juice.setUltDim(w),
-      skipCharge: true,
     });
   }
 
@@ -925,6 +943,7 @@ export class SkillManager {
     this.pipeline.resetImpactFrame();
     for (const s of this.skills.values()) s.reset();
     this.ultimate.reset();
+    this.ultSword.reset();
     this.syncHandColors();
   }
 
@@ -935,5 +954,6 @@ export class SkillManager {
     this.basicAttack.dispose();
     for (const s of this.skills.values()) s.dispose();
     this.ultimate.dispose();
+    this.ultSword.dispose();
   }
 }
