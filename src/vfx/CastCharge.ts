@@ -448,7 +448,8 @@ export class CastCharge {
     this.u.uReleaseAge.value = relNorm;
     this.u.uAlpha.value = chargeAlpha;
 
-    const baseOrb = this.kind === 'ultimate' ? 0.34 : this.kind === 'earth' ? 0.28 : 0.19;
+    // R2-6（第 2 次面試官評審：放隕石時主角身上一大團白 bloom 連角色都遮埋）：元素手上能量球縮細
+    const baseOrb = this.kind === 'ultimate' ? 0.34 : this.kind === 'earth' ? 0.17 : 0.15;
     this.u.uOrbRadius.value = this.kind === 'basic' ? 0.14 : Math.max(0.02, baseOrb * orbScale);
     const coronaMat = this.focusCorona.material as ShaderMaterial;
     const shockMat = this.releaseShockwave.material as ShaderMaterial;

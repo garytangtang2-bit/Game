@@ -114,6 +114,8 @@ export class MeteorFallSkill implements SkillEffect {
     gameAudio.play('meteorImpact', hit);
     // V4（面試官評審：隕石撞擊反饋同傷害唔成比例）：撞地一刻地面一圈橙金衝擊環，大細對齊 7 m 傷害半徑
     this.vfx.spawn('presets/shockwave', { position: hit, size: 1.4, color: '#ffb24a' });
+    // R2-6：落地加地面熔岩裂痕（同 Boss 砸地同一個預熱過嘅特效），交代「撞落地」
+    this.vfx.spawn('presets/magma-fissure', { position: hit, size: 0.9, color: '#ff8a2a' });
 
     const blastR = COMBAT_CONST.meteorBlastRadius;
     for (const t of ctx.targets) {
