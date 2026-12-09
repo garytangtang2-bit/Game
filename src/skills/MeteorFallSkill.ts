@@ -112,6 +112,8 @@ export class MeteorFallSkill implements SkillEffect {
     const preset = EXPLOSION_PRESETS.ultimate;
     const broken = ctx.destruction.explode(hit, preset.radius, 13.0, 0.45);
     gameAudio.play('meteorImpact', hit);
+    // V4（面試官評審：隕石撞擊反饋同傷害唔成比例）：撞地一刻地面一圈橙金衝擊環，大細對齊 7 m 傷害半徑
+    this.vfx.spawn('presets/shockwave', { position: hit, size: 1.4, color: '#ffb24a' });
 
     const blastR = COMBAT_CONST.meteorBlastRadius;
     for (const t of ctx.targets) {
