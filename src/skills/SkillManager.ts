@@ -26,6 +26,7 @@ import { createChargeTuning, getChargeDuration, type ChargeTuning } from './Char
 import { SkyStrikeSkill, type SkyStrikeConfig } from './SkyStrikeSkill';
 import { FireTornadoSkill } from './FireTornadoSkill';
 import { skillCallout } from '../ui/SkillCallout';
+import { deflectables } from '../gameplay/combat/Deflectables';
 import { GlacierSpikeSkill } from './GlacierSpikeSkill';
 import { LightningDragonSkill } from './LightningDragonSkill';
 import { MeteorFallSkill } from './MeteorFallSkill';
@@ -324,6 +325,7 @@ export class SkillManager {
     for (const s of this.skills.values()) s.update(gameDt, elapsed, camPos);
     this.ultimate.update(realDt);
     this.ultSword.update(gameDt);
+    this.updateDodgeSlash();
   }
 
   /** 選擇技能索引（0..4 循環）並同步角色雙手元素光色 */
@@ -864,6 +866,22 @@ export class SkillManager {
   }
 
   /** 依技能體積為非施法者目標提供寬容受擊半徑（無吸附，僅擴大碰撞掃掠／範圍判定） */
+  /**
+   * H8 閃避斬擊：閃避頭 0.35 s 內，6.5 m 內有 Boss 擲過嚟嘅巨石就一刀斬落
+   * （巨石半空碎開、冇傷害）＋短暫慢鏡＋『斬落！』字，獎勵玩家主動迎上去閃
+   */
+  private updateDodgeSlash(): void {
+    const t = this.player.dashElapsed;
+    if (t <= 0 || t > 0.35) return;
+    const target = deflectables.nearest(this.player.position, 6.5);
+    if (!target) return;
+    target.deflect();
+    this.avatar.pulseHandGlow('right', 2.5);
+    this.juice.triggerSlowMo(0.18, 0.3);
+    this.juice.triggerCast(0.32, 0.8);
+    skillCallout.showText('斬落！', '#fff2c4');
+  }
+
   private getForgivingTargets(kind: CombatSkillKind, casterId: FighterId): readonly CombatTarget[] {
     const extra = SKILL_HIT_EXTRA_RADIUS[kind];
     if (extra <= 0) return this.targets;

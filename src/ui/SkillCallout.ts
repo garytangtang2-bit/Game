@@ -50,10 +50,15 @@ class SkillCallout {
 
   /** 顯示技能名（重複撳會由頭再播動畫） */
   show(element: ElementId): void {
-    const el = this.ensure();
     const label = LABELS[element];
-    el.textContent = label.name;
-    el.style.color = label.color;
+    this.showText(label.name, label.color);
+  }
+
+  /** 顯示任意提示字（例如閃避斬擊『斬落！』） */
+  showText(text: string, color: string): void {
+    const el = this.ensure();
+    el.textContent = text;
+    el.style.color = color;
     el.classList.remove('show');
     // 強制 reflow 令動畫可以重播
     void el.offsetWidth;

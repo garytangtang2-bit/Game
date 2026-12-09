@@ -4,6 +4,7 @@ import { sampleIslandHeight } from '../../arena/islandGeo';
 import type { TerrainDeformer } from '../../arena/terrain/TerrainDeformer';
 import { gameAudio } from '../../audio';
 import type { DamageEvent } from '../combat/types';
+import { deflectables, type Deflectable } from '../combat/Deflectables';
 import { type BossVfx } from '../../vfx/BossVfx';
 import type { VfxHandle } from '../../vfx/types';
 import type { BossDebrisPool } from './BossDebrisPool';
@@ -57,6 +58,11 @@ export class BossAttacks {
   private readonly tmpCore = new Vector3();
   private readonly tmpFist = new Vector3();
   private readonly tmpRockPos = new Vector3();
+  /** H8：飛行中嘅巨石可被玩家閃避斬落（登記入 deflectables） */
+  private readonly rockDeflectable: Deflectable = {
+    position: this.tmpRockPos,
+    deflect: () => this.shatterRockMidAir(),
+  };
   private readonly tmpKb = new Vector3();
   private readonly tmpSweepMid = new Vector3();
 
@@ -246,6 +252,7 @@ export class BossAttacks {
       // 玩家完全睇唔到發生咩事 → 只保留真實飛岩＋地面紅色預警圈，落地先出一下簡單衝擊波
       this.rockReleased = true;
       gameAudio.play('bossThrowRelease', this.throwOrigin, 1, flight);
+      deflectables.add(this.rockDeflectable);
     }
 
     if (!this.impactFired) {
@@ -258,6 +265,7 @@ export class BossAttacks {
 
       if (this.elapsed >= impactTime) {
         this.impactFired = true;
+        deflectables.remove(this.rockDeflectable);
         this.telegraphProgress = 0;
         this.telegraphHandle = null;
         this.debris.setThrownRock(false);
@@ -373,6 +381,23 @@ export class BossAttacks {
     }
     this.bossVfx.beam.stop();
     this.rockReleased = false;
+    deflectables.remove(this.rockDeflectable);
+  }
+
+  /** H8：巨石喺半空被斬落 → 唔再落地、冇傷害，原地碎開＋細衝擊波 */
+  private shatterRockMidAir(): void {
+    if (this.impactFired) return;
+    this.impactFired = true;
+    deflectables.remove(this.rockDeflectable);
+    this.telegraphProgress = 0;
+    if (this.telegraphHandle) {
+      this.telegraphHandle.stop();
+      this.telegraphHandle = null;
+    }
+    this.debris.setThrownRock(false);
+    this.debris.spawnBurst(this.tmpRockPos, 14, 8.5, 0.55, 1.1);
+    this.bossVfx.impactBurst(this.tmpRockPos, 4.0);
+    gameAudio.play('bossThrowImpact', this.tmpRockPos, 0.7);
   }
 }
 
