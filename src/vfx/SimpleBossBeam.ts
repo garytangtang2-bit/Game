@@ -105,8 +105,10 @@ export class SimpleBossBeam {
     // 單位高度圓柱，沿 Y 軸；每幀按兩端距離拉長
     const cyl = new CylinderGeometry(1, 1, 1, 18, 1, true);
     cyl.translate(0, 0.5, 0);
-    this.coreMat = makeBeamMat('#fff3dc', 1.2, 0.35);
-    this.glowMat = makeBeamMat('#ff8a2a', 2.2, 1.0);
+    // R4-7（第 4 次評審：光束米白半透明似煙、唔夠危險）：核心白熱中線收窄（sharp 1.2 → 2.6），
+    // 外層改高飽和橙紅、邊緣收硬（sharp 2.2 → 1.3），同 Boss 熔岩主題一致
+    this.coreMat = makeBeamMat('#fff6e0', 2.6, 0.35);
+    this.glowMat = makeBeamMat('#ff3a0c', 1.3, 1.0);
     this.orbMat = makeBeamMat('#ffc070', 1.4, 0.0);
     this.impactMat = new MeshBasicMaterial({
       color: '#ffb24a', transparent: true, opacity: 0.8, blending: AdditiveBlending,
