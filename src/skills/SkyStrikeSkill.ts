@@ -3,19 +3,25 @@ import { sampleIslandHeight } from '../arena/islandGeo';
 import { gameAudio } from '../audio';
 import { COMBAT_CONST, type SkillHazard } from '../gameplay/combat/types';
 import type { VfxManager } from '../vfx/VfxManager';
-import type { PlayerVfxId } from '../vfx/types';
+import type { PlayerVfxId, VfxHandle } from '../vfx/types';
 import type { ElementId, SkillCastContext, SkillEffect } from './types';
 
 const DOWN = new Vector3(0, -1, 0);
 const MAX_ACTIVE = 2;
 
-/** 一個「由天而降」展示級技能嘅參數（全部以特效原速 speed=1 時間線為準） */
+/** 一個「由天而降」技能嘅參數 */
 export interface SkyStrikeConfig {
   readonly element: ElementId;
   readonly vfxId: PlayerVfxId;
   readonly vfxSize: number;
-  /** 特效時間線上撞地嗰刻（秒），傷害、破壞、震屏全部對齊呢一刻 */
+  /** 施放後幾多秒（真實時間）撞地；傷害、破壞、震屏全部對齊呢一刻 */
   readonly impactSec: number;
+  /**
+   * 時間重映射：[施放後真實秒數, 特效時間線秒數] 關鍵點，中間線性插值。
+   * Gary 2026-12-10：技能要約 1 秒打中、煙霧要快散 → 剪走前搖、撞地後快進收煙。
+   * 最後一點之後特效結束回收。
+   */
+  readonly timeline: ReadonlyArray<readonly [number, number]>;
   /** 由準星落點計，傷害半徑（m） */
   readonly blastRadius: number;
   readonly centerDamage: number;
@@ -32,13 +38,15 @@ interface StrikeInstance {
   age: number;
   targetPos: Vector3;
   ctx: SkillCastContext | null;
+  /** 仲未撞地（傷害未結算） */
+  pending: boolean;
+  handle: VfxHandle | null;
 }
 
 /**
- * 展示級「天降」技能（Gary 2026-12-09：要睇清楚成個釋放過程、要毀天滅地）：
- * - 喺準星落點（腳下地面）原速播放完整 00gamedevs 特效：雲層聚集 → 巨物墜落 → 撞地 → 火柱碎石；
- * - 唔加速、唔跳過時間線（以前隕石 speed 1.0 但用細版 meteor-strike，大招仲 speed=2 跳過 11 秒）；
- * - 施放瞬間通知展示鏡頭：由上空跟住墜落物落到撞地，再望住爆炸，令玩家同觀眾睇到成個過程。
+ * 「天降」技能：喺準星落點播 00gamedevs 天降特效，但用 timeline 重映射時間——
+ * 由墜落物已經喺半空嗰刻開始、約 1 秒撞地，撞地後保留爆炸瞬間再快進收煙，畫面好快回復清楚
+ * （Gary 2026-12-10：原速 5 秒太慢、煙霧太大太耐睇唔清）。
  */
 export class SkyStrikeSkill implements SkillEffect {
   readonly element: ElementId;
@@ -51,7 +59,7 @@ export class SkyStrikeSkill implements SkillEffect {
     this.element = cfg.element;
     this.group.name = `skyStrike_${cfg.element}`;
     for (let i = 0; i < MAX_ACTIVE; i++) {
-      this.pool.push({ active: false, age: 0, targetPos: new Vector3(), ctx: null });
+      this.pool.push({ active: false, age: 0, targetPos: new Vector3(), ctx: null, pending: false, handle: null });
     }
   }
 
@@ -62,30 +70,44 @@ export class SkyStrikeSkill implements SkillEffect {
     const tz = ctx.aim.point.z;
     // 天降技一律砸落地面：準星指住 Boss 身體都係落佢腳下（避免半空爆炸睇到特效底部）
     const ty = ctx.aim.hit && ctx.aim.targetKind !== 'enemy' ? ctx.aim.point.y : sampleIslandHeight(tx, tz);
+    if (inst.active) inst.handle?.stop();
     inst.active = true;
+    inst.pending = true;
     inst.age = 0;
     inst.ctx = ctx;
     inst.targetPos.set(tx, ty, tz);
 
-    this.vfx.spawn(this.cfg.vfxId, {
+    // speed 用最細值：特效時間由 update 逐格 seek 控制，VfxManager 自己推進嘅時間只係極細誤差
+    inst.handle = this.vfx.spawn(this.cfg.vfxId, {
       position: inst.targetPos,
       size: this.cfg.vfxSize,
-      speed: 1.0,
+      speed: 0.25,
       isOpponent: ctx.casterId === 'opponent',
     });
+    inst.handle.seek?.(this.cfg.timeline[0]![1]);
     this.tmpSky.copy(inst.targetPos).setY(inst.targetPos.y + this.cfg.skyHeight * 0.5);
     gameAudio.play('meteorFall', this.tmpSky, 1, this.cfg.impactSec);
   }
 
   update(dt: number): void {
+    const tl = this.cfg.timeline;
+    const lastReal = tl[tl.length - 1]![0];
     for (const inst of this.pool) {
-      if (!inst.active || !inst.ctx) continue;
+      if (!inst.active) continue;
       inst.age += dt;
-      if (inst.age >= this.cfg.impactSec) {
-        inst.active = false;
+      if (inst.pending && inst.ctx && inst.age >= this.cfg.impactSec) {
+        inst.pending = false;
         this.triggerImpact(inst.ctx, inst.targetPos);
-        inst.ctx = null;
       }
+      if (inst.age >= lastReal) {
+        inst.active = false;
+        inst.ctx = null;
+        inst.handle?.seek?.(tl[tl.length - 1]![1]);
+        inst.handle?.stop();
+        inst.handle = null;
+        continue;
+      }
+      inst.handle?.seek?.(remapTime(tl, inst.age));
     }
   }
 
@@ -125,7 +147,7 @@ export class SkyStrikeSkill implements SkillEffect {
 
   collectHazards(out: SkillHazard[]): void {
     for (const inst of this.pool) {
-      if (!inst.active || !inst.ctx) continue;
+      if (!inst.active || !inst.pending || !inst.ctx) continue;
       out.push({
         casterId: inst.ctx.casterId,
         kind: this.cfg.element,
@@ -140,11 +162,27 @@ export class SkyStrikeSkill implements SkillEffect {
   reset(): void {
     for (const inst of this.pool) {
       inst.active = false;
+      inst.pending = false;
       inst.ctx = null;
+      inst.handle?.stop();
+      inst.handle = null;
     }
   }
 
   dispose(): void {
     this.reset();
   }
+}
+
+/** 真實秒數 → 特效時間線秒數（關鍵點之間線性插值） */
+function remapTime(tl: ReadonlyArray<readonly [number, number]>, age: number): number {
+  for (let i = 1; i < tl.length; i++) {
+    const [r1, e1] = tl[i]!;
+    if (age <= r1) {
+      const [r0, e0] = tl[i - 1]!;
+      const k = r1 > r0 ? (age - r0) / (r1 - r0) : 1;
+      return e0 + (e1 - e0) * k;
+    }
+  }
+  return tl[tl.length - 1]![1];
 }

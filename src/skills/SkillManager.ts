@@ -100,16 +100,21 @@ export type WorldHitCallback = (kind: 'basic' | 'skill', hitPos: Vector3, isBuil
  */
 
 /** 火：火神劍墜落（fire-god-sword）。實測原速時間線：1.2 s 烏雲聚集、2.5–3.6 s 巨劍下墜、約 4.6 s 劈地、6 s 火柱、8.5 s 碎石熔岩 */
+// 快版（Gary 2026-12-10：約 1 秒打中、煙霧快散）：由巨劍將落嗰刻（3.4 s）開始，1 秒劈地，
+// 撞地後保留 0.8 s 爆炸，再快進收尾；特效縮細到 0.6，傷害範圍跟特效實際大細
 const FIRE_GOD_SWORD: SkyStrikeConfig = {
-  element: 'fire', vfxId: 'standalone/fire-god-sword', vfxSize: 0.9, impactSec: 4.6,
-  blastRadius: 9.0, centerDamage: 1000, edgeDamage: 280, breakRadius: 9.0, breakForce: 12.0,
+  element: 'fire', vfxId: 'standalone/fire-god-sword', vfxSize: 0.6, impactSec: 1.0,
+  timeline: [[0, 3.4], [1.0, 4.55], [1.8, 5.4], [2.6, 9.0], [3.4, 12.45]],
+  blastRadius: 7.0, centerDamage: 1400, edgeDamage: 500, breakRadius: 7.0, breakForce: 12.0,
   skyHeight: 34,
 };
 /** 土：極大末日隕石（doomsday-meteor）。實測原速時間線：雲層裂開、4.5 s 巨型火隕石壓頂、約 5.3 s 撞地、之後火柱同熔岩裂地擴散 */
+// 快版：由隕石已經壓頂（3.7 s）開始，1 秒撞地；撞地後 0.8 s 爆炸、0.6 s 快進收煙罩（6 → 12 s 嗰段全畫面沙塵）、
+// 再 1.2 s 收熔岩裂地；特效 0.6 倍，傷害範圍 8 m 對齊火球實際大細
 const DOOMSDAY_METEOR: SkyStrikeConfig = {
-  element: 'earth', vfxId: 'standalone/doomsday-meteor', vfxSize: 1.0, impactSec: 5.3,
-  // 舊隕石傷害半徑 7 m，按 Gary「範圍大多 50% 以內」放大到 10.5 m
-  blastRadius: 10.5, centerDamage: 1200, edgeDamage: 300, breakRadius: 10.5, breakForce: 13.0,
+  element: 'earth', vfxId: 'standalone/doomsday-meteor', vfxSize: 0.6, impactSec: 1.0,
+  timeline: [[0, 3.7], [1.0, 5.2], [1.8, 6.0], [2.4, 12.0], [3.6, 20.5]],
+  blastRadius: 8.0, centerDamage: 1600, edgeDamage: 600, breakRadius: 8.0, breakForce: 13.0,
   skyHeight: 42,
 };
 export class SkillManager {
@@ -122,7 +127,7 @@ export class SkillManager {
   private readonly aim: AimRaycaster;
   private readonly skills = new Map<ElementId, SkillEffect>();
   private readonly cooldowns: Record<ElementId, number> = { fire: 0, ice: 0, lightning: 0, wind: 0, earth: 0 };
-  private readonly cooldownMax: Record<ElementId, number> = { fire: 11.0, ice: 2.0, lightning: 6.0, wind: 4.0, earth: 14.0 };
+  private readonly cooldownMax: Record<ElementId, number> = { fire: 6.0, ice: 2.0, lightning: 6.0, wind: 4.0, earth: 8.0 };
   private readonly tmpHandPos = new Vector3();
   private readonly tmpTargetPos = new Vector3();
   private readonly castPhaseListeners = new Set<CastPhaseListener>();
