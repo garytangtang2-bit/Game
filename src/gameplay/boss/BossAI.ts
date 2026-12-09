@@ -1,7 +1,8 @@
 import { Vector3 } from 'three';
 import { angleDelta } from '../../core/MathUtil';
 import {
-  BOSS_CONST, type BossArmSide, type BossAttackKind, type BossDebugAction, type BossState,
+  BOSS_CONST, bossPhaseGapMul, bossPhaseSpeedMul, type BossArmSide, type BossAttackKind,
+  type BossDebugAction, type BossPhase, type BossState,
 } from './types';
 
 export interface BossAiDecision {
@@ -86,7 +87,7 @@ export class BossAI {
     action: BossDebugAction,
     leftArmBroken: boolean,
     rightArmBroken: boolean,
-    enraged: boolean,
+    phase: BossPhase,
   ): boolean {
     if (this.state === 'death') return false;
     if (action === 'idle') {
@@ -98,7 +99,7 @@ export class BossAI {
     }
     this.postRiseGraceTimer = 0;
     this.pickAvailableArm(leftArmBroken, rightArmBroken);
-    this.startAttack(action, enraged);
+    this.startAttack(action, phase);
     return true;
   }
 
@@ -110,8 +111,9 @@ export class BossAI {
     return true;
   }
 
-  private startAttack(kind: BossAttackKind, enraged: boolean): void {
-    const speedMul = enraged ? BOSS_CONST.enrageSpeedMul : 1.0;
+  private startAttack(kind: BossAttackKind, phase: BossPhase): void {
+    const speedMul = bossPhaseSpeedMul(phase);
+    const gapMul = bossPhaseGapMul(phase);
     this.state = kind;
     this.activeAttack = kind;
     this.stateElapsed = 0;
@@ -120,8 +122,8 @@ export class BossAI {
       : kind === 'throw' ? BOSS_CONST.throwDuration
       : BOSS_CONST.beamDuration;
     this.stateDuration = baseDur / speedMul;
-    this.skillCooldowns[kind] = BOSS_CONST.sameSkillCooldown;
-    this.globalGapTimer = BOSS_CONST.globalAttackGap / speedMul;
+    this.skillCooldowns[kind] = BOSS_CONST.sameSkillCooldown * (phase === 3 ? 0.6 : 1);
+    this.globalGapTimer = (BOSS_CONST.globalAttackGap * gapMul) / speedMul;
   }
 
   /** 每幀更新狀態機，回傳目標狀態、移動方向、目標朝向與是否剛起招 */
@@ -132,11 +134,11 @@ export class BossAI {
     playerPos: Vector3,
     playerGroundY: number,
     aiEnabled: boolean,
-    enraged: boolean,
+    phase: BossPhase,
     leftArmBroken: boolean,
     rightArmBroken: boolean,
   ): BossAiDecision {
-    const speedMul = enraged ? BOSS_CONST.enrageSpeedMul : 1.0;
+    const speedMul = bossPhaseSpeedMul(phase);
     for (const k of ['smash', 'sweep', 'throw', 'beam'] as const) {
       if (this.skillCooldowns[k] > 0) this.skillCooldowns[k] = Math.max(0, this.skillCooldowns[k] - dt);
     }
@@ -191,7 +193,7 @@ export class BossAI {
       const chosen = this.chooseAttack(horizDist, playerAlt, leftArmBroken, rightArmBroken);
       if (chosen) {
         this.pickAvailableArm(leftArmBroken, rightArmBroken);
-        this.startAttack(chosen, enraged);
+        this.startAttack(chosen, phase);
         return this.pack(true, desiredYaw, turnDelta);
       }
     }

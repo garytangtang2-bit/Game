@@ -15,7 +15,8 @@ export interface BossAttackRuntimeContext {
   readonly bossYaw: number;
   readonly playerPos: Vector3;
   readonly playerAlive: boolean;
-  readonly enraged: boolean;
+  /** 階段速度倍率（招式預警同動作時長按此縮短） */
+  readonly speedMul: number;
   readonly activeArm: BossArmSide;
   readonly onDamage: (ev: DamageEvent) => void;
   readonly onImpact: (kind: BossImpactKind, pos: Vector3, radius: number) => void;
@@ -72,7 +73,7 @@ export class BossAttacks {
     this.stopHandles();
     this.kind = kind;
     this.elapsed = 0;
-    this.speedMul = ctx.enraged ? BOSS_CONST.enrageSpeedMul : 1.0;
+    this.speedMul = ctx.speedMul;
     this.impactFired = false;
     this.beamStarted = false;
     this.beamTickTimer = 0;

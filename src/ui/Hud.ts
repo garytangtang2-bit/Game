@@ -101,7 +101,14 @@ export class Hud {
       'div',
       { class: 'boss-bar-panel' },
       h('div', { class: 'boss-bar-head' }, this.bossNameEl, this.bossHpText),
-      h('div', { class: 'boss-hp-track' }, this.bossHpTrail, this.bossHpFill),
+      h(
+        'div',
+        { class: 'boss-hp-track' },
+        this.bossHpTrail, this.bossHpFill,
+        // 階段刻度：66% 覺醒、33% 狂怒
+        h('div', { class: 'boss-phase-tick', style: 'left: 66%' }),
+        h('div', { class: 'boss-phase-tick p3', style: 'left: 33%' }),
+      ),
       h('div', { class: 'boss-arms-row' }, this.bossArmL.root, this.bossArmR.root),
     );
 

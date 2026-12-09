@@ -22,6 +22,7 @@ import { FIXED_DT, Time } from './core/Time';
 import { IntroSequence } from './gameplay/camera/IntroCamera';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
 import { PlayerFeel, type PlayerFeelReport } from './gameplay/player/PlayerFeel';
+import { MatchDirector, type MatchStats } from './gameplay/MatchDirector';
 import { ULT_CAM_SHOTS, UltCinematicCamera } from './gameplay/camera/UltCinematicCamera';
 import {
   measureBossGlowRatio, runBossFirstUseTest, StoneGolemBoss,
@@ -216,6 +217,10 @@ export class Game {
   private readonly intro = new IntroSequence();
   private goBannerTimer = 0;
   private endDelayTimer = -1;
+  /** A4：轉階段慢動作、最後一擊環繞鏡頭、戰績評級 */
+  private readonly director: MatchDirector;
+  private pendingStats: MatchStats | null = null;
+  private readonly tmpFinisherCenter = new Vector3();
   private pendingVictory = false;
   private readonly screenFlashEl: HTMLDivElement;
   private screenFlashAlpha = 0;
@@ -346,6 +351,7 @@ export class Game {
     );
     // 黑邊插喺暫停選單之前（DOM 次序較前），暫停時選單仍然蓋喺黑邊上面
     this.cinematicBars = new CinematicBars(ui);
+    this.director = new MatchDirector(this.time);
     this.playerFeel = new PlayerFeel({
       ui, scene: this.scene, player: this.player, avatar: this.avatar, camera: this.camera,
       vfx: this.vfx, time: this.time,
@@ -560,6 +566,8 @@ export class Game {
     this.vfx.reset();
     this.skills.reset();
     this.playerFeel.reset();
+    this.director.reset();
+    this.pendingStats = null;
     this.damageNumbers.clear();
     this.matchOverlay.hideAll();
     this.playerHp = this.playerMaxHp;
@@ -675,6 +683,7 @@ export class Game {
     this.speedLines.hide();
     this.matchOverlay.hideAll();
     this.playerFeel.reset();
+    this.director.reset();
     this.damageNumbers.clear();
     this.input.setEnabled(false);
     this.input.exitPointerLock();
@@ -771,6 +780,8 @@ export class Game {
       if (ev.kind !== 'ultimate') {
         this.ultCharge = Math.min(100, this.ultCharge + dmg * COMBAT_CONST.ultChargeDamageScale);
       }
+      if (ev.attackerId === 'player') this.director.recordDealt(dmg, hitRes.isWeakPoint);
+      if (hitRes.phaseNow !== 0) this.onBossPhase(hitRes.phaseNow);
       this.damageNumbers.spawn(ev.hitPos, dmg, ev.kind, false, hitRes.isWeakPoint);
       const hitTrauma = (ev.kind === 'ultimate' ? 0.34 : ev.kind === 'earth' ? 0.42
         : ev.kind === 'lightning' ? 0.30 : ev.kind === 'ice' ? 0.22 : ev.kind === 'wind' ? 0.18 : 0.1)
@@ -784,6 +795,7 @@ export class Game {
       if (this.playerHp <= 0) return;
       // T13b：受擊後 0.6 秒／閃避頭 0.25 秒無敵（閃避中被打中＝完美閃避演出）
       if (this.playerFeel.absorbHit(ev)) return;
+      this.director.recordTaken(Math.min(this.playerHp, ev.amount));
       this.playerHp = Math.max(0, this.playerHp - ev.amount);
       if (ev.kind !== 'ultimate') {
         this.ultCharge = Math.min(100, this.ultCharge + ev.amount * COMBAT_CONST.ultChargeTakenScale);
@@ -805,10 +817,37 @@ export class Game {
 
   private beginMatchEnd(victory: boolean): void {
     this.pendingVictory = victory;
-    this.endDelayTimer = 1.25;
+    this.pendingStats = this.director.finish(
+      victory, this.playerHp / this.playerMaxHp, this.opponent.hp / this.opponent.maxHp,
+    );
     this.player.controlsEnabled = false;
     this.opponent.aiEnabled = false;
     this.input.setEnabled(false);
+    if (victory) {
+      // 最後一擊：大招運鏡（如有）讓位，命中停頓 → 慢動作 → 鏡頭環繞崩塌，HUD 收起
+      this.ultCinematic.cancel();
+      this.endDelayTimer = MatchDirector.FINISHER_SEC;
+      this.time.hitstop(0.14);
+      this.tmpFinisherCenter.copy(this.opponent.position);
+      this.tmpFinisherCenter.y += 6.5;
+      this.director.beginFinisher(this.tmpFinisherCenter, this.camera.camera, this.player.position);
+      this.triggerScreenFlash(0.42, 'ultimate');
+      this.hud.setVisible(false);
+      this.enemyMarker.setVisible(false);
+      this.helpOverlay.hideAll();
+      this.speedLines.hide();
+      this.damageNumbers.clear();
+    } else {
+      this.endDelayTimer = MatchDirector.DEFEAT_SEC;
+      this.director.beginDefeat();
+    }
+  }
+
+  /** Boss 轉階段：慢動作脈衝、橫幅、閃光（大招運鏡中只出橫幅，唔搶慢動作） */
+  private onBossPhase(phase: 2 | 3): void {
+    this.director.phasePulse();
+    this.matchOverlay.showPhaseBanner(phase);
+    if (!this.ultCinematic.active) this.triggerScreenFlash(phase === 3 ? 0.32 : 0.22, 'earth');
   }
 
   private wireEvents(): void {
@@ -890,7 +929,9 @@ export class Game {
     const simulating = this.state === 'playing' || this.state === 'bench';
 
     if (simulating) {
-      if (this.state === 'playing' && this.endDelayTimer < 0) {
+      // Boss 死咗之後都要繼續推進 AI 死亡狀態（崩塌進度由佢驅動）；以前結尾就停咗 think，
+      // 死亡進度停留喺死前狀態數值，24 塊石一下子全部散晒，崩塌動畫從來冇播過
+      if (this.state === 'playing' && (this.endDelayTimer < 0 || !this.opponent.alive)) {
         this.opponent.think(gameDt, this.player.position, this.playerHp > 0, (ev) => this.handleDamage(ev));
       }
       for (let i = 0; i < steps; i++) {
@@ -935,6 +976,10 @@ export class Game {
       isBoosting: this.player.isBoosting,
       localAcceleration: this.player.localAcceleration,
     });
+    // 結算畫面背後 Boss 崩塌未完都要行完
+    if (this.state === 'ended' && !this.opponent.alive) {
+      this.opponent.think(realDt, this.player.position, this.playerHp > 0, (ev) => this.handleDamage(ev));
+    }
     this.opponent.update(simulating ? gameDt : realDt);
 
     if (this.state === 'intro') {
@@ -964,9 +1009,12 @@ export class Game {
         if (this.endDelayTimer <= 0) {
           this.endDelayTimer = -1;
           this.ultCinematic.cancel();
+          this.director.endPresentation();
           this.state = 'ended';
           this.input.exitPointerLock();
-          this.matchOverlay.showResult(this.pendingVictory);
+          this.hud.setVisible(false);
+          this.enemyMarker.setVisible(false);
+          this.matchOverlay.showResult(this.pendingVictory, this.pendingStats);
         }
       }
       this.input.consumeLook(this.look);
@@ -984,6 +1032,10 @@ export class Game {
       this.skills.update(gameDt, realDt, this.time.elapsed, this.input, this.endDelayTimer < 0);
       // 必須喺第三人稱鏡頭同技能（準星取樣、釋放）之後：預設運鏡覆寫鏡頭位姿
       this.updateUltCinematic(realDt);
+      // A4：戰鬥計時、慢動作脈衝、最後一擊環繞鏡頭（喺所有鏡頭邏輯之後覆寫）
+      if (this.state === 'playing' && this.endDelayTimer < 0) this.director.tickFight(realDt);
+      this.director.update(realDt, this.ultCinematic.active);
+      this.director.applyCamera(this.camera.camera);
       this.updateSkillDemoWatch(realDt);
       this.damageNumbers.update(realDt, this.camera.camera);
       this.enemyMarker.update(

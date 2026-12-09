@@ -52,6 +52,8 @@ export interface BossHitResult {
   readonly isWeakPoint: boolean;
   readonly armBroken: BossArmSide | null;
   readonly enragedNow: boolean;
+  /** 今下命中令 Boss 進入新階段（2 或 3；0＝冇轉階段） */
+  readonly phaseNow: 0 | 2 | 3;
   readonly killed: boolean;
 }
 
@@ -113,7 +115,10 @@ export interface BossEvents {
 export const BOSS_CONST = {
   name: '古岩守衛',
   maxHp: 3000,
-  enrageRatio: 0.30,
+  /** 三階段：100–66% 第一階段；66% 覺醒（加速 12%、出招間隔 ×0.8）；33% 狂怒（加速 25%、間隔 ×0.55、同招冷卻縮短） */
+  phase2Ratio: 0.66,
+  enrageRatio: 0.33,
+  phase2SpeedMul: 1.12,
   enrageSpeedMul: 1.25,
   armMaxHp: 650,
   weakPointMultiplier: 2.0,
@@ -157,3 +162,16 @@ export const BOSS_CONST = {
   enrageDuration: 1.35,
   deathDuration: 3.2,
 } as const;
+
+/** Boss 階段（1、2、3） */
+export type BossPhase = 1 | 2 | 3;
+
+/** 階段速度倍率（步行、轉身、招式時長） */
+export function bossPhaseSpeedMul(phase: BossPhase): number {
+  return phase === 3 ? BOSS_CONST.enrageSpeedMul : phase === 2 ? BOSS_CONST.phase2SpeedMul : 1.0;
+}
+
+/** 階段出招間隔倍率（越後越密，第三階段招式幾乎連住出） */
+export function bossPhaseGapMul(phase: BossPhase): number {
+  return phase === 3 ? 0.55 : phase === 2 ? 0.8 : 1.0;
+}

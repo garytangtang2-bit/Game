@@ -28,8 +28,8 @@ import {
 import { BasicBossPoseDriver } from './BossPoseDriver';
 import { BossRig } from './BossRig';
 import {
-  BOSS_CONST, type BossArmSide, type BossDebugAction, type BossEvents,
-  type BossHitResult, type BossImpactKind, type BossPoseDriver, type BossState,
+  BOSS_CONST, bossPhaseSpeedMul, type BossArmSide, type BossDebugAction, type BossEvents,
+  type BossHitResult, type BossImpactKind, type BossPhase, type BossPoseDriver, type BossState,
 } from './types';
 
 /**
@@ -66,6 +66,8 @@ export class StoneGolemBoss implements BossEvents {
   leftArmBroken = false;
   rightArmBroken = false;
   enraged = false;
+  /** 目前階段（1：100–66%、2：66–33% 覺醒、3：33% 以下狂怒；enraged＝第三階段） */
+  phase: BossPhase = 1;
   aiEnabled = false;
   yaw = 0;
 
@@ -93,6 +95,10 @@ export class StoneGolemBoss implements BossEvents {
   /** 今次命中閃光峰值（0..1） */
   private hitFlashPeak = 0.5;
   private sparkTimer = 0;
+  /** 崩塌石雨：死亡期間由 Boss 上方不斷跌落碎石 */
+  private rockRainTimer = 0;
+  private rockRainSeed = 0;
+  private readonly tmpRainPos = new Vector3();
   private riseDustTimer = 0;
   private slowTimer = 0;
   private crushCheckTimer = 0;
@@ -145,6 +151,7 @@ export class StoneGolemBoss implements BossEvents {
     this.leftArmBroken = false;
     this.rightArmBroken = false;
     this.enraged = false;
+    this.phase = 1;
     this.enrageBlend = 0;
     this.hitFlashTimer = 0;
     this.hitIntensity = 0;
@@ -154,6 +161,7 @@ export class StoneGolemBoss implements BossEvents {
     this.weakPointRecoilTimer = 0;
     this.hitReaction.reset();
     this.sparkTimer = 0;
+    this.rockRainTimer = 0;
     this.riseDustTimer = 0;
     this.slowTimer = 0;
     this.walkPhase = 0;
@@ -206,7 +214,7 @@ export class StoneGolemBoss implements BossEvents {
     const dec = this.ai.step(
       dt, this.position, this.yaw, playerPos, playerGroundY,
       this.aiEnabled && this.alive && playerAlive,
-      this.enraged, this.leftArmBroken, this.rightArmBroken,
+      this.phase, this.leftArmBroken, this.rightArmBroken,
     );
     this.lastDecision = dec;
     this.desiredYaw = dec.desiredYaw;
@@ -221,7 +229,7 @@ export class StoneGolemBoss implements BossEvents {
       bossYaw: this.yaw,
       playerPos,
       playerAlive,
-      enraged: this.enraged,
+      speedMul: bossPhaseSpeedMul(this.phase),
       activeArm: dec.activeArm,
       onDamage,
       onImpact: (kind, pos, radius) => {
@@ -258,7 +266,7 @@ export class StoneGolemBoss implements BossEvents {
     }
     this.slowTimer = Math.max(0, this.slowTimer - dt);
     const slowMul = this.slowTimer > 0 ? 0.65 : 1.0;
-    const enrageMul = this.enraged ? BOSS_CONST.enrageSpeedMul : 1.0;
+    const enrageMul = bossPhaseSpeedMul(this.phase);
 
     // 1) 帶慣性轉身（攻擊後段與破土期間減緩轉動）
     const allowTurn = this.ai.state === 'walk' || this.ai.state === 'turn' || this.ai.state === 'idle'
@@ -389,7 +397,8 @@ export class StoneGolemBoss implements BossEvents {
     u.uCoreCharge.value = this.attacks.coreChargeBoost;
     u.uBossBaseY.value = this.position.y;
 
-    this.enrageBlend += ((this.enraged ? 1 : 0) - this.enrageBlend) * Math.min(1, dt * 4.5);
+    const blendTarget = this.phase === 3 ? 1 : this.phase === 2 ? 0.42 : 0;
+    this.enrageBlend += (blendTarget - this.enrageBlend) * Math.min(1, dt * 4.5);
     u.uEnrageFactor.value = this.enrageBlend;
     u.uRuneColor.value.copy(RUNE_COLOR_NORMAL).lerp(RUNE_COLOR_ENRAGED, this.enrageBlend);
 
@@ -402,6 +411,23 @@ export class StoneGolemBoss implements BossEvents {
         this.debris.spawnBurst(wp, 3, 6.2, 0.75, 1.45);
         this.effects.spawnDustRing(wp, 6, 0.9, 3.2, 1.25);
         this.effects.spawnPebbles(wp, 5, 4.5, 0.9);
+      }
+      // 崩塌石雨（進度 8–75%）：喺 Boss 周圍 2–8 m、頭頂 9–15 m 高度落石，跌落地面再彈開
+      if (dp > 0.08 && dp < 0.75) {
+        this.rockRainTimer -= dt;
+        if (this.rockRainTimer <= 0) {
+          this.rockRainTimer = 0.16;
+          const s = ++this.rockRainSeed;
+          const a = s * 2.399;
+          const r = 2 + ((s * 37) % 13) / 13 * 6;
+          this.tmpRainPos.set(
+            this.position.x + Math.cos(a) * r,
+            this.position.y + 9 + ((s * 53) % 11) / 11 * 6,
+            this.position.z + Math.sin(a) * r,
+          );
+          this.debris.spawnBurst(this.tmpRainPos, 2, 1.4, 0.6, 1.3);
+          this.effects.spawnPebbles(this.tmpRainPos, 4, 2.0, 0.7);
+        }
       }
     } else {
       u.uDeathSweep.value = -2.0;
@@ -422,7 +448,7 @@ export class StoneGolemBoss implements BossEvents {
    */
   takeHit(rawAmount: number, hitPos: Vector3, slowSec = 0, kind: CombatSkillKind = 'fire'): BossHitResult {
     if (!this.alive || rawAmount <= 0) {
-      return { part: 'chest', finalDamage: 0, isWeakPoint: false, armBroken: null, enragedNow: false, killed: false };
+      return { part: 'chest', finalDamage: 0, isWeakPoint: false, armBroken: null, enragedNow: false, phaseNow: 0, killed: false };
     }
     const part = this.colliders.classifyHitPoint(hitPos);
     const isWeakPoint = part === 'core';
@@ -466,18 +492,24 @@ export class StoneGolemBoss implements BossEvents {
     }
 
     let enragedNow = false;
+    let phaseNow: 0 | 2 | 3 = 0;
     let killed = false;
     if (this.hp === 0) {
       killed = true;
       this.enterDeathState();
-    } else if (!this.enraged && this.hp <= this.maxHp * BOSS_CONST.enrageRatio) {
+    } else if (this.phase < 3 && this.hp <= this.maxHp * BOSS_CONST.enrageRatio) {
+      // 一下打穿兩條線（例如大招由 70% 打到 30%）直接入第三階段
       enragedNow = true;
-      this.enterEnrageState();
+      phaseNow = 3;
+      this.enterPhase(3);
+    } else if (this.phase < 2 && this.hp <= this.maxHp * BOSS_CONST.phase2Ratio) {
+      phaseNow = 2;
+      this.enterPhase(2);
     } else if (finalDamage >= 220 || isWeakPoint) {
       this.ai.triggerHitReact();
     }
 
-    return { part, finalDamage, isWeakPoint, armBroken, enragedNow, killed };
+    return { part, finalDamage, isWeakPoint, armBroken, enragedNow, phaseNow, killed };
   }
 
   private breakArm(side: BossArmSide): BossArmSide {
@@ -499,15 +531,17 @@ export class StoneGolemBoss implements BossEvents {
     return side;
   }
 
-  private enterEnrageState(): void {
-    this.enraged = true;
+  /** 轉階段：中斷招式、咆哮（共用狂暴咆哮動作）、衝擊波；第二階段符文轉橙、第三階段轉紅兼噴火星 */
+  private enterPhase(phase: 2 | 3): void {
+    this.phase = phase;
+    this.enraged = phase === 3;
     this.attacks.cancel();
     const prev = this.ai.state;
     this.ai.enterEnrage();
     this.onStateChange?.(prev, 'enraged');
-    this.bossVfx.enrage(this.position, 1.65);
+    this.bossVfx.enrage(this.position, phase === 3 ? 1.65 : 1.2);
     gameAudio.play('bossEnrage', this.position);
-    this.onImpact?.('enrage', this.position, 9.0);
+    this.onImpact?.('enrage', this.position, phase === 3 ? 9.0 : 7.0);
   }
 
   private enterDeathState(): void {
@@ -533,7 +567,7 @@ export class StoneGolemBoss implements BossEvents {
     if (!this.alive) return false;
     const prev = this.ai.state;
     this.attacks.cancel();
-    const ok = this.ai.forceAction(action, this.leftArmBroken, this.rightArmBroken, this.enraged);
+    const ok = this.ai.forceAction(action, this.leftArmBroken, this.rightArmBroken, this.phase);
     if (!ok) return false;
     if (this.ai.state !== prev) this.onStateChange?.(prev, this.ai.state);
     if (action !== 'idle') {
@@ -546,7 +580,7 @@ export class StoneGolemBoss implements BossEvents {
         bossYaw: this.yaw,
         playerPos,
         playerAlive,
-        enraged: this.enraged,
+        speedMul: bossPhaseSpeedMul(this.phase),
         activeArm: this.ai.activeArm,
         onDamage,
         onImpact: (kind, pos, radius) => {
