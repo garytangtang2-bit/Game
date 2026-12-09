@@ -156,10 +156,13 @@ export function createBridgeMaterials(sunDir: Vector3): BridgeMaterialSet {
     creviceInk: 0.22,
   });
 
+  // 水道流水：半透明（透出槽底濕石）、唔寫深度；forceSinglePass 令 DoubleSide 透明仍然只得 1 個 draw call
+  // 顏色經 Color 由 sRGB hex 轉線性，經 ACES + sRGB 輸出後接近原 hex（青藍水體，唔再係白紙）
   const waterMat = new ShaderMaterial({
     name: 'SetpieceAqueductWater',
-    transparent: false,
-    depthWrite: true,
+    transparent: true,
+    depthWrite: false,
+    forceSinglePass: true,
     side: DoubleSide,
     fog: false,
     uniforms: {
@@ -167,6 +170,12 @@ export function createBridgeMaterials(sunDir: Vector3): BridgeMaterialSet {
       uSunDir: { value: sun.clone() },
       uFogColor: { value: new Color('#b892d4') },
       uFogDensity: { value: 0.0017 },
+      uColDeep: { value: new Color('#1d6a80') },
+      uColBody: { value: new Color('#3a9db0') },
+      uColPale: { value: new Color('#8fd8d6') },
+      uColFoam: { value: new Color('#eef8f5') },
+      uGlintGold: { value: new Color('#ffd49a') },
+      uGlintPink: { value: new Color('#ff9fb6') },
     },
     vertexShader: AQUEDUCT_WATER_VERT,
     fragmentShader: AQUEDUCT_WATER_FRAG,

@@ -35,6 +35,7 @@ export class StoneBridgeSystem {
     const stops: SetpieceCameraStop[] = [];
     const waterPos: number[] = [];
     const waterUv: number[] = [];
+    const waterChan: number[] = [];
     const waterIdx: number[] = [];
 
     for (const cfg of STONE_BRIDGE_CONFIGS) {
@@ -76,7 +77,13 @@ export class StoneBridgeSystem {
       const sideX = -anc.dirZ;
       const sideZ = anc.dirX;
       if (cfg.hasAqueduct) {
-        this.appendAqueductWater(waterPos, waterUv, waterIdx, anc.x, anc.y + 0.08, anc.z, anc.dirX, anc.dirZ, sideX, sideZ, intactLen + 0.25, 1.24);
+        // 水面高 +0.20 m：槽底石面 +0.02、石檻頂 +0.29，水面低過槽口約 9 cm，睇落係「裝住」嘅水
+        this.appendAqueductWater(waterPos, waterUv, waterChan, waterIdx, {
+          ox: anc.x, oy: anc.y + 0.20, oz: anc.z,
+          dx: anc.dirX, dz: anc.dirZ, sx: sideX, sz: sideZ,
+          length: intactLen + 0.25, width: 1.30,
+          spillDist: cfg.segLen * 1.5, spillSide: cfg.spillSide,
+        });
         const endDist = intactLen + 0.45;
         spills.push({
           id: `${cfg.id}-tip-wf`,
@@ -128,6 +135,7 @@ export class StoneBridgeSystem {
       const wGeo = new BufferGeometry();
       wGeo.setAttribute('position', new BufferAttribute(new Float32Array(waterPos), 3));
       wGeo.setAttribute('uv', new BufferAttribute(new Float32Array(waterUv), 2));
+      wGeo.setAttribute('aChan', new BufferAttribute(new Float32Array(waterChan), 4));
       wGeo.setIndex(waterIdx);
       wGeo.computeVertexNormals();
       wGeo.computeBoundingSphere();
@@ -147,26 +155,44 @@ export class StoneBridgeSystem {
     this.totalTriangles = assembled.triangles + waterTris;
   }
 
-  /** 將單條水道橋面細分流水帶寫入合併幾何緩衝 */
+  /**
+   * 將單條水道橋面流水帶寫入合併幾何緩衝（每 0.5 m 一行、橫向 4 格，俾 vertex 起伏有位郁）：
+   * - uv.x = 沿水道米數；uv.y = 0..1，1 永遠係側槽溢流嗰邊
+   * - aChan = (距斷口米數, 距側槽溢流點米數, 水流方向 X, 水流方向 Z)
+   * - 最尾 0.8 m 水面向下彎落斷口，同斷口瀑布頂（+0.02 m）接駁
+   */
   private appendAqueductWater(
-    pos: number[], uv: number[], idx: number[],
-    ox: number, oy: number, oz: number,
-    dx: number, dz: number, sx: number, sz: number,
-    length: number, width: number,
+    pos: number[], uv: number[], chan: number[], idx: number[],
+    o: {
+      readonly ox: number; readonly oy: number; readonly oz: number;
+      readonly dx: number; readonly dz: number; readonly sx: number; readonly sz: number;
+      readonly length: number; readonly width: number;
+      readonly spillDist: number; readonly spillSide: 1 | -1;
+    },
   ): void {
-    const segs = 16;
+    const segs = Math.ceil(o.length / 0.5);
+    const cols = 4;
     const base = pos.length / 3;
-    const hw = width * 0.5;
+    const hw = o.width * 0.5;
     for (let i = 0; i <= segs; i++) {
-      const u = i / segs;
-      const d = u * length;
-      const cx = ox + dx * d;
-      const cz = oz + dz * d;
-      pos.push(cx - sx * hw, oy, cz - sz * hw, cx + sx * hw, oy, cz + sz * hw);
-      uv.push(u, 0, u, 1);
-      if (i < segs) {
-        const v0 = base + i * 2;
-        idx.push(v0, v0 + 1, v0 + 2, v0 + 1, v0 + 3, v0 + 2);
+      const d = (i / segs) * o.length;
+      const toTip = o.length - d;
+      const lip = Math.min(1, Math.max(0, 1 - toTip / 0.8));
+      const y = o.oy - lip * lip * 0.17;
+      const cx = o.ox + o.dx * d;
+      const cz = o.oz + o.dz * d;
+      for (let j = 0; j <= cols; j++) {
+        const v = j / cols;
+        // 橫向偏移：spillSide 側對應 v = 1
+        const off = (v * 2 - 1) * hw * o.spillSide;
+        pos.push(cx + o.sx * off, y, cz + o.sz * off);
+        uv.push(d, v);
+        chan.push(toTip, d - o.spillDist, o.dx, o.dz);
+        if (i < segs && j < cols) {
+          const a = base + i * (cols + 1) + j;
+          const b = a + cols + 1;
+          idx.push(a, a + 1, b, a + 1, b + 1, b);
+        }
       }
     }
   }
