@@ -32,6 +32,8 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 | S3 | 技能「毀天滅地」：飛行中要好大；雷系改做一條雷電龍游動過去攻擊；火球要好大好華麗；龍捲風唔好永遠貼地，玩家喺半空都要睇到（跟準星高度／空中目標）；落點範圍放大（≤ +50%）；由魔法陣落嚟嘅技能，魔法陣要喺目標頭頂直接出現 | agy high／Claude xhigh（Gemini 週額唔夠就 Claude） | 待做（大型，拆 S3a 火、S3b 雷龍、S3c 龍捲風、S3d 範圍＋頭頂魔法陣） |
 | S4 | 人物跑動好易穿模、唔真實：A7 驗收時一齊查（長袍／披風穿腳、法杖穿身、跑步姿勢、腳步重量），逐項修正 | Claude（手感） | 待做 |
 | A6 | 技能特效融入場景（Gary 2026-12-09 批准）：(1) 特效改用場景夕陽方向同暖色光；(2) 加同場景一樣嘅淡紫遠景霧；(3) 黑描邊改深紫；(4) 暗部跟環境紫色。指示：docs/handoff/A6_vfx_scene_grade.md | agy high | ✅ fafdee8 |
+| S5 | 人物移動／飛行有卡頓：量移動同飛行時嘅每格時間（揾 > 33 ms 嘅尖峰同週期性頓挫），分清係渲染尖峰、物理、鏡頭平滑定係動畫跳格，逐個修 | Claude（手感） | 待做 |
+| S6 | 有啲建築牆壁打唔爛：列出全部建築／牆，搵出邊啲冇接破壞系統，全部改成可以破壞（技能同 Boss 攻擊都打得爛） | Claude | 待做 |
 | A7 | 主角重新造型（Gary 2026-12-09 批准，跳過概念圖）：兜帽黑影＋元素色發光眼；內袍深靛藍／炭黑、外披風深紅、皮革啡腰帶綁帶、金色只留幼邊、取消閃粉；長袍前開衩分層、遮住對靴、會擺動；四方肩甲換垂落布披肩。指示：docs/handoff/A7_hero_restyle.md | agy high（Gemini 週額唔夠就 Claude） | Gemini 交咗貨（未 commit，改動留喺工作目錄：character/CharacterMaterials、CharacterParts、HeroRobeSkirt、ShaderCloth、新檔 HeroEyes、HeroRobeSkinMath；player/MageAvatar），等額度重置後驗收 |
 | B1 | 主角背後長袍橙色光邊太搶；主角塊面得一個平色 | agy medium | ✅ d9d47ad |
 | A8 | 大招運鏡期間冷快取多咗 1 個陰影深度 program（MeshDepthMaterial，同特效無關），最差一格 49 ms；搵出邊個物件、加入預熱 | Claude | 待做 |
@@ -78,3 +80,4 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 - 2026-12-09 19:38：A7 Gemini 交貨（報告：assets-src/dev/agy/A7_report.md）。Claude 5 小時額度 95% → 停手，22:10 HKT 重置。重置後：(1) 驗收 A7——審 diff、正面／側面／背面／跑動／飛行改前改後截圖、切元素睇眼色、冷快取 0 新 program、60 fps、施法姿勢、腳底貼地；(2) 再做 A8。
 - 2026-12-09 20:05：Gary 新要求（見工 demo 要華麗、睇得清）→ 加入 S1–S4。Claude 5 小時 98% 停手；S2 交 Gemini medium（週額 6%）。22:10 重置後次序：A7 驗收＋S4 → S1 → S3 → S2 驗收 → A8。
 - 2026-12-09 20:37：S2 Gemini 交貨（未驗收）。Claude 5 小時 99%，等 22:10 HKT。工作目錄而家有 A7（character/*、MageAvatar）同 S2 兩批未 commit 改動，驗收時要分開 stage。
+- 2026-12-09 20:45：Gary 補充：移動／飛行有卡頓（S5）、部分牆打唔爛（S6）；佢評估精細程度只完成咗大約 50%，仲有好大提升空間。重置後次序：A7 驗收＋S4 → S5 → S1 → S3 → S6 → S2 驗收 → A8。
