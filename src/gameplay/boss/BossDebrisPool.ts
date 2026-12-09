@@ -1,6 +1,6 @@
 import type { RigidBody } from '@dimforge/rapier3d-compat';
 import {
-  DynamicDrawUsage, Group, InstancedMesh, Matrix4, Mesh, Quaternion, Vector3,
+  AdditiveBlending, BackSide, DynamicDrawUsage, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3,
 } from 'three';
 import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
@@ -27,6 +27,9 @@ export class BossDebrisPool {
   readonly group = new Group();
   private readonly instMesh: InstancedMesh;
   private readonly thrownRock: Mesh;
+  /** R3-9：擲石熔岩光邊材質（每格脈動） */
+  private readonly rockGlowMat: MeshBasicMaterial;
+  private rockGlowPhase = 0;
   private readonly slots: DebrisSlot[] = [];
   private cursor = 0;
 
@@ -67,6 +70,23 @@ export class BossDebrisPool {
     this.thrownRock.name = 'bossThrownBoulder';
     this.thrownRock.visible = false;
     this.thrownRock.castShadow = true;
+    // R3-9（第 3 次評審：擲石同 Boss 同色、舉石預兆分唔出）：石頭外圍加一層熔岩光邊
+    // （同一幾何體放大 1.08、只畫背面＋加法混合 → 剪影外圈發橙光，似燒紅咗嘅巨岩）。
+    // 做石頭子物件：預熱時石頭顯示會一齊編譯
+    this.rockGlowMat = new MeshBasicMaterial({
+      color: '#ff5a12',
+      transparent: true,
+      opacity: 0.55,
+      blending: AdditiveBlending,
+      depthWrite: false,
+      side: BackSide,
+    });
+    const glow = new Mesh(boulderGeo, this.rockGlowMat);
+    glow.name = 'bossThrownBoulderGlow';
+    // 1.08 時光邊太幼、遠距離睇唔出 → 1.15
+    glow.scale.setScalar(1.15);
+    glow.castShadow = false;
+    this.thrownRock.add(glow);
     this.group.add(this.thrownRock);
 
     const R = physics.R;
@@ -122,6 +142,9 @@ export class BossDebrisPool {
       this.thrownRock.position.copy(pos);
       this.thrownRock.rotation.set(spinAngle * 1.1, spinAngle * 0.8, spinAngle * 0.6);
       this.thrownRock.scale.setScalar(scale);
+      // 光邊脈動：每次更新推進相位，0.4–0.7 之間呼吸
+      this.rockGlowPhase += 0.25;
+      this.rockGlowMat.opacity = 0.8 + 0.2 * Math.sin(this.rockGlowPhase);
     }
   }
 
@@ -211,6 +234,7 @@ export class BossDebrisPool {
     this.slots.length = 0;
     this.instMesh.geometry.dispose();
     this.thrownRock.geometry.dispose();
+    this.rockGlowMat.dispose();
     this.group.clear();
   }
 }
