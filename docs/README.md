@@ -5,6 +5,7 @@
 1. [PROJECT_RULES.md](PROJECT_RULES.md)：硬性規則、視覺標準、踩過嘅技術坑
 2. [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md)：分工、模型路由、額度、派工同驗收方法
 3. [STATUS.md](STATUS.md)：做到邊、最新數字、已知問題
+   - [BACKLOG.md](BACKLOG.md)：缺口清單同排期
 4. [standards/VISUAL_STANDARD.md](standards/VISUAL_STANDARD.md)：00GameDevs 寫法標準（組件介面、shader 動態、分層、材質技巧）
 5. [standards/OBJECT_AUDIT.md](standards/OBJECT_AUDIT.md)：每件物件嘅重做狀態
 6. [ARCHITECTURE.md](ARCHITECTURE.md)：`src/` 每個檔案做乜（自動生成）
