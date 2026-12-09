@@ -3,6 +3,7 @@ import {
   type WebGLRenderer, WebGLRenderTarget,
 } from 'three';
 import { gameAudio } from '../../audio';
+import { BossHitReaction } from './BossHitReaction';
 import type { DestructionSystem } from '../../arena/destruction/DestructionSystem';
 import { islandEdgeRadius, sampleIslandHeight } from '../../arena/islandGeo';
 import type { TerrainDeformer } from '../../arena/terrain/TerrainDeformer';
@@ -83,6 +84,8 @@ export class StoneGolemBoss implements BossEvents {
   private minorHitTimer = 0;
   private weakPointFlashTimer = 0;
   private weakPointRecoilTimer = 0;
+  /** 命中方向後仰＋被打岩塊凹入（手感 T13a） */
+  private readonly hitReaction = new BossHitReaction();
   private sparkTimer = 0;
   private riseDustTimer = 0;
   private slowTimer = 0;
@@ -141,6 +144,7 @@ export class StoneGolemBoss implements BossEvents {
     this.minorHitTimer = 0;
     this.weakPointFlashTimer = 0;
     this.weakPointRecoilTimer = 0;
+    this.hitReaction.reset();
     this.sparkTimer = 0;
     this.riseDustTimer = 0;
     this.slowTimer = 0;
@@ -304,6 +308,7 @@ export class StoneGolemBoss implements BossEvents {
     this.minorHitTimer = Math.max(0, this.minorHitTimer - dt);
     this.weakPointFlashTimer = Math.max(0, this.weakPointFlashTimer - dt);
     this.weakPointRecoilTimer = Math.max(0, this.weakPointRecoilTimer - dt);
+    this.hitReaction.update(dt);
 
     const hSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     if (this.ai.state === 'walk') {
@@ -324,6 +329,10 @@ export class StoneGolemBoss implements BossEvents {
         hitIntensity: this.hitIntensity,
         minorHitWeight: Math.min(1, this.minorHitTimer / 0.16),
         weakPointRecoil: Math.sin(Math.min(1, this.weakPointRecoilTimer / 0.34) * Math.PI),
+        flinchPitch: this.hitReaction.flinchPitch,
+        flinchRoll: this.hitReaction.flinchRoll,
+        punchPiece: this.hitReaction.punchPiece,
+        punchOffset: this.hitReaction.punchOffset,
         leftArmBroken: this.leftArmBroken,
         rightArmBroken: this.rightArmBroken,
         activeArm: this.ai.activeArm,
@@ -419,6 +428,17 @@ export class StoneGolemBoss implements BossEvents {
       this.weakPointRecoilTimer = 0.34;
     }
     if (slowSec > 0) this.slowTimer = Math.max(this.slowTimer, slowSec * 0.65);
+    // 手感：按命中方向推開上身、被打岩塊凹入；命中點噴碎石（重擊加塵環同大碎塊）
+    this.hitReaction.onHit(this.rig, this.position, hitPos, finalDamage, isWeakPoint);
+    // 命中停頓期間 update 唔行，閃光要喺命中嗰格直接寫入 uniform，定格嗰幾幀先睇到閃
+    this.materials.uniforms.uHitFlash.value = 1;
+    if (isWeakPoint) this.materials.uniforms.uWeakPointFlash.value = 1;
+    const heavy = finalDamage >= 150 || isWeakPoint;
+    this.effects.spawnPebbles(hitPos, heavy ? 9 : 4, heavy ? 5.5 : 3.6, heavy ? 1.1 : 0.75);
+    if (heavy) {
+      this.effects.spawnDustRing(hitPos, 5, 0.4, 2.4, 0.8);
+      this.debris.spawnBurst(hitPos, 2, 5.0, 0.5, 0.9);
+    }
     // 受擊石頭碎裂（弱點核心加符文共鳴鐘聲）
     gameAudio.play('bossHit', hitPos, Math.min(1, finalDamage / 300), isWeakPoint ? 1 : 0);
 

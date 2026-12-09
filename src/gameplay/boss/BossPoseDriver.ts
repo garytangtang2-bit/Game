@@ -233,6 +233,19 @@ export class BasicBossPoseDriver implements BossPoseDriver {
       thLX -= wp * 0.22; knLX += wp * 0.35;
     }
 
+    // 命中衝量：按命中方向後仰／側擺（彈簧值由 StoneGolemBoss 計，細傷害都睇得出）
+    let spineRoll = 0;
+    if (state !== 'death' && state !== 'rise') {
+      const fp = input.flinchPitch ?? 0;
+      const fr = input.flinchRoll ?? 0;
+      spinePitch -= fp * 0.62;
+      chestPitch -= fp * 0.38;
+      headPitch -= fp * 0.5;
+      pelvisZ += fp * 0.55;
+      spineRoll += fr * 0.7;
+      pelvisRoll += fr * 0.25;
+    }
+
     // hit-stop 期間凍結關節插值（保留 0.06 s 定格力量感）
     const k = hitStopFreeze ? 0.04 : baseK;
     rig.pelvis.position.set(
@@ -245,7 +258,7 @@ export class BasicBossPoseDriver implements BossPoseDriver {
       MathUtils.lerp(rig.pelvis.rotation.y, pelvisYaw, k),
       MathUtils.lerp(rig.pelvis.rotation.z, pelvisRoll, k),
     );
-    rig.spine.rotation.set(MathUtils.lerp(rig.spine.rotation.x, spinePitch, k), MathUtils.lerp(rig.spine.rotation.y, spineYaw, k), 0);
+    rig.spine.rotation.set(MathUtils.lerp(rig.spine.rotation.x, spinePitch, k), MathUtils.lerp(rig.spine.rotation.y, spineYaw, k), MathUtils.lerp(rig.spine.rotation.z, spineRoll, k));
     rig.chest.rotation.set(MathUtils.lerp(rig.chest.rotation.x, chestPitch, k), MathUtils.lerp(rig.chest.rotation.y, chestYaw, k), 0);
     rig.head.rotation.set(MathUtils.lerp(rig.head.rotation.x, headPitch, k), MathUtils.lerp(rig.head.rotation.y, headYaw, k), 0);
     rig.coreFlapL.rotation.y = MathUtils.lerp(rig.coreFlapL.rotation.y, -flapOpen * 1.15, k);
@@ -262,7 +275,7 @@ export class BasicBossPoseDriver implements BossPoseDriver {
     // 岩塊間輕微浮動錯開（待機／步行）＋細傷害局部岩石抖動（rise/death 除外）
     if (state !== 'rise' && state !== 'death') {
       const floatAmp = state === 'idle' ? 0.048 : 0.022;
-      const jitterAmp = (input.minorHitWeight ?? 0) * 0.095;
+      const jitterAmp = (input.minorHitWeight ?? 0) * 0.035; // 全身抖細啲，主要靠被打岩塊凹入表達
       for (let i = 0; i < rig.pieces.length; i++) {
         const piece = rig.pieces[i]!;
         if (!piece.mesh.visible) continue;
@@ -271,6 +284,8 @@ export class BasicBossPoseDriver implements BossPoseDriver {
         const jx = jitterAmp > 0.002 ? Math.sin(elapsed * 64 + ph * 3.1) * jitterAmp : 0;
         const jz = jitterAmp > 0.002 ? Math.cos(elapsed * 59 + ph * 2.7) * jitterAmp : 0;
         piece.mesh.position.set(piece.restPos.x + jx, piece.restPos.y + fy, piece.restPos.z + jz);
+        // 被打中嗰塊岩石沿命中方向凹入再彈返（局部受擊，比全身抖動更易睇出打中邊度）
+        if (i === (input.punchPiece ?? -1) && input.punchOffset) piece.mesh.position.add(input.punchOffset);
       }
     }
   }

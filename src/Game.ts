@@ -602,6 +602,26 @@ export class Game {
     };
   }
 
+  /** 上次命中停頓嘅真實時間（秒），用嚟限流持續傷害（火龍捲、旋風每跳） */
+  private lastHitStopAt = -1;
+
+  /**
+   * 命中停頓（手感 T13a）：打中嗰刻凍結遊戲時間，按份量分級——
+   * 普攻 45 ms、一般技能 70 ms、雷／地 90 ms、大招 120 ms，弱點 ×1.3（上限 140 ms）。
+   * 細傷害（< 40，持續技能每跳）唔停；兩次停頓最少相隔 0.2 秒，連擊唔會累積到卡住。
+   */
+  private applyHitStop(ev: DamageEvent, dmg: number, weak: boolean): void {
+    if (dmg < 40 && !weak) return;
+    const now = this.time.realElapsed;
+    if (now - this.lastHitStopAt < 0.2) return;
+    let sec = ev.isBasic ? 0.045
+      : ev.kind === 'ultimate' ? 0.12
+      : ev.kind === 'earth' || ev.kind === 'lightning' ? 0.09 : 0.07;
+    if (weak) sec = Math.min(0.14, sec * 1.3);
+    this.time.hitstop(sec);
+    this.lastHitStopAt = now;
+  }
+
   private handleDamage(ev: DamageEvent): void {
     if (this.state !== 'playing' || this.endDelayTimer >= 0) return;
     if (ev.targetId === 'opponent') {
@@ -630,6 +650,7 @@ export class Game {
         : ev.kind === 'lightning' ? 0.30 : ev.kind === 'ice' ? 0.22 : ev.kind === 'wind' ? 0.18 : 0.1)
         * (hitRes.isWeakPoint ? 1.35 : 1.0);
       this.camera.addTrauma(hitTrauma);
+      if (ev.attackerId === 'player') this.applyHitStop(ev, dmg, hitRes.isWeakPoint);
       if (!this.opponent.alive) this.beginMatchEnd(true);
     } else {
       if (this.playerHp <= 0) return;

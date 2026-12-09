@@ -73,6 +73,14 @@ export interface BossPoseInput {
   readonly minorHitWeight?: number;
   /** 弱點受擊後退半步權重（0..1） */
   readonly weakPointRecoil?: number;
+  /** 命中方向後仰（弧度，正＝向後仰；由命中衝量彈簧驅動，任何傷害都有） */
+  readonly flinchPitch?: number;
+  /** 命中方向側擺（弧度，正＝向左側傾） */
+  readonly flinchRoll?: number;
+  /** 被打中嗰塊岩石嘅索引（-1＝冇） */
+  readonly punchPiece?: number;
+  /** 該岩石喺父節點本地空間嘅凹入位移（已乘強度與時間曲線） */
+  readonly punchOffset?: Vector3;
   readonly leftArmBroken: boolean;
   readonly rightArmBroken: boolean;
   /** 慣用手（重拳與掃擊用，若斷臂則自動切換至完好一側） */
