@@ -191,6 +191,11 @@ export class MageAvatar {
     this.ultRaising = raising;
   }
 
+  /** 目前模型相對腳底嘅實際垂直偏移（m，含大招浮空同平滑；供大招運鏡跟住主角升起） */
+  getBodyFloatOffset(): number {
+    return this.modelHolder.position.y;
+  }
+
   /** 截圖展示用：強制維持左手紫色電弧強度與指定動畫姿勢 */
   setShowcaseArcs(level: number, animName?: string): void {
     this.forcedArcLevel = level;

@@ -58,6 +58,11 @@ export class Input {
   private wheelLockedUntil = 0;
   private locked = false;
   private enabled = false;
+  /**
+   * 大招運鏡鎖（T14c）：與 enabled 分開，暫停／繼續（setEnabled）唔會意外解鎖。
+   * 鎖定期間移動、瞄準、攻擊、選招全部無效；Esc／P 暫停同反引號除錯面板照常可用。
+   */
+  private cinematicLock = false;
   /** ?debug 下 Pointer Lock 不可用時的備援開關（允許在畫布上直接點按與滾輪） */
   debugFallback = false;
   /** 外部提供的真實時間來源 */
@@ -104,6 +109,22 @@ export class Input {
     }
   }
 
+  /**
+   * 開／關大招運鏡輸入鎖。開鎖時清空按鍵緩衝同累積鏡頭位移；
+   * 鎖定期間 down 集合照常追蹤實體按鍵，解鎖後仍按住嘅鍵（例如 W）即時恢復，唔使重按。
+   */
+  setCinematicLock(v: boolean): void {
+    if (this.cinematicLock === v) return;
+    this.cinematicLock = v;
+    this.buffer.length = 0;
+    this.lookX = this.lookY = 0;
+    this.wheelAccum = 0;
+  }
+
+  get isCinematicLocked(): boolean {
+    return this.cinematicLock;
+  }
+
   get isPointerLocked(): boolean {
     return this.locked;
   }
@@ -138,7 +159,7 @@ export class Input {
   }
 
   isDown(a: Action): boolean {
-    return this.enabled && this.down.has(a);
+    return this.enabled && !this.cinematicLock && this.down.has(a);
   }
 
   /** 取出 windowSec 秒內最近一次按下 a 的記錄（並移除），沒有則回傳 false */
@@ -182,7 +203,7 @@ export class Input {
   }
 
   private push(action: Action): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.cinematicLock) return;
     this.buffer.push({ action, time: this.now() });
   }
 
@@ -202,7 +223,7 @@ export class Input {
       return;
     }
     if (e.code === 'KeyH') {
-      if (!e.repeat && this.enabled) this.onHelpToggle?.();
+      if (!e.repeat && this.enabled && !this.cinematicLock) this.onHelpToggle?.();
       return;
     }
     if (e.code === 'Escape' || e.code === 'KeyP') {
@@ -248,7 +269,7 @@ export class Input {
   };
 
   private readonly handleMouseMove = (e: MouseEvent): void => {
-    if (!this.locked || !this.enabled) return;
+    if (!this.locked || !this.enabled || this.cinematicLock) return;
     const clamp = (v: number): number => Math.max(-MAX_MOVEMENT_PER_EVENT, Math.min(MAX_MOVEMENT_PER_EVENT, v));
     this.lookX += clamp(e.movementX);
     this.lookY += clamp(e.movementY);
@@ -287,7 +308,7 @@ export class Input {
    */
   private readonly handleWheel = (e: WheelEvent): void => {
     const canWheel = this.locked || (this.debugFallback && e.target === this.target);
-    if (!canWheel || !this.enabled) return;
+    if (!canWheel || !this.enabled || this.cinematicLock) return;
     const t = performance.now();
     if (t < this.wheelLockedUntil) {
       this.wheelLockedUntil = t + WHEEL_QUIET_MS;

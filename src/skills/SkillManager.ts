@@ -542,11 +542,15 @@ export class SkillManager {
     });
   }
 
-  /** 玩家施放大招「星劍焚界」（F 鍵，先 1.4 s 滿層蓄力再於釋放瞬間貫地引爆） */
-  castPlayerUltimate(): AimResult {
+  /**
+   * 玩家施放大招「星劍焚界」（F 鍵，先滿層蓄力再於釋放瞬間貫地引爆）。
+   * @param windupSec 指定蓄力秒數（T14c 電影式前搖傳入 2.8 s；施法動作會自動調速令出手幀對齊）；
+   *                  省略則用 skillCharge.json 嘅 1.4 s
+   */
+  castPlayerUltimate(windupSec?: number): AimResult {
     const aim = this.samplePlayerAim(this.camera.camera);
     this.lastAim = aim;
-    const dur = getChargeDuration(this.chargeTuning, 'ultimate');
+    const dur = windupSec ?? getChargeDuration(this.chargeTuning, 'ultimate');
     this.beginCharge('ultimate', 'right', dur, false);
     void this.avatar.cast('ultimate', dur);
     return aim;

@@ -29,6 +29,8 @@ const PHASE_CHARGE = 1.0;
  */
 const PHASE_PILLAR_END = 3.3;
 const PHASE_TOTAL = 3.9;
+/** 玩家釋放（skipCharge 直切光束）到終結大爆嘅秒數，供大招前搖運鏡對齊天地變色還原時刻 */
+export const ULT_RELEASE_TO_FINALE_SEC = PHASE_PILLAR_END - PHASE_CHARGE;
 const PILLAR_HEIGHT = 17.5;
 /** 星劍時間線切入點與播放速度：11.1 s 起播、2 倍速 → 實時 1.0 s 抵達 13.1 s 光束發射 */
 const CATACLYSM_START = 11.1;

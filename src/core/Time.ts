@@ -8,6 +8,9 @@
  *  - 剩餘的比例 alpha 用於渲染插值，令畫面在 60Hz 以外的刷新率也平滑
  *
  * timeScale 供打擊停頓（hitstop）與慢動作使用；hitstop 期間遊戲時間凍結，但鏡頭震動等仍用真實時間。
+ *
+ * 世界慢動作（worldSlow，T14c 大招前搖）：除主角外全世界（Boss、彈體、物理碎石、一般特效）乘上倍率；
+ * 主角走獨立嘅 heroDelta —— 慢動作期間照真實時間推進，令施法動作、披風同儲能演出維持原速。
  */
 export const FIXED_DT = 1 / 60;
 const MAX_STEPS = 3;
@@ -27,10 +30,17 @@ export class Time {
   alpha = 0;
   timeScale = 1;
   frame = 0;
+  /**
+   * 主角本幀經過秒數：世界慢動作期間＝真實時間（豁免慢動作同 hitstop），
+   * 平時＝delta（同世界一齊受 timeScale／hitstop 影響，行為與舊版完全一致）。
+   */
+  heroDelta = 0;
 
   private accumulator = 0;
   private last = -1;
   private hitstopRemaining = 0;
+  /** 世界慢動作倍率（0..1；1 = 關閉），與 timeScale／hitstop 相乘 */
+  private worldSlow = 1;
 
   /** 觸發打擊停頓（秒）。多個停頓不疊加，取最長者 */
   hitstop(seconds: number): void {
@@ -39,6 +49,16 @@ export class Time {
 
   get inHitstop(): boolean {
     return this.hitstopRemaining > 0;
+  }
+
+  /** 設定世界慢動作倍率（除主角外全世界；1 = 正常速度） */
+  setWorldSlow(scale: number): void {
+    this.worldSlow = Math.max(0, Math.min(1, scale));
+  }
+
+  /** 目前世界慢動作倍率 */
+  get worldSlowScale(): number {
+    return this.worldSlow;
   }
 
   /** 每幀開始呼叫，回傳本幀需要執行的固定步數 */
@@ -55,7 +75,10 @@ export class Time {
       this.hitstopRemaining = Math.max(0, this.hitstopRemaining - this.realDelta);
       scale = 0;
     }
-    this.delta = this.realDelta * scale;
+    const baseDelta = this.realDelta * scale;
+    this.delta = baseDelta * this.worldSlow;
+    // 主角豁免世界慢動作：慢動作期間直接用真實時間；平時與世界同步
+    this.heroDelta = this.worldSlow < 1 ? this.realDelta : this.delta;
     this.elapsed += this.delta;
     this.accumulator += this.delta;
 

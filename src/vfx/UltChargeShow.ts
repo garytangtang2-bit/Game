@@ -455,10 +455,13 @@ function createFloatingDebris(u: UltShowUniforms, count = 44): { mesh: Mesh; geo
         float lift = pow(lp, 1.4) * (1.1 + aSeed.w * 4.4) + sin(uTime * (1.8 + aSeed.z * 2.0) + aSeed.x * 6.28) * 0.28 * lp;
         float spin = uTime * (1.4 + aSeed.w * 2.6) + aSeed.y * 6.28;
         float c = cos(spin), s = sin(spin);
-        vec3 sc = position * vec3(0.75 + aSeed.z * 0.9, 0.55 + aSeed.w * 0.85, 0.7 + aSeed.x * 0.8) * smoothstep(0.0, 0.14, lp);
+        vec3 center = vec3(cos(ang) * rad, lift, sin(ang) * rad);
+        // 近鏡縮細：大招運鏡會貼住主角繞行，碎石離鏡頭 2.4 m 內逐粒縮細、0.9 m 內縮到冇，避免一嚿石遮滿畫面
+        float nearK = smoothstep(0.9, 2.4, distance((modelMatrix * vec4(center, 1.0)).xyz, cameraPosition));
+        vec3 sc = position * vec3(0.75 + aSeed.z * 0.9, 0.55 + aSeed.w * 0.85, 0.7 + aSeed.x * 0.8) * smoothstep(0.0, 0.14, lp) * nearK;
         vec3 rotP = vec3(sc.x * c - sc.z * s, sc.y, sc.x * s + sc.z * c);
         vec3 rotN = normalize(vec3(normal.x * c - normal.z * s, normal.y, normal.x * s + normal.z * c));
-        vec3 wp = rotP + vec3(cos(ang) * rad, lift, sin(ang) * rad);
+        vec3 wp = rotP + center;
         vNormalW = normalize(mat3(modelMatrix) * rotN);
         vRimBoost = lp * (0.6 + uImplode * 0.8);
         vFade = smoothstep(0.0, 0.12, lp);

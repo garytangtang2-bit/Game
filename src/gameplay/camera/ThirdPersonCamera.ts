@@ -185,6 +185,14 @@ export class ThirdPersonCamera {
     this.applyShake(realDt);
   }
 
+  /**
+   * 公開鏡頭碰撞探測（供大招運鏡等預設鏡頭共用同一套球體掃掠與碰撞群組）：
+   * 由 origin 沿單位方向 unitDir 最遠 maxDist，回傳唔會撞牆／建築／地形嘅安全距離。
+   */
+  probeSafeDistance(origin: Vector3, unitDir: Vector3, maxDist: number, minDist = 0): number {
+    return this.probeSegment(origin, unitDir, maxDist, minDist);
+  }
+
   /** 球體掃掠（spherecast）：由 origin 沿單位方向 unitDir 探測牆、磚與地面，回傳安全距離 */
   private probeSegment(origin: Vector3, unitDir: Vector3, maxDist: number, minDist: number): number {
     if (maxDist <= 0.001) return 0;

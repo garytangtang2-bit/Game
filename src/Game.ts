@@ -14,6 +14,7 @@ import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
 import { IntroSequence } from './gameplay/camera/IntroCamera';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
+import { ULT_CAM_SHOTS, UltCinematicCamera } from './gameplay/camera/UltCinematicCamera';
 import {
   measureBossGlowRatio, runBossFirstUseTest, StoneGolemBoss,
   type BossDebugAction, type BossFirstUseReport, type FirstUseProgramsReport,
@@ -33,7 +34,12 @@ import { RenderPipeline } from './render/RenderPipeline';
 import { UltSkyShift } from './render/UltSkyShift';
 import { bindChargeDebugGui, getChargeDuration } from './skills/ChargeTuning';
 import { SkillManager, type CastChargeKind, type DebugChargeResult } from './skills/SkillManager';
+import {
+  ULT_SKY_FADE_SEC, ULT_WINDUP_SEC, ULT_WORLD_SLOW, UltCinematicDirector,
+} from './skills/UltCinematicDirector';
+import { ULT_RELEASE_TO_FINALE_SEC } from './skills/UltimatePillarSkill';
 import type { ElementId } from './skills/types';
+import { CinematicBars } from './ui/CinematicBars';
 import { DamageNumbers } from './ui/DamageNumbers';
 import { DebugPanel } from './ui/DebugPanel';
 import { EnemyMarker } from './ui/EnemyMarker';
@@ -175,6 +181,8 @@ export class Game {
   readonly level: ArenaLevel;
   readonly ultSkyShift: UltSkyShift;
   readonly ultChargeShow: UltChargeShow;
+  /** T14c 大招前搖演出總導（世界慢動作、鎖控制、預設運鏡、黑邊、天地變色時間線） */
+  readonly ultCinematic: UltCinematicDirector;
   readonly player: PlayerController;
   readonly avatar: MageAvatar;
   readonly opponent: StoneGolemBoss;
@@ -227,6 +235,10 @@ export class Game {
   private lastFirstUsePrograms: FirstUseProgramsReport | null = null;
   private setpieceCamStop: SetpieceCameraStop | null = null;
   private readonly lightMonitor = new LightCountMonitor();
+  private readonly cinematicBars: CinematicBars;
+  private readonly tmpUltFocus = new Vector3();
+  private readonly tmpUltFace = new Vector3();
+  private readonly tmpUltTarget = new Vector3();
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -323,6 +335,17 @@ export class Game {
       (intensity, kind) => this.triggerScreenFlash(intensity, kind),
       (amt) => this.atmosphere.setUltDim(amt),
     );
+    // 黑邊插喺暫停選單之前（DOM 次序較前），暫停時選單仍然蓋喺黑邊上面
+    this.cinematicBars = new CinematicBars(ui);
+    this.ultCinematic = new UltCinematicDirector({
+      time: this.time,
+      input: this.input,
+      skyShift: this.ultSkyShift,
+      chargeShow: this.ultChargeShow,
+      camera: new UltCinematicCamera((o, d, max, min) => this.camera.probeSafeDistance(o, d, max, min)),
+      bars: this.cinematicBars,
+      onHudHidden: (hidden) => this.applyCinematicHud(hidden),
+    });
     this.matchOverlay = new MatchOverlay(ui);
     this.debug = debugMode ? new DebugPanel(ui) : null;
     this.pause = new PauseMenu(ui, bus, settings);
@@ -450,6 +473,7 @@ export class Game {
 
   /** 重置雙方狀態並進入開局掃鏡與倒數階段 */
   private startMatchIntro(): void {
+    this.ultCinematic.cancel();
     this.level.reset();
     this.vfx.reset();
     this.skills.reset();
@@ -486,8 +510,10 @@ export class Game {
   private enterPlaying(): void {
     this.state = 'playing';
     this.pause.close();
-    this.hud.setVisible(true);
-    this.enemyMarker.setVisible(true);
+    // 大招運鏡中途暫停再繼續：HUD 維持隱藏，直至鏡頭交返第三人稱
+    const showHud = !this.ultCinematic.hidesHud;
+    this.hud.setVisible(showHud);
+    this.enemyMarker.setVisible(showHud);
     this.player.controlsEnabled = this.playerHp > 0;
     this.opponent.aiEnabled = this.opponent.alive && this.playerHp > 0;
     this.syncHud();
@@ -558,6 +584,7 @@ export class Game {
   }
 
   private toTitle(): void {
+    this.ultCinematic.cancel();
     this.state = 'title';
     this.hud.setVisible(false);
     this.enemyMarker.setVisible(false);
@@ -667,6 +694,8 @@ export class Game {
       if (ev.attackerId === 'player') this.applyHitStop(ev, dmg, hitRes.isWeakPoint);
       if (!this.opponent.alive) this.beginMatchEnd(true);
     } else {
+      // 大招前搖期間主角無敵（Boss 攻擊喺慢動作中照樣進行，但唔會扣血或者擊退）
+      if (this.ultCinematic.blocksPlayerDamage) return;
       if (this.playerHp <= 0) return;
       this.playerHp = Math.max(0, this.playerHp - ev.amount);
       if (ev.kind !== 'ultimate') {
@@ -770,6 +799,8 @@ export class Game {
     const steps = this.time.begin(now);
     const realDt = this.time.realDelta;
     const gameDt = this.time.delta;
+    // 主角時間：大招前搖世界慢動作期間照真實時間（施法動作、披風、手光唔會慢）
+    const heroDt = this.time.heroDelta;
     const simulating = this.state === 'playing' || this.state === 'bench';
 
     if (simulating) {
@@ -806,7 +837,7 @@ export class Game {
       this.opponent.think(realDt, this.player.position, true, () => {});
     }
     this.physics.interpolate(this.time.alpha);
-    this.avatar.update(simulating || this.state === 'ended' ? gameDt : realDt, {
+    this.avatar.update(simulating || this.state === 'ended' ? heroDt : realDt, {
       velocity: this.player.velocity,
       verticalSpeed: this.player.verticalSpeed,
       yaw: this.player.yaw,
@@ -845,6 +876,7 @@ export class Game {
         this.endDelayTimer -= realDt;
         if (this.endDelayTimer <= 0) {
           this.endDelayTimer = -1;
+          this.ultCinematic.cancel();
           this.state = 'ended';
           this.input.exitPointerLock();
           this.matchOverlay.showResult(this.pendingVictory);
@@ -854,12 +886,16 @@ export class Game {
       this.frameHook?.(realDt);
       this.camera.setBoostActive(this.player.isFlying && this.player.isBoosting);
       this.camera.update(realDt, this.look, this.avatar.root.position);
-      // 大招（F 鍵，禁 Cmd／Ctrl 組合鍵已由 Input 攔截）：能量滿 100% 時落於準星命中點
-      if (this.endDelayTimer < 0 && this.ultCharge >= 100 && this.input.consumePress('ultimate', 0.16)) {
-        this.ultCharge = 0;
-        this.skills.castPlayerUltimate();
+      // 大招（F 鍵，禁 Cmd／Ctrl 組合鍵已由 Input 攔截）：能量滿 100% 時進入 2.8 s 電影式前搖，再落於準星命中點
+      if (
+        this.endDelayTimer < 0 && this.ultCharge >= 100 && !this.ultCinematic.active
+        && this.input.consumePress('ultimate', 0.16)
+      ) {
+        this.beginUltCinematic();
       }
       this.skills.update(gameDt, realDt, this.time.elapsed, this.input, this.endDelayTimer < 0);
+      // 必須喺第三人稱鏡頭同技能（準星取樣、釋放）之後：預設運鏡覆寫鏡頭位姿
+      this.updateUltCinematic(realDt);
       if (this.player.dashing && !this.wasPlayerDashing) {
         this.vfx.spawn('presets/smoke-puff', { position: this.player.position, size: 0.48, color: '#cfc7be' });
       }
@@ -895,6 +931,62 @@ export class Game {
     this.updateDebugStats(realDt);
     this.input.endFrame();
   };
+
+  /**
+   * 開大招（T14c）：扣能量 → 主角原地站定 → 以 2.8 s 蓄力開始施法動作與 CastCharge →
+   * 導演接手世界慢動作、鎖控制、預設運鏡、黑邊、天地變色與儲能魔法陣。傷害與消耗同舊版一樣。
+   */
+  private beginUltCinematic(): void {
+    this.ultCharge = 0;
+    // 前搖期間物理世界慢動作，唔清走水平速度會見到主角慢鏡滑行
+    this.player.velocity.x = 0;
+    this.player.velocity.z = 0;
+    const aim = this.skills.castPlayerUltimate(ULT_WINDUP_SEC);
+    // 運鏡用嘅落點：準星射空（400 m）時收窄到主角前方最遠 45 m，確保高空廣角能同框
+    const feet = this.avatar.root.position;
+    this.tmpUltTarget.copy(aim.point).sub(feet);
+    this.tmpUltTarget.y = 0;
+    const flat = this.tmpUltTarget.length();
+    if (flat > 45) {
+      this.tmpUltTarget.multiplyScalar(45 / flat).add(feet);
+      this.tmpUltTarget.y = sampleIslandHeight(this.tmpUltTarget.x, this.tmpUltTarget.z);
+    } else {
+      this.tmpUltTarget.copy(aim.point);
+    }
+    this.ultCinematic.start(this.camera.camera, feet, this.player.yaw, this.tmpUltTarget);
+    this.syncHud();
+  }
+
+  /**
+   * 每幀推進大招前搖演出（焦點：胸前合掌位同面部，跟住主角浮空）。
+   * 注意：avatar 手部／發射點錨點實測停喺模型原點（腳底＋浮空），唔跟手骨，
+   * 所以運鏡焦點用 1.75 m 身形比例推算，唔靠錨點。
+   */
+  private updateUltCinematic(realDt: number): void {
+    if (!this.ultCinematic.active) return;
+    const feet = this.avatar.root.position;
+    const float = this.avatar.getBodyFloatOffset();
+    const yaw = this.player.yaw;
+    // 合掌位：胸口高 1.38 m、身前 0.28 m
+    this.tmpUltFocus.set(feet.x - Math.sin(yaw) * 0.28, feet.y + 1.38 + float, feet.z - Math.cos(yaw) * 0.28);
+    // 面部：1.58 m（兜帽下眼睛高度）
+    this.tmpUltFace.copy(feet);
+    this.tmpUltFace.y += 1.58 + float;
+    this.ultCinematic.update(realDt, this.camera.camera, feet, float, this.tmpUltFocus, this.tmpUltFace);
+  }
+
+  /** 大招運鏡 HUD 淡出／淡入（CSS opacity 過渡）；只喺對戰中恢復，暫停／標題由各自流程處理 */
+  private applyCinematicHud(hidden: boolean): void {
+    if (hidden) {
+      this.hud.setVisible(false);
+      this.enemyMarker.setVisible(false);
+      this.helpOverlay.hideAll();
+      this.speedLines.hide();
+    } else if (this.state === 'playing') {
+      this.hud.setVisible(true);
+      this.enemyMarker.setVisible(true);
+    }
+  }
 
   /** 全畫面元素閃光：雷龍峰值 ≤0.45、隕石 ≤0.40、大招金白閃光峰值 ≤0.50 */
   private triggerScreenFlash(intensity: number, kind: 'lightning' | 'earth' | 'ultimate'): void {
@@ -1926,6 +2018,135 @@ export class Game {
       chargeDrawCalls: peakDC,
       lightsChanged: lightRep.changed,
     };
+  }
+
+  /**
+   * T14c 大招電影式前搖驗收（?debug 下呼叫 window.__game.debugUltCinematic()）：
+   * 自動充滿大招能量，行同按 F 完全一樣嘅路徑，全程量度並回報——
+   * 各段實際時間、前搖期間最低／平均 FPS、輸入是否全程鎖定、世界／主角時間倍率、
+   * 天地變色峰值同最終是否還原、HUD 是否隱藏，以及燈數同 shader program 有冇變。
+   */
+  async debugUltCinematic(): Promise<{
+    shots: typeof ULT_CAM_SHOTS;
+    plannedSec: { windup: number; releaseToFinale: number; skyFade: number; worldSlow: number };
+    measuredSec: { release: number; cameraReturned: number; inputUnlocked: number; skyRestored: number; total: number };
+    fps: { min: number; avg: number; frames: number };
+    windupWorldTimeRatio: number;
+    windupHeroTimeRatio: number;
+    inputLockedThroughWindup: boolean;
+    inputUnlockedAfter: boolean;
+    hudHiddenThroughWindup: boolean;
+    playerHpUnchangedInWindup: boolean;
+    peakSkyWeight: number;
+    finalSkyWeight: number;
+    lightsChanged: boolean;
+    programsBefore: number;
+    programsAfter: number;
+    newPrograms: number;
+  }> {
+    this.ensureDebugPlaying(false);
+    if (this.ultCinematic.active) this.ultCinematic.cancel();
+    const renderer = this.pipeline.renderer;
+    const programsBefore = renderer.info.programs?.length ?? 0;
+    const lightsBefore = this.lightMonitor.report(this.scene, this.camera.camera, this.vfx.lightPoolSize, this.vfx.activeProxyCount);
+
+    this.ultCharge = 100;
+    this.syncHud();
+    const hpBefore = this.playerHp;
+    this.beginUltCinematic();
+
+    let frames = 0;
+    let dtSum = 0;
+    let dtMax = 0;
+    let worldSum = 0;
+    let heroSum = 0;
+    let realSum = 0;
+    let lockedAll = true;
+    let hudHiddenAll = true;
+    let peakSky = 0;
+    let releaseAt = -1;
+    let camReturnAt = -1;
+    let unlockAt = -1;
+    let hpSame = true;
+    const startMs = performance.now();
+    let prevMs = startMs;
+
+    await new Promise<void>((resolve) => {
+      const tick = (now: number): void => {
+        const dt = (now - prevMs) / 1000;
+        prevMs = now;
+        const dir = this.ultCinematic;
+        const t = dir.elapsed;
+        peakSky = Math.max(peakSky, this.ultSkyShift.getWeight());
+        if (dir.inWindup) {
+          // 只計前搖期間（暫停時唔計）
+          if (this.state === 'playing' && dt > 0 && dt < 0.5) {
+            frames++;
+            dtSum += dt;
+            dtMax = Math.max(dtMax, dt);
+            worldSum += this.time.delta;
+            heroSum += this.time.heroDelta;
+            realSum += this.time.realDelta;
+          }
+          if (!this.input.isCinematicLocked || this.input.isDown('moveForward')) lockedAll = false;
+          if (!dir.hidesHud) hudHiddenAll = false;
+          if (this.playerHp !== hpBefore) hpSame = false;
+        } else if (releaseAt < 0 && dir.active) {
+          releaseAt = t;
+        }
+        if (camReturnAt < 0 && releaseAt >= 0 && !dir.controlsCamera) camReturnAt = t;
+        if (unlockAt < 0 && releaseAt >= 0 && !this.input.isCinematicLocked) unlockAt = t;
+        const elapsedReal = (now - startMs) / 1000;
+        if (!dir.active || elapsedReal > 12) {
+          resolve();
+          return;
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+
+    const totalSec = (performance.now() - startMs) / 1000;
+    const lightsAfter = this.lightMonitor.report(this.scene, this.camera.camera, this.vfx.lightPoolSize, this.vfx.activeProxyCount);
+    const programsAfter = renderer.info.programs?.length ?? 0;
+    const avgDt = frames > 0 ? dtSum / frames : 0;
+    const r3 = (v: number): number => Number(v.toFixed(3));
+    const report = {
+      shots: ULT_CAM_SHOTS,
+      plannedSec: {
+        windup: ULT_WINDUP_SEC,
+        releaseToFinale: r3(ULT_RELEASE_TO_FINALE_SEC),
+        skyFade: ULT_SKY_FADE_SEC,
+        worldSlow: ULT_WORLD_SLOW,
+      },
+      measuredSec: {
+        release: r3(releaseAt),
+        cameraReturned: r3(camReturnAt),
+        inputUnlocked: r3(unlockAt),
+        skyRestored: r3(totalSec),
+        total: r3(totalSec),
+      },
+      fps: {
+        min: dtMax > 0 ? Number((1 / dtMax).toFixed(1)) : 0,
+        avg: avgDt > 0 ? Number((1 / avgDt).toFixed(1)) : 0,
+        frames,
+      },
+      windupWorldTimeRatio: realSum > 0 ? r3(worldSum / realSum) : 0,
+      windupHeroTimeRatio: realSum > 0 ? r3(heroSum / realSum) : 0,
+      inputLockedThroughWindup: lockedAll,
+      inputUnlockedAfter: !this.input.isCinematicLocked,
+      hudHiddenThroughWindup: hudHiddenAll,
+      playerHpUnchangedInWindup: hpSame,
+      peakSkyWeight: r3(peakSky),
+      finalSkyWeight: r3(this.ultSkyShift.getWeight()),
+      lightsChanged: lightsAfter.current.total !== lightsBefore.current.total
+        || (!lightsBefore.changed && lightsAfter.changed),
+      programsBefore,
+      programsAfter,
+      newPrograms: programsAfter - programsBefore,
+    };
+    console.log('[debugUltCinematic]', report);
+    return report;
   }
 
   /**
