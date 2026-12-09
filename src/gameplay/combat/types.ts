@@ -58,7 +58,8 @@ export const COMBAT_CONST = {
   iceSlowMultiplier: 0.45,
   lightningImpactDamage: 900,
   lightningChainDamage: 250,
-  lightningImpactRadius: 4.0,
+  // 雷龍俯衝範圍 4 → 6 m（Gary：範圍大多 50% 以內）
+  lightningImpactRadius: 6.0,
   lightningChainRadius: 6.0,
   lightningMaxChains: 3,
   lightningKnockbackXZ: 9.2,

@@ -4,6 +4,8 @@ import { gameAudio } from '../audio';
 import { COMBAT_CONST, type FighterId, type SkillHazard } from '../gameplay/combat/types';
 import type { VfxHandle } from '../vfx/types';
 import type { VfxManager } from '../vfx/VfxManager';
+import { LightningDragonVfx } from '../vfx/LightningDragonVfx';
+import { skillShowcase } from '../gameplay/SkillShowcaseCamera';
 import type { SkillCastContext, SkillEffect } from './types';
 
 const MAX_ACTIVE = 3;
@@ -34,8 +36,13 @@ export class LightningDragonSkill implements SkillEffect {
   private readonly hitIdSet = new Set<FighterId>();
   private cursor = 0;
 
+  /** 兩條雷龍輪流用（冷卻 6 s、一條飛行連淡出最多 3.7 s） */
+  private readonly dragons = [new LightningDragonVfx(), new LightningDragonVfx()];
+  private dragonCursor = 0;
+
   constructor(private readonly vfx: VfxManager) {
     this.group.name = 'lightningDragonSkill';
+    for (const d of this.dragons) this.group.add(d.group);
     for (let i = 0; i < MAX_ACTIVE; i++) {
       this.pool.push({
         active: false,
@@ -73,25 +80,24 @@ export class LightningDragonSkill implements SkillEffect {
     inst.active = true;
     inst.impacted = false;
     inst.age = 0;
-    inst.flightDur = Math.max(0.42, Math.min(1.5, 0.34 + dist / 85));
+    // 雷龍要睇得清游動過程：飛行 2.0–3.0 s（以前雷矢 0.42–1.5 s 一閃即逝）
+    inst.flightDur = Math.max(2.0, Math.min(3.0, 1.8 + dist / 30));
     inst.impactPos.set(tx, ty, tz);
     inst.diveDir.copy(this.tmpCastDir);
     inst.ctx = ctx;
 
-    const travelSpeed = dist / inst.flightDur;
-    inst.vfx = this.vfx.spawn('presets/electric-magic-arrow-strike', {
-      position: h,
-      direction: inst.diveDir,
-      travelSpeed,
-      size: 1.3,
-      speed: 1.4,
-      isOpponent: ctx.casterId === 'opponent',
-    });
+    // 雷電龍：由手掌升空盤旋，游到目標上空再俯衝（Gary 2026-12-09）
+    const dragon = this.dragons.find((d) => !d.busy) ?? this.dragons[this.dragonCursor++ % this.dragons.length]!;
+    dragon.launch(h, inst.impactPos, inst.flightDur);
+    // 玩家施放：鏡頭後退升高，睇晒成條龍游過去再停留 1.2 s 睇撞擊
+    if (ctx.casterId === 'player') skillShowcase.request(inst.impactPos, inst.flightDur, 10, 1.2);
+    inst.vfx = null;
     // 雷矢飛行電流嗡嗡（長度對齊飛行時間）
     gameAudio.play('lightningCast', h, 1, inst.flightDur);
   }
 
   update(dt: number): void {
+    for (const d of this.dragons) d.update(dt);
     for (const inst of this.pool) {
       if (!inst.active || !inst.ctx) continue;
       inst.age += dt;
@@ -111,9 +117,10 @@ export class LightningDragonSkill implements SkillEffect {
 
     const hit = inst.impactPos;
     const isOpponent = ctx.casterId === 'opponent';
-    this.vfx.spawn('presets/thunder-strike', { position: hit, size: 1.4, isOpponent });
+    // 龍頭撞落：落雷同電爆放大（展示級）
+    this.vfx.spawn('presets/thunder-strike', { position: hit, size: 2.4, isOpponent });
     gameAudio.play('thunder', hit);
-    this.vfx.spawn('presets/energy-burst', { position: hit, size: 1.35, isOpponent });
+    this.vfx.spawn('presets/energy-burst', { position: hit, size: 2.2, isOpponent });
 
     let totalBroken = ctx.destruction.explode(hit, COMBAT_CONST.lightningImpactRadius, 10.8, 0.40);
     ctx.onScreenFlash?.(0.40, 'lightning');
@@ -192,7 +199,13 @@ export class LightningDragonSkill implements SkillEffect {
     }
   }
 
+  /** 開場預熱：畫一格完整雷龍，令材質喺 compileAsync 前後都已編譯 */
+  warmup(anchor: Vector3): void {
+    for (const d of this.dragons) d.warmupAt(anchor);
+  }
+
   reset(): void {
+    for (const d of this.dragons) d.stop();
     for (const inst of this.pool) {
       inst.active = false;
       inst.impacted = false;
