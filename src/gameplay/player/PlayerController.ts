@@ -41,7 +41,8 @@ export type FlightEventListener = () => void;
 /**
  * 主角移動與飛行控制（固定步長）：
  * - 動作 MMO strafe 模式：角色持續面向鏡頭水平方向（準星方位）
- * - 地面：WASD 移動、Space 跳躍、Shift 衝刺
+ * - 地面：WASD 移動、Space 跳躍、Shift 閃避（衝刺位移；無敵幀、殘影由 PlayerFeel 處理）
+ * - 受擊（T13b）：獨立擊退速度軌道（按傷害 1–4 m）、重擊硬直、大落差落地硬直
  * - 飛行：空中再按 Space 或按住 0.25 秒起飛；無重力、W 依鏡頭 pitch 前飛、Space 升、C 降、Shift 2× 加速；
  *         加速 0.25 s／煞停 0.35 s 慣性；下降至離地 < 0.6 m 自動降落；上限 60 m
  */
@@ -84,6 +85,17 @@ export class PlayerController {
   private readonly q = new Quaternion();
   private readonly flightEnterListeners = new Set<FlightEventListener>();
   private readonly flightExitListeners = new Set<FlightEventListener>();
+
+  // ── T13b 受擊手感：擊退（獨立速度軌道，唔會俾地面加減速食咗）、硬直、落地硬直 ──
+  private readonly kbDir = new Vector3();
+  private kbSpeed = 0;
+  private kbTimer = 0;
+  private kbDuration = 0.25;
+  private staggerTimer = 0;
+  private landLagTimer = 0;
+  /** 今次衝刺（閃避）已經過秒數 */
+  private dashAge = 0;
+  private forceDashNext = false;
 
   constructor(
     private readonly physics: PhysicsWorld,
@@ -147,6 +159,11 @@ export class PlayerController {
     this.slowTimer = Math.max(0, this.slowTimer - dt);
     this.dashCooldownTimer = Math.max(0, this.dashCooldownTimer - dt);
     this.justJumpedTimer = Math.max(0, this.justJumpedTimer - dt);
+    this.staggerTimer = Math.max(0, this.staggerTimer - dt);
+    this.landLagTimer = Math.max(0, this.landLagTimer - dt);
+    if (this.dashing) this.dashAge += dt;
+    // 擊退中或大落差落地硬直：暫時唔收輸入（重力、碰撞照計）
+    const hurtLocked = this.kbTimer > 0 || this.landLagTimer > 0;
 
     let ix = 0;
     let iy = 0;
@@ -156,7 +173,7 @@ export class PlayerController {
     let holdJump = false;
     let holdDescend = false;
 
-    if (!this.controlsEnabled) {
+    if (!this.controlsEnabled || hurtLocked) {
       // 鎖定操作時僅套用重力與減速（仍保留擊飛與物理碰撞）
     } else if (this.scriptedInput) {
       ix = this.scriptedInput.move.x;
@@ -170,6 +187,16 @@ export class PlayerController {
       wantJump = input.consumePress('jump', 0.12);
       holdJump = input.isDown('jump');
       holdDescend = input.isDown('descend');
+    }
+    // 重擊硬直：唔准閃避／起跳（移速另外減慢）
+    if (this.staggerTimer > 0) {
+      wantDash = false;
+      wantJump = false;
+    }
+    // 除錯：下一步強制觸發地面閃避
+    if (this.forceDashNext) {
+      wantDash = true;
+      this.forceDashNext = false;
     }
 
     const len = Math.hypot(ix, iy);
@@ -186,7 +213,7 @@ export class PlayerController {
 
     // 測量目前離地高度
     this._altitude = this.sampleAltitude();
-    const speedMul = this.slowTimer > 0 ? 0.45 : 1.0;
+    const speedMul = (this.slowTimer > 0 ? 0.45 : 1.0) * (this.staggerTimer > 0 ? 0.4 : 1.0);
 
     // 空中進入飛行：二段按 Space 或空中按住 Space 滿 0.25 秒
     if (!this._isFlying && !this.grounded && this.controlsEnabled && !this.scriptedInput) {
@@ -201,14 +228,21 @@ export class PlayerController {
       this.airJumpHoldTimer = 0;
     }
 
-    if (this._isFlying) {
+    if (this.kbTimer > 0) {
+      this.stepKnockback(dt);
+    } else if (this._isFlying) {
       this.stepFlight(dt, ix, iy, holdJump, holdDescend, holdShift, cameraYaw, cameraLookDir, speedMul);
     } else {
       this.stepGround(dt, moving, wantDash, wantJump, speedMul);
     }
 
     // 執行 Rapier 角色控制器解算碰撞並寫入下一幀運動學位移
+    const kbWanted = this.kbTimer > 0 ? Math.hypot(this.velocity.x, this.velocity.z) : 0;
     this.solveMovement(dt, holdDescend);
+    // 擊退撞牆：被牆食咗大部分速度就即刻收掣，唔好逐步頂住牆
+    if (kbWanted > 0.5 && Math.hypot(this.velocity.x, this.velocity.z) < kbWanted * 0.3) {
+      this.kbTimer = 0;
+    }
 
     // 角色朝向：非腳本測試時嚴格朝向鏡頭水平方位（動作 MMO strafe 模式）
     if (this.scriptedInput && moving) {
@@ -326,6 +360,7 @@ export class PlayerController {
     // 地面衝刺（0.25 s 持續、0.8 s 冷卻）
     if (wantDash && !this.dashing && this.dashCooldownTimer <= 0) {
       this.dashing = true;
+      this.dashAge = 0;
       this.dashTimer = m.dashDuration;
       this.dashCooldownTimer = m.dashCooldown;
       if (moving) this.dashDir.copy(this.moveDir);
@@ -365,6 +400,24 @@ export class PlayerController {
 
     if (this.grounded) {
       this.stamina = Math.min(m.staminaMax, this.stamina + m.staminaRegen * dt);
+    }
+  }
+
+  /**
+   * 擊退步進：速度由 v0 線性減到 0（總位移 = v0·T／2），完全覆寫水平速度，
+   * 所以唔會好似舊版咁俾地面減速（52 m/s²）喺 0.1 秒內食晒。地面照計重力；飛行中垂直速度慢慢收返 0。
+   */
+  private stepKnockback(dt: number): void {
+    this.kbTimer = Math.max(0, this.kbTimer - dt);
+    const k = this.kbTimer / Math.max(0.01, this.kbDuration);
+    this.dashing = false;
+    this._isBoosting = false;
+    this.velocity.set(this.kbDir.x * this.kbSpeed * k, 0, this.kbDir.z * this.kbSpeed * k);
+    if (this._isFlying) {
+      this.verticalSpeed = moveTowards(this.verticalSpeed, 0, 18 * dt);
+    } else {
+      if (this.grounded && this.verticalSpeed < 0) this.verticalSpeed = -2;
+      this.verticalSpeed = Math.max(-this.tuning.maxFallSpeed, this.verticalSpeed - this.tuning.gravity * dt);
     }
   }
 
@@ -463,6 +516,45 @@ export class PlayerController {
     }
   }
 
+  /**
+   * T13b 受擊擊退：沿水平單位方向 (dirX, dirZ) 喺 durationSec 內滑行 distanceM 米；
+   * lift＞0 時輕微彈起（只限地面）；staggerSec 為之後減速、禁閃避／跳嘅硬直時間。
+   */
+  applyHurtKnockback(
+    dirX: number, dirZ: number, distanceM: number, durationSec: number, lift: number, staggerSec: number,
+  ): void {
+    const len = Math.hypot(dirX, dirZ);
+    if (len < 1e-4) return;
+    this.kbDir.set(dirX / len, 0, dirZ / len);
+    this.kbDuration = Math.max(0.08, durationSec);
+    this.kbTimer = this.kbDuration;
+    // 線性減速：位移 = v0 × T ／ 2 → v0 = 2D ／ T
+    this.kbSpeed = (2 * Math.max(0, distanceM)) / this.kbDuration;
+    this.dashing = false;
+    this.dashTimer = 0;
+    if (lift > 0 && !this._isFlying) {
+      this.verticalSpeed = Math.max(this.verticalSpeed, lift);
+      this.grounded = false;
+    }
+    this.staggerTimer = Math.max(this.staggerTimer, staggerSec);
+  }
+
+  /** 大落差落地硬直（秒）：期間唔收輸入，地面減速照計 */
+  applyLandingLag(sec: number): void {
+    this.landLagTimer = Math.max(this.landLagTimer, sec);
+  }
+
+  /** 除錯：下一個固定步強制觸發地面閃避（照計冷卻） */
+  debugForceDash(): void {
+    this.forceDashNext = true;
+  }
+
+  /** 今次閃避已經過秒數（未閃避時為 0） */
+  get dashElapsed(): number { return this.dashing ? this.dashAge : 0; }
+  get knockbackRemaining(): number { return this.kbTimer; }
+  get staggerRemaining(): number { return this.staggerTimer; }
+  get landingLagRemaining(): number { return this.landLagTimer; }
+
   applySlow(sec: number): void {
     this.slowTimer = Math.max(this.slowTimer, sec);
   }
@@ -492,6 +584,12 @@ export class PlayerController {
     this.justJumpedTimer = 0;
     this.stamina = this.tuning.staminaMax;
     this.slowTimer = 0;
+    this.kbTimer = 0;
+    this.kbSpeed = 0;
+    this.staggerTimer = 0;
+    this.landLagTimer = 0;
+    this.dashAge = 0;
+    this.forceDashNext = false;
     this.physics.snap(this.body);
   }
 

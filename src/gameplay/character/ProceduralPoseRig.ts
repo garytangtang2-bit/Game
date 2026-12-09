@@ -52,6 +52,9 @@ export class ProceduralPoseRig {
   private readonly hoverSpring: SpringVal = { value: 0, vel: 0 };
   private readonly landSpring: SpringVal = { value: 0, vel: 0 };
   private landImpulseTimer = 0;
+  /** T13b 受擊後仰／側閃彈簧（正值＝向後仰／向右側） */
+  private readonly hurtBackSpring: SpringVal = { value: 0, vel: 0 };
+  private readonly hurtSideSpring: SpringVal = { value: 0, vel: 0 };
 
   private castPhase: CastPhase | 'none' = 'none';
   private castKind: CastChargeKind = 'fire';
@@ -88,6 +91,15 @@ export class ProceduralPoseRig {
     this.landSpring.vel = Math.max(this.landSpring.vel, 5.2 * Math.min(1.3, strength));
   }
 
+  /**
+   * 受擊彈簧衝量：back＝本地向後被推分量、side＝本地向右被推分量（已歸一），strength 0..1.6。
+   * 上身順住受力方向彈開（胸口中招向後仰），彈簧阻尼約 0.3 秒收返。
+   */
+  triggerHurtRecoil(back: number, side: number, strength: number): void {
+    this.hurtBackSpring.vel += back * 9.5 * strength;
+    this.hurtSideSpring.vel += side * 8.0 * strength;
+  }
+
   get pitchRad(): number { return this.pitchSpring.value; }
   get bankRad(): number { return this.bankSpring.value; }
   get hipCushionY(): number { return -Math.max(0, this.landSpring.value) * 0.13; }
@@ -103,9 +115,11 @@ export class ProceduralPoseRig {
     const targetPitch = inp.isFlying
       ? Math.max(-maxPitch, Math.min(0.26, -speedRatio * (inp.isBoosting ? maxPitch : 0.44)))
       : 0;
+    // 地面（T13b）：急轉身／急變向時按側向加速度向內傾，最多約 6°，有重量感又唔會甩到跌
+    const groundLean = inp.grounded ? 0.105 : 0.05;
     const targetBank = inp.isFlying
       ? Math.max(-maxBank, Math.min(maxBank, -(inp.localRight * 0.032 + inp.localAccelX * 0.015)))
-      : 0;
+      : Math.max(-groundLean, Math.min(groundLean, -inp.localAccelX * 0.0028));
 
     stepSpring(this.pitchSpring, targetPitch, 48, 11.5, dt);
     stepSpring(this.bankSpring, targetBank, 52, 11.0, dt);
@@ -117,6 +131,8 @@ export class ProceduralPoseRig {
     this.landImpulseTimer = Math.max(0, this.landImpulseTimer - dt);
     const landTarget = this.landImpulseTimer > 0 ? 0.92 : 0;
     stepSpring(this.landSpring, landTarget, 78, 13.5, dt);
+    stepSpring(this.hurtBackSpring, 0, 120, 13, dt);
+    stepSpring(this.hurtSideSpring, 0, 120, 13, dt);
 
     // 3) 施法姿勢權重平滑
     const castTarget = this.castPhase === 'charge' ? 0.45 + this.castProgress * 0.55
@@ -139,12 +155,16 @@ export class ProceduralPoseRig {
     const heavyCast = this.castKind === 'ultimate' || this.castKind === 'earth' || this.castKind === 'lightning' ? 1.25 : 1.0;
 
     // 脊椎與胸腔：加速拉直、降落微前傾、蓄力微後仰蓄勢、釋放前壓
+    // 受擊：向後仰（rotation.x 負）＋側閃（rotation.z 負＝向右，同飛行側傾同一慣例）
+    const hurtBack = this.hurtBackSpring.value;
+    const hurtSide = this.hurtSideSpring.value;
     if (this.spine) {
-      this.spine.rotation.x += -boost * 0.14 + crouch * 0.16 + (rel * 0.24 - cast * 0.08) * heavyCast;
+      this.spine.rotation.x += -boost * 0.14 + crouch * 0.16 + (rel * 0.24 - cast * 0.08) * heavyCast - hurtBack * 0.45;
+      this.spine.rotation.z += -hurtSide * 0.3;
     }
     if (this.chest) {
-      this.chest.rotation.x += -boost * 0.12 + (rel * 0.18 - cast * 0.06) * heavyCast;
-      this.chest.rotation.z += this.bankSpring.value * 0.18;
+      this.chest.rotation.x += -boost * 0.12 + (rel * 0.18 - cast * 0.06) * heavyCast - hurtBack * 0.35;
+      this.chest.rotation.z += this.bankSpring.value * 0.18 - hurtSide * 0.25;
     }
 
     // 雙臂：加速時向後拉平；懸停輕微放鬆擺動；施法時右手舉杖、左手聚能展開、釋放前推
@@ -181,6 +201,8 @@ export class ProceduralPoseRig {
     this.hoverSpring.value = this.hoverSpring.vel = 0;
     this.landSpring.value = this.landSpring.vel = 0;
     this.landImpulseTimer = 0;
+    this.hurtBackSpring.value = this.hurtBackSpring.vel = 0;
+    this.hurtSideSpring.value = this.hurtSideSpring.vel = 0;
     this.castPhase = 'none';
     this.castWeight = 0;
     this.castReleaseFlash = 0;

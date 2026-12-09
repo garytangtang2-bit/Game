@@ -32,6 +32,13 @@ export class ThirdPersonCamera {
   private boostWeight = 0;
   private boostTargetWeight = 0;
   private readonly baseFov = data.fov;
+  /** T13b 地面閃避 FOV 微擴（+4°）權重 */
+  private dodgeWeight = 0;
+  private dodgeTargetWeight = 0;
+  /** T13b 受擊鏡頭後彈：0.06 秒向後彈出，再 ease 返原位（只會喺碰撞安全距離內後退） */
+  private kickAmp = 0;
+  private kickAge = 0;
+  private kickDur = 0.34;
   /** 過肩鏡頭參數（可於 ?debug 調參面板即時修改） */
   shoulderOffset = data.shoulderOffset;
   pivotHeight = data.pivotHeight;
@@ -82,6 +89,35 @@ export class ThirdPersonCamera {
     this.boostTargetWeight = active ? 1 : 0;
   }
 
+  /** 地面閃避時 FOV 微微拉闊（+4°），完咗平滑收返 */
+  setDodgeActive(active: boolean): void {
+    this.dodgeTargetWeight = active ? 1 : 0;
+  }
+
+  /** 受擊鏡頭後彈（米，上限 0.6）：取兩者較大值，唔會疊加到飛走 */
+  addBackKick(meters: number, durationSec = 0.34): void {
+    const amp = clamp(meters, 0, 0.6);
+    if (amp >= this.currentKick()) {
+      this.kickAmp = amp;
+      this.kickAge = 0;
+      this.kickDur = Math.max(0.12, durationSec);
+    }
+  }
+
+  /** 目前實際鏡頭距離（米，含碰撞拉近，唔含後彈） */
+  get currentDistanceM(): number {
+    return this.currentDistance;
+  }
+
+  /** 後彈包絡：頭 0.06 秒線性彈出，之後二次方 ease 返 0 */
+  private currentKick(): number {
+    if (this.kickAmp <= 0 || this.kickAge >= this.kickDur) return 0;
+    const rise = 0.06;
+    if (this.kickAge < rise) return this.kickAmp * (this.kickAge / rise);
+    const r = 1 - (this.kickAge - rise) / Math.max(0.01, this.kickDur - rise);
+    return this.kickAmp * r * r;
+  }
+
   /** 同步 camera.json 預設值至外部 tuning 物件（令 1.75 m 主角佔畫面約 27% 高度） */
   syncDefaultTuning(target: { shoulderOffset: number; pivotHeight: number; distance: number }): void {
     target.shoulderOffset = data.shoulderOffset;
@@ -104,6 +140,10 @@ export class ThirdPersonCamera {
     this.ultTargetWeight = 0;
     this.boostWeight = 0;
     this.boostTargetWeight = 0;
+    this.dodgeWeight = 0;
+    this.dodgeTargetWeight = 0;
+    this.kickAmp = 0;
+    this.kickAge = 0;
     if (this.camera.fov !== this.baseFov) {
       this.camera.fov = this.baseFov;
       this.camera.updateProjectionMatrix();
@@ -170,14 +210,24 @@ export class ThirdPersonCamera {
     // 拉近時絕不超過允許距離，防止穿牆或陷入地面
     this.currentDistance = Math.min(this.currentDistance, allowed);
 
+    // 受擊後彈：只用碰撞探測容許嘅剩餘距離，唔會彈入牆
+    this.kickAge += realDt;
+    let kick = this.currentKick();
+    if (kick > 0.002) {
+      const safe = this.probeSegment(this.shoulderPivot, this.dir, this.currentDistance + kick, data.minDistance);
+      kick = Math.max(0, safe - this.currentDistance);
+    }
+
     const cam = this.camera;
-    cam.position.copy(this.shoulderPivot).addScaledVector(this.dir, this.currentDistance);
+    cam.position.copy(this.shoulderPivot).addScaledVector(this.dir, this.currentDistance + kick);
     this.lookTarget.copy(this.shoulderPivot).addScaledVector(this.dir, -24);
     this.lookTarget.y += this.ultWeight * 2.1;
     cam.lookAt(this.lookTarget);
-    // 飛行加速 FOV 平滑擴闊 +8°（僅在數值變化時更新投影矩陣，零多餘開銷）
+    // 飛行加速 FOV 平滑擴闊 +8°、地面閃避 +4°（快出慢收；僅在數值變化時更新投影矩陣，零多餘開銷）
     this.boostWeight += (this.boostTargetWeight - this.boostWeight) * damp(7.5, realDt);
-    const targetFov = this.baseFov + this.boostWeight * 8.0;
+    const dodgeRate = this.dodgeTargetWeight > this.dodgeWeight ? 16 : 5;
+    this.dodgeWeight += (this.dodgeTargetWeight - this.dodgeWeight) * damp(dodgeRate, realDt);
+    const targetFov = this.baseFov + this.boostWeight * 8.0 + this.dodgeWeight * 4.0;
     if (Math.abs(cam.fov - targetFov) > 0.02) {
       cam.fov = targetFov;
       cam.updateProjectionMatrix();

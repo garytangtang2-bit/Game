@@ -83,6 +83,11 @@ export class MageAvatar {
   private glowSmooth = 0;
   private hoverSmooth = 0;
   private lastUpperOnlyMotion = false;
+  // ── T13b 手感：無敵幀閃爍、起跳／落地擠壓伸展彈簧 ──
+  private iframeBlink = false;
+  private blinkClock = 0;
+  private squash = 0;
+  private squashVel = 0;
   private readonly tmpHandL = new Vector3();
   private readonly tmpHandR = new Vector3();
   private readonly tmpStaffTip = new Vector3();
@@ -278,15 +283,60 @@ export class MageAvatar {
     return this.footIK.maxFootErrorM;
   }
 
-  /** 受擊回饋：播放 Hit_A／Hit_B 與 0.1 秒閃白 */
-  triggerHit(slowSec = 0): void {
+  /** 受擊回饋：播放 Hit_A／Hit_B 與閃白；重擊（T13b）鎖下肢動作較耐（0.5 秒）同閃白較長 */
+  triggerHit(slowSec = 0, heavy = false): void {
     if (this.dead) return;
-    this.hitFlash.triggerFlash(0.1);
+    this.hitFlash.triggerFlash(heavy ? 0.14 : 0.1);
     if (slowSec > 0) this.hitFlash.setSlowRemaining(slowSec);
-    this.hitTimer = 0.28;
+    this.hitTimer = heavy ? 0.5 : 0.28;
     this.hitToggle = !this.hitToggle;
     this.anim?.cancelCast();
-    this.anim?.play(this.hitToggle ? 'Hit_A' : 'Hit_B', CROSSFADE.fast, true);
+    this.anim?.play(heavy ? 'Hit_B' : this.hitToggle ? 'Hit_A' : 'Hit_B', CROSSFADE.fast, true);
+  }
+
+  /**
+   * T13b 受擊方向反應：按世界擊退方向 (dirX, dirZ) 換算成本地前後／左右，
+   * 上身順受力方向後仰或側閃（彈簧約 0.3 秒收返）；strength 輕擊約 0.6、重擊約 1.2。
+   */
+  triggerHurtRecoil(dirX: number, dirZ: number, yaw: number, strength: number): void {
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const rx = Math.cos(yaw);
+    const rz = -Math.sin(yaw);
+    const back = -(dirX * fx + dirZ * fz);
+    const side = dirX * rx + dirZ * rz;
+    this.poseRig.triggerHurtRecoil(back, side, strength);
+    // 重擊加少少全身擠壓，似俾人一拳打扁
+    this.addSquash(-0.05 * strength);
+  }
+
+  /** 無敵幀視覺：開啟時主角約 16 Hz 閃爍並帶淡金光暈（只切可見性同 emissive 數值，0 新 program） */
+  setIFrameBlink(active: boolean): void {
+    this.iframeBlink = active;
+  }
+
+  /**
+   * 擠壓伸展衝量（T13b）：正值＝向上拉長（起跳）、負值＝壓扁（落地／受擊）。
+   * 以模型腳底為原點縮放，腳唔會離地；彈簧過衝自然帶出「壓扁 → 彈返拉長」。
+   */
+  addSquash(impulse: number): void {
+    this.squashVel += impulse * 22;
+  }
+
+  /** 直接設定擠壓狀態（起跳：先壓扁再以初速彈成拉長） */
+  punchSquash(value: number, velocity: number): void {
+    this.squash = value;
+    this.squashVel = velocity;
+  }
+
+  /** 模型容器（殘影取樣用：骨骼姿勢同配件） */
+  get modelRoot(): Object3D {
+    return this.modelHolder;
+  }
+
+  /** 頂點著色器布料網格（殘影要跳過，因為佢嘅形狀喺 GPU 先算） */
+  get clothObject(): Object3D | null {
+    return this.cloth?.mesh ?? null;
   }
 
   /** 死亡演出：鎖定播放 Death_A */
@@ -323,6 +373,12 @@ export class MageAvatar {
     this.hoverSmooth = 0;
     this.modelHolder.position.set(0, 0, 0);
     this.modelHolder.rotation.set(0, 0, 0);
+    this.modelHolder.scale.set(1, 1, 1);
+    this.modelHolder.visible = true;
+    this.iframeBlink = false;
+    this.blinkClock = 0;
+    this.squash = 0;
+    this.squashVel = 0;
     this.castVfx.reset();
     this.cloth?.reset();
     this.footIK.reset();
@@ -378,6 +434,7 @@ export class MageAvatar {
     this.flightPitch = this.poseRig.pitchRad;
     this.flightBank = this.poseRig.bankRad;
     this.modelHolder.rotation.set(this.flightPitch, 0, this.flightBank);
+    this.updateSquashAndBlink(dt);
 
     // 3) 高度對齊與解析式兩骨 IK：套用骨盆高度＋降落緩衝下沉後把高腳抬上坡面／石階
     const baseY = flying
@@ -489,6 +546,31 @@ export class MageAvatar {
 
     this.wasGrounded = state.grounded;
     this.wasDashing = state.dashing;
+  }
+
+  /** 擠壓伸展彈簧（k=260、c=17，約 0.25 秒收返並帶一次過衝）同無敵幀閃爍 */
+  private updateSquashAndBlink(dt: number): void {
+    const step = Math.min(dt, 0.05);
+    this.squashVel += (-this.squash * 260 - this.squashVel * 17) * step;
+    this.squash = Math.max(-0.16, Math.min(0.12, this.squash + this.squashVel * step));
+    if (Math.abs(this.squash) < 1e-4 && Math.abs(this.squashVel) < 1e-3) {
+      this.squash = 0;
+      this.squashVel = 0;
+    }
+    // 體積大致守恆：高度 ×(1+s)、闊度 ×(1−s/2)
+    const sy = 1 + this.squash;
+    const sxz = 1 - this.squash * 0.5;
+    this.modelHolder.scale.set(sxz, sy, sxz);
+
+    if (this.iframeBlink && !this.dead) {
+      this.blinkClock += dt;
+      // 每 1/16 秒一格，三格入面隱一格 → 睇得出閃但主角唔會消失太耐
+      this.modelHolder.visible = Math.floor(this.blinkClock * 16) % 3 !== 2;
+      // 唔加光暈：實測就算強度 0.18–0.32 都會令成件紅袍洗成橙白色剪影，閃爍已經足夠表達無敵（Claude 驗收調整）
+    } else if (this.blinkClock !== 0 || !this.modelHolder.visible) {
+      this.blinkClock = 0;
+      this.modelHolder.visible = true;
+    }
   }
 
   dispose(): void {

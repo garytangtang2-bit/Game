@@ -14,6 +14,7 @@ import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
 import { IntroSequence } from './gameplay/camera/IntroCamera';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
+import { PlayerFeel, type PlayerFeelReport } from './gameplay/player/PlayerFeel';
 import { ULT_CAM_SHOTS, UltCinematicCamera } from './gameplay/camera/UltCinematicCamera';
 import {
   measureBossGlowRatio, runBossFirstUseTest, StoneGolemBoss,
@@ -230,7 +231,8 @@ export class Game {
   private frameMsAvg = 16.7;
   private frameMsPeak = 16.7;
   private frameWindow = 0;
-  private wasPlayerDashing = false;
+  /** T13b 主角手感（受擊擊退／無敵幀／閃避殘影／紅邊／落地塵） */
+  private readonly playerFeel: PlayerFeel;
   private skillDemoWatch: SkillDemoWatch | null = null;
   private lastFirstUsePrograms: FirstUseProgramsReport | null = null;
   private setpieceCamStop: SetpieceCameraStop | null = null;
@@ -337,6 +339,13 @@ export class Game {
     );
     // 黑邊插喺暫停選單之前（DOM 次序較前），暫停時選單仍然蓋喺黑邊上面
     this.cinematicBars = new CinematicBars(ui);
+    this.playerFeel = new PlayerFeel({
+      ui, scene: this.scene, player: this.player, avatar: this.avatar, camera: this.camera,
+      vfx: this.vfx, time: this.time,
+      getQuality: () => this.settings.quality,
+      canWorldSlow: () => !this.ultCinematic.active,
+      isHudHidden: () => this.ultCinematic.hidesHud,
+    });
     this.ultCinematic = new UltCinematicDirector({
       time: this.time,
       input: this.input,
@@ -410,6 +419,7 @@ export class Game {
     this.level.ground.prewarm(r, this.camera.camera, this.scene);
     this.level.setpieces.prewarm(r, this.camera.camera, this.scene);
     this.opponent.prewarm(r, this.camera.camera, this.scene);
+    this.playerFeel.prewarm(r, this.camera.camera);
 
     // 預熱 Boss 碎片池、塵土碎石火星池、投石巨岩與地形裂縫變形路徑（CraterEjecta＋DeformableTerrainMaterial＋Rapier 地形塊）
     const warmupPos = new Vector3(0, sampleIslandHeight(0, -14), -14);
@@ -477,6 +487,7 @@ export class Game {
     this.level.reset();
     this.vfx.reset();
     this.skills.reset();
+    this.playerFeel.reset();
     this.damageNumbers.clear();
     this.matchOverlay.hideAll();
     this.playerHp = this.playerMaxHp;
@@ -591,6 +602,7 @@ export class Game {
     this.helpOverlay.hideAll();
     this.speedLines.hide();
     this.matchOverlay.hideAll();
+    this.playerFeel.reset();
     this.damageNumbers.clear();
     this.input.setEnabled(false);
     this.input.exitPointerLock();
@@ -698,12 +710,15 @@ export class Game {
       // 大招前搖期間主角無敵（Boss 攻擊喺慢動作中照樣進行，但唔會扣血或者擊退）
       if (this.ultCinematic.blocksPlayerDamage) return;
       if (this.playerHp <= 0) return;
+      // T13b：受擊後 0.6 秒／閃避頭 0.25 秒無敵（閃避中被打中＝完美閃避演出）
+      if (this.playerFeel.absorbHit(ev)) return;
       this.playerHp = Math.max(0, this.playerHp - ev.amount);
       if (ev.kind !== 'ultimate') {
         this.ultCharge = Math.min(100, this.ultCharge + ev.amount * COMBAT_CONST.ultChargeTakenScale);
       }
       gameAudio.play('playerHurt', this.player.position, 1, this.playerHp === 0 ? 1 : 0);
-      this.player.applyKnockback(ev.knockback);
+      // T13b：按傷害擊退 1–4 m、重擊硬直、方向受擊動作、紅邊、鏡頭後彈、無敵幀
+      this.playerFeel.onHurt(ev, this.playerHp / this.playerMaxHp);
       if (ev.slowSec > 0) this.player.applySlow(ev.slowSec);
       this.damageNumbers.spawn(ev.hitPos, ev.amount, ev.kind, true);
       const hurtTrauma = ev.kind === 'ultimate' ? 0.48 : ev.kind === 'earth' ? 0.52
@@ -712,8 +727,6 @@ export class Game {
       if (this.playerHp === 0) {
         this.avatar.triggerDeath();
         this.beginMatchEnd(false);
-      } else {
-        this.avatar.triggerHit(ev.slowSec);
       }
     }
   }
@@ -886,6 +899,7 @@ export class Game {
       }
       this.input.consumeLook(this.look);
       this.frameHook?.(realDt);
+      this.playerFeel.update(realDt, gameDt, this.playerHp / this.playerMaxHp);
       this.camera.setBoostActive(this.player.isFlying && this.player.isBoosting);
       this.camera.update(realDt, this.look, this.avatar.root.position);
       // 大招（F 鍵，禁 Cmd／Ctrl 組合鍵已由 Input 攔截）：能量滿 100% 時進入 2.8 s 電影式前搖，再落於準星命中點
@@ -898,10 +912,6 @@ export class Game {
       this.skills.update(gameDt, realDt, this.time.elapsed, this.input, this.endDelayTimer < 0);
       // 必須喺第三人稱鏡頭同技能（準星取樣、釋放）之後：預設運鏡覆寫鏡頭位姿
       this.updateUltCinematic(realDt);
-      if (this.player.dashing && !this.wasPlayerDashing) {
-        this.vfx.spawn('presets/smoke-puff', { position: this.player.position, size: 0.48, color: '#cfc7be' });
-      }
-      this.wasPlayerDashing = this.player.dashing;
       this.updateSkillDemoWatch(realDt);
       this.damageNumbers.update(realDt, this.camera.camera);
       this.enemyMarker.update(
@@ -1124,6 +1134,42 @@ export class Game {
       opponent: this.opponent,
       playerAlive: this.playerHp > 0,
     }, stepsPerCase);
+  }
+
+  /**
+   * T13b 手感除錯（window.__game.debugPlayerFeel()）：無敵狀態／剩餘、最近受擊、閃避冷卻、擊退／硬直、
+   * 鏡頭距離同 FOV、紅邊不透明度、殘影數，另附目前 shader program 總數（驗 0 新 program 用）。
+   */
+  debugPlayerFeel(): PlayerFeelReport & { programs: number; playerHp: number } {
+    return {
+      ...this.playerFeel.report(),
+      programs: this.pipeline.renderer.info.programs?.length ?? 0,
+      playerHp: this.playerHp,
+    };
+  }
+
+  /**
+   * T13b 模擬 Boss 打中主角（window.__game.debugHurtPlayer(amount?)）：走正式 handleDamage 流程，
+   * 擊退方向＝由 Boss 推開；血量唔夠就先補滿，方便連續測試。
+   */
+  debugHurtPlayer(amount = 340): PlayerFeelReport & { programs: number; playerHp: number } {
+    this.ensureDebugPlaying(true);
+    if (this.playerHp <= amount) this.playerHp = this.playerMaxHp;
+    const pp = this.player.position;
+    const kb = new Vector3(pp.x - this.opponent.position.x, 0, pp.z - this.opponent.position.z);
+    if (kb.lengthSq() < 1e-4) kb.set(0, 0, 1);
+    kb.normalize().multiplyScalar(13).setY(8);
+    this.handleDamage({
+      targetId: 'player', attackerId: 'opponent', amount, kind: amount >= 150 ? 'earth' : 'ultimate',
+      hitPos: pp, knockback: kb, slowSec: 0,
+    });
+    return this.debugPlayerFeel();
+  }
+
+  /** T13b 除錯：下一個物理步強制地面閃避（之後 0.25 秒內 debugHurtPlayer 會觸發完美閃避） */
+  debugDodge(): void {
+    this.ensureDebugPlaying(true);
+    this.player.debugForceDash();
   }
 
   /** 確保除錯指令呼叫時處於可模擬狀態，且在無 Pointer Lock 時自動切入 debug-fallback */
