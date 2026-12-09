@@ -571,7 +571,8 @@ export class SkillManager {
       this.castCharge.setAnchors(this.player.position, this.tmpHandPos, ch.lockedTargetPos);
       this.castCharge.update(realDt);
       this.emitCastPhase(ch.kind, 'recover', rp);
-      if (ch.debugPreview && ch.kind === 'ultimate') {
+      // H4 之後：大招改火神劍，冇光柱負責收返浮空 → 收招階段一律將主角放返落地
+      if (ch.kind === 'ultimate') {
         this.avatar.setUltFloat(Math.max(0, 1.85 * (1 - rp)), false);
       }
       if (rp >= 1) this.activeCharge = null;
