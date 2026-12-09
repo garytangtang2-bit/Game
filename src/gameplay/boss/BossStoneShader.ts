@@ -169,12 +169,14 @@ const STONE_EMISSIVE_FRAG = /* glsl */ `
   float hitSurge = uHitFlash * 1.65 + uWeakPointFlash * 2.4;
 
   // 刻入凹槽符文自發光（受擊時沿凹槽與分叉瞬間閃亮）
-  float runeRaw = bossRuneRes.y * (0.85 + fistCharge + hitSurge) * wave * uRunePower * deathMask;
+  // V5（面試官評審：Boss 石頭質感平、冇發光裂紋）：符文基礎亮度提高，核心蓄力（光束）時全身符文一齊變亮，
+  // 玩家由 Boss 身體都睇得出佢準備出大招
+  float runeRaw = bossRuneRes.y * (1.15 + fistCharge + hitSurge + uCoreCharge * 1.4) * wave * uRunePower * deathMask;
   vec3 warmPeak = mix(vec3(1.0, 0.84, 0.48), vec3(1.0, 0.40, 0.20), uEnrageFactor);
   vec3 hitHot = uHitTint;
   vec3 runeCol = mix(uRuneColor, warmPeak, clamp(runeRaw * 0.25, 0.0, 0.42));
   runeCol = mix(runeCol, hitHot, clamp(hitSurge * 0.38, 0.0, 0.72));
-  vec3 runeLight = runeCol * (1.0 - exp(-runeRaw * 1.10)) * 1.18;
+  vec3 runeLight = runeCol * (1.0 - exp(-runeRaw * 1.10)) * 1.55;
 
   // 胸口石框被核心燒熱的橙色邊緣（隨核心呼吸與蓄力緩慢明滅）
   float scorchPulse = (0.78 + 0.22 * sin(uBossTime * 1.85)) * (1.0 + uCoreCharge * 0.85);
