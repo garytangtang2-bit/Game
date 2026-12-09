@@ -103,14 +103,14 @@ export type WorldHitCallback = (kind: 'basic' | 'skill', hitPos: Vector3, isBuil
 const FIRE_GOD_SWORD: SkyStrikeConfig = {
   element: 'fire', vfxId: 'standalone/fire-god-sword', vfxSize: 0.9, impactSec: 4.6,
   blastRadius: 9.0, centerDamage: 1000, edgeDamage: 280, breakRadius: 9.0, breakForce: 12.0,
-  skyHeight: 34, holdAfterImpact: 2.2,
+  skyHeight: 34,
 };
 /** 土：極大末日隕石（doomsday-meteor）。實測原速時間線：雲層裂開、4.5 s 巨型火隕石壓頂、約 5.3 s 撞地、之後火柱同熔岩裂地擴散 */
 const DOOMSDAY_METEOR: SkyStrikeConfig = {
   element: 'earth', vfxId: 'standalone/doomsday-meteor', vfxSize: 1.0, impactSec: 5.3,
   // 舊隕石傷害半徑 7 m，按 Gary「範圍大多 50% 以內」放大到 10.5 m
   blastRadius: 10.5, centerDamage: 1200, edgeDamage: 300, breakRadius: 10.5, breakForce: 13.0,
-  skyHeight: 42, holdAfterImpact: 2.4,
+  skyHeight: 42,
 };
 export class SkillManager {
   readonly group = new Group();

@@ -5,7 +5,6 @@ import { COMBAT_CONST, type FighterId, type SkillHazard } from '../gameplay/comb
 import type { VfxHandle } from '../vfx/types';
 import type { VfxManager } from '../vfx/VfxManager';
 import { LightningDragonVfx } from '../vfx/LightningDragonVfx';
-import { skillShowcase } from '../gameplay/SkillShowcaseCamera';
 import type { SkillCastContext, SkillEffect } from './types';
 
 const MAX_ACTIVE = 3;
@@ -89,8 +88,6 @@ export class LightningDragonSkill implements SkillEffect {
     // 雷電龍：由手掌升空盤旋，游到目標上空再俯衝（Gary 2026-12-09）
     const dragon = this.dragons.find((d) => !d.busy) ?? this.dragons[this.dragonCursor++ % this.dragons.length]!;
     dragon.launch(h, inst.impactPos, inst.flightDur);
-    // 玩家施放：鏡頭後退升高，睇晒成條龍游過去再停留 1.2 s 睇撞擊
-    if (ctx.casterId === 'player') skillShowcase.request(inst.impactPos, inst.flightDur, 10, 1.2);
     inst.vfx = null;
     // 雷矢飛行電流嗡嗡（長度對齊飛行時間）
     gameAudio.play('lightningCast', h, 1, inst.flightDur);

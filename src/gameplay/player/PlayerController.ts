@@ -22,6 +22,10 @@ const FLIGHT_ACCEL_SEC = 0.25;
 const FLIGHT_BRAKE_SEC = 0.35;
 const FLIGHT_HOLD_ENTER_SEC = 0.25;
 const FLIGHT_LAND_ALTITUDE = 0.6;
+/** 飛行時完全放手（冇移動、冇升降）嘅自動緩降速度 m/s：試玩者反映「飛起之後降唔落嚟」 */
+const FLIGHT_IDLE_SINK = 3.0;
+/** 貼地飛（離地 < FLIGHT_LAND_ALTITUDE）又冇撳上升超過呢個秒數，就自動著陸 */
+const FLIGHT_SKIM_LAND_SEC = 0.6;
 const FLIGHT_MAX_HEIGHT = 60.0;
 
 /** 匯出給動畫系統（T9a2）讀取的唯讀飛行狀態 */
@@ -92,6 +96,10 @@ export class PlayerController {
   private kbTimer = 0;
   private kbDuration = 0.25;
   private staggerTimer = 0;
+  /** 貼地飛累積秒數（見 FLIGHT_SKIM_LAND_SEC） */
+  private flightSkimTimer = 0;
+  /** 今格飛行有冇撳上升（solveMovement 判斷貼地著陸用） */
+  private flightHoldAscend = false;
   private landLagTimer = 0;
   /** 今次衝刺（閃避）已經過秒數 */
   private dashAge = 0;
@@ -284,6 +292,7 @@ export class PlayerController {
     this._isFlying = false;
     this._isBoosting = false;
     this.flightAge = 0;
+    this.flightSkimTimer = 0;
     this.airJumpHoldTimer = 0;
     for (const fn of this.flightExitListeners) fn();
   }
@@ -319,8 +328,10 @@ export class PlayerController {
     if (inLen > 1) this.tmpFlyInput.divideScalar(inLen);
 
     const tx = this.tmpFlyInput.x * maxSpeed;
-    const ty = this.tmpFlyInput.y * maxSpeed;
+    // 完全放手就慢慢降落，唔使識得撳 C 都落得返地
+    const ty = inLen < 1e-3 ? -FLIGHT_IDLE_SINK : this.tmpFlyInput.y * maxSpeed;
     const tz = this.tmpFlyInput.z * maxSpeed;
+    this.flightHoldAscend = holdAscend;
 
     // 慣性控制：加速 0.25 秒到達目標速、煞停 0.35 秒歸零
     const dvx = tx - this.velocity.x;
@@ -456,7 +467,11 @@ export class PlayerController {
       }
       this._altitude = this.sampleAltitudeAt(nx, ny, nz);
       const descending = this.verticalSpeed < -0.15 || holdDescend || nowGrounded;
-      if (this.flightAge > 0.2 && descending && this._altitude < FLIGHT_LAND_ALTITUDE) {
+      // 貼地飛：以前要「向下」先當著陸，貼住地向前飛就會一直留喺飛行姿勢（對腳吊住唔郁、身體前傾亂擰）
+      if (this._altitude < FLIGHT_LAND_ALTITUDE && !this.flightHoldAscend) this.flightSkimTimer += dt;
+      else this.flightSkimTimer = 0;
+      const skimLand = this.flightSkimTimer >= FLIGHT_SKIM_LAND_SEC;
+      if (this.flightAge > 0.2 && (descending || skimLand) && this._altitude < FLIGHT_LAND_ALTITUDE) {
         this.exitFlight();
         this.grounded = nowGrounded;
       } else {

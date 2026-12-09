@@ -2,7 +2,6 @@ import { Group, Vector3 } from 'three';
 import { sampleIslandHeight } from '../arena/islandGeo';
 import { gameAudio } from '../audio';
 import { COMBAT_CONST, type SkillHazard } from '../gameplay/combat/types';
-import { skillShowcase } from '../gameplay/SkillShowcaseCamera';
 import type { VfxManager } from '../vfx/VfxManager';
 import type { PlayerVfxId } from '../vfx/types';
 import type { ElementId, SkillCastContext, SkillEffect } from './types';
@@ -26,8 +25,6 @@ export interface SkyStrikeConfig {
   readonly breakForce: number;
   /** 展示鏡頭：特效喺落點上空幾高開始出現（雲層／劍身），鏡頭由呢個高度跟住落 */
   readonly skyHeight: number;
-  /** 撞地後鏡頭留喺爆炸畫面幾耐先交返玩家 */
-  readonly holdAfterImpact: number;
 }
 
 interface StrikeInstance {
@@ -78,9 +75,6 @@ export class SkyStrikeSkill implements SkillEffect {
     });
     this.tmpSky.copy(inst.targetPos).setY(inst.targetPos.y + this.cfg.skyHeight * 0.5);
     gameAudio.play('meteorFall', this.tmpSky, 1, this.cfg.impactSec);
-    if (ctx.casterId !== 'opponent') {
-      skillShowcase.request(inst.targetPos, this.cfg.impactSec, this.cfg.skyHeight, this.cfg.holdAfterImpact);
-    }
   }
 
   update(dt: number): void {
