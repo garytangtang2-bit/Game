@@ -6,6 +6,7 @@ import {
 import type { QualityLevel } from '../render/Quality';
 import type { VfxHandle, VfxId, VfxOptions, VfxPhase, VfxSpawnParams } from './types';
 import { VFX_IDS, VFX_LIBRARY, type VfxRegistryEntry } from './VfxLibrary';
+import { VfxSceneGrade } from './VfxSceneGrade';
 
 /** 代理燈專用隔離圖層：主鏡頭與陰影鏡頭不啟用此層，three.js 收集燈光時會跳過，但 matrixWorld 照常更新 */
 const PROXY_LIGHT_LAYER = 31;
@@ -100,6 +101,8 @@ class VfxTicket implements VfxHandle {
  */
 export class VfxManager {
   readonly group = new Group();
+  /** 技能特效統一場景光與遠景霧調色修補器（全部材質共用同一組 uniform 引用） */
+  readonly sceneGrade = new VfxSceneGrade();
   /** 固定特效點光源池容器（永遠 visible = true，確保場景可見 PointLight 數全程固定） */
   private readonly lightPoolGroup = new Group();
   private readonly lightPool: PointLight[] = [];
@@ -179,6 +182,8 @@ export class VfxManager {
       if (inner.seek) inner.seek(params.startTime);
       else inner.update(params.startTime / Math.max(0.25, params.speed ?? meta.defaultOptions.speed ?? 1));
     }
+    // 部分特效（例如 meteor-strike）reset() 會重新建立材質：重播後要再修補一次，否則遊戲入面見到嘅係未調色版本（A6）
+    this.sceneGrade.gradeObjectTree(inner.group);
 
     g.visible = true;
     if (g.parent !== this.group) this.group.add(g);
@@ -212,6 +217,8 @@ export class VfxManager {
       if (camera && inner.setCamera) inner.setCamera(camera);
       else if (camPos && inner.setCameraPosition) inner.setCameraPosition(camPos);
       inner.update(t.realTime ? realDt : dt);
+      // 延遲建構嘅新材質（第一次 showFrame() 先建立）喺渲染前補修補；已修補材質由 WeakSet 直接跳過
+      this.sceneGrade.gradeObjectTree(inner.group);
       // 捕捉延遲建構（例如 hellfire-pillar 首次 showFrame()）加入的新燈光，立即隔離至 layer 31
       this.harvestProxyLights(inner);
       if (inner.finished) this.releaseAt(i);
@@ -372,6 +379,8 @@ export class VfxManager {
       o.castShadow = false;
     });
     this.harvestProxyLights(handle);
+    // 喺編譯與預熱前一次性修補所有 ShaderMaterial（光向量／暖色光／描邊深紫／暗部提起／FogExp2 霧）
+    this.sceneGrade.gradeObjectTree(handle.group);
     this.group.add(handle.group);
     return handle;
   }
@@ -548,6 +557,7 @@ export class VfxManager {
         else if (handle.setCameraPosition) handle.setCameraPosition(camPos);
         // 每次推進後重掃子樹，捕捉延遲建構（hellfire-pillar／dark-pillar-burst／colorful-big-explosion 等）的新網格與燈光
         this.harvestProxyLights(handle);
+        this.sceneGrade.gradeObjectTree(handle.group);
         disableCulling();
         handle.group.updateWorldMatrix(true, true);
         renderer.compile(handle.group, camera, scene);
@@ -590,6 +600,7 @@ export class VfxManager {
         }
       });
       this.harvestProxyLights(handle);
+      this.sceneGrade.gradeObjectTree(handle.group);
       disableCulling();
       handle.group.updateWorldMatrix(true, true);
       renderer.compile(handle.group, camera, scene);

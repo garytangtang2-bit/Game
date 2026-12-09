@@ -420,6 +420,7 @@ export class Game {
       dashing: false,
       hovering: false,
     });
+    this.syncVfxSceneGrade();
     this.skills.prepareWarmup(this.camera.camera);
     this.pipeline.setImpactFrameSubjects([this.avatar.root, this.opponent.root]);
     // 只等場景、角色、Boss 嘅 shader 就出標題畫面；技能／Boss 特效改喺標題畫面背景預熱（warmupDeferred）。
@@ -1058,6 +1059,7 @@ export class Game {
     this.vfx.update(simulating ? gameDt : realDt, realDt, this.camera.camera);
     this.level.update(simulating ? gameDt : realDt, this.time.elapsed, this.camera.camera, this.player.position, this.opponent.position);
     this.atmosphere.update();
+    this.syncVfxSceneGrade();
     gameAudio.update(realDt, this.camera.camera, this.player, this.state === 'playing' && this.opponent.alive && this.playerHp > 0);
     this.updateScreenFlash(realDt);
     if (this.physicsDebug) this.physics.updateDebug();
@@ -1245,6 +1247,7 @@ export class Game {
         this.atmosphere.applyLightAndFog(this.tuning.light, this.tuning.fog);
         this.pipeline.setSunDirection(this.atmosphere.sunDiscDirection);
         this.level.applyTuning(this.tuning, this.atmosphere.sunDiscDirection);
+        this.syncVfxSceneGrade();
       },
       onBloomChange: () => this.pipeline.applyBloomTuning(this.tuning.bloom),
       onPostChange: () => this.pipeline.applyPostTuning(this.tuning.post),
@@ -2394,6 +2397,27 @@ export class Game {
   debugCastPoses(): CastPosesDebugReport {
     this.ensureDebugPlaying(true);
     return runDebugCastPoses(this.avatar, (kind, out) => this.skills.getCastOriginForKind(kind, out));
+  }
+
+  /** 同步場景太陽方向、夕陽暖色、環境底色與霧參數至技能特效共用 uniform（零重新編譯） */
+  private syncVfxSceneGrade(): void {
+    this.vfx.sceneGrade.sync(
+      this.scene,
+      this.camera.camera,
+      this.atmosphere.keyLightDirection,
+      this.atmosphere.sunLight.color,
+      this.atmosphere.hemiLight.groundColor,
+    );
+  }
+
+  /**
+   * 除錯開關技能特效場景調色（僅於 ?debug 模式生效，透過 uniform 強度 0/1 即時切換、零重新編譯）：
+   * window.__game.debugVfxGrade(on)
+   */
+  debugVfxGrade(on: boolean): boolean {
+    if (!this.debugMode) return false;
+    this.vfx.sceneGrade.setEnabled(Boolean(on));
+    return this.vfx.sceneGrade.isEnabled();
   }
 
   /** 巨型石魔像 Boss 別名（與 opponent 指向同一實例，方便 T9c2 與外部檢視） */
