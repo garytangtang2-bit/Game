@@ -37,6 +37,13 @@ export class TitleScreen {
     this.status.textContent = `${label}　${Math.round(p * 100)}%`;
   }
 
+  /** 標題畫面已顯示、特效仍喺背景預熱：掣暫時唔俾撳，顯示準備進度 */
+  setPreparing(p: number): void {
+    this.btn.disabled = true;
+    this.btn.textContent = `準備法術中 ${Math.round(p * 100)}%`;
+    this.status.textContent = '建議外接滑鼠，觸控板亦可遊玩';
+  }
+
   setReady(): void {
     this.btn.disabled = false;
     this.btn.textContent = '開始遊戲';

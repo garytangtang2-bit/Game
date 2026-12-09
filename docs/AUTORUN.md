@@ -5,7 +5,7 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 
 ## 心跳（防止兩個 runner 同時做）
 <!-- 每做完一個工作單位（約 15–30 分鐘）就更新呢兩行。另一個 runner 見到 75 分鐘內有更新，就唔好郁，直接結束 -->
-- 最後心跳：2026-12-09 18:15 HKT
+- 最後心跳：2026-12-09 19:20 HKT
 - 由邊個做緊：主 session（/loop）
 
 ## 續做方法（每次醒返都照做）
@@ -21,8 +21,8 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 ## 任務隊列（按次序）
 | # | 任務 | 誰做 | 狀態 |
 |---|---|---|---|
-| A1 | 載入時間 38 秒 → 目標 < 12 秒（查 shader 預熱、素材載入、Rapier 初始化，加載入進度條） | Claude | 待做 |
-| A2 | 第一次放大招 4 個陰影深度 shader 即場編譯（33 ms），加入預熱 | Claude | 待做 |
+| A1 | 載入時間 38 秒 → 目標 < 12 秒（查 shader 預熱、素材載入、Rapier 初始化，加載入進度條） | Claude | ✅ 見進度記錄（冇 cache 標題 14.5 秒、有 cache 6.2 秒；未達 12 秒，原因同後續寫咗喺記錄） |
+| A2 | 第一次放大招 4 個陰影深度 shader 即場編譯（33 ms），加入預熱 | Claude | ✅ 同 A1 一齊（第一次大招 0 個新 program） |
 | A3 | T13a 餘下：五系元素專屬命中特效、傷害數字加強（暴擊、元素色、彈出動畫） | Claude（手感） | 待做 |
 | A4 | Boss 三階段（66%／33% 轉階段過場、咆哮、加速或新招）；最後一擊慢動作＋鏡頭環繞＋崩塌石雨；勝利評級 S/A/B＋戰績；死亡畫面＋「再來一局」完全重置實測 | Claude（節奏）＋agy（崩塌特效） | 待做 |
 | A5 | 土系技能打中 Boss 時大塊黑／橙平面碎片，逐格檢查修靚 | Claude | 待做 |
@@ -31,7 +31,7 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 | B3 | 重擊倒地再起身（程序姿勢）；出手幀杖頂閃光 | Claude（手感） | 待做 |
 | B4 | 標題畫面按鈕 hover 動畫、設定頁；暫停選單（繼續、設定、按鍵表、返回標題） | agy medium | 待做 |
 | C1 | 西南塔穿模 0.51 m；`debugClipTest` 腳底誤差 0.35 m 逐個位查 | Claude | 待做 |
-| C2 | 打窿效能 7.6 ms → 4 ms | Claude | 待做 |
+| C2 | 打窿效能 7.6 ms → 4 ms；大招釋放瞬間（約 2.8 秒）一格 45–50 ms | Claude | 待做 |
 | D1 | 新手引導（開場 20 秒：移動 → 普攻 → 技能 → 閃避 → 大招，做到就消失） | agy medium | 待做 |
 | D2 | 鎖定 Boss 部位（Tab／右鍵長按，鏡頭輔助跟隨，**唔係自動吸附**） | Claude | 待做 |
 | D3 | 連擊計數同元素連攜（冰後接雷、火加風變火龍捲） | Claude | 待做 |
@@ -53,8 +53,9 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 ## 驗收程序（備忘）
 - 試做版：`E:/CV/展示/Game-stage`（port 4175）：`rm -rf "$S/src"; cp -r src "$S/src"; cd "$S" && npx vite build`。
 - 試玩版：`E:/CV/展示/Game-play`（port 4173）：`rm -rf "$P/src"; git archive HEAD | tar -x -C "$P"; cd "$P" && npx vite build`。
-- 瀏覽器：`http://localhost:4175/?debug&q=medium` → 等約 38 秒 → 撳開始 (400,457) → `window.__game`；`g.opponent.aiEnabled=false`；量待機要等 ≥ 2.8 秒。
+- 瀏覽器：`http://localhost:4175/?debug&q=medium` → 輪詢 `window.__game.warmupDone === true`（有 cache 約 7 秒）→ 撳開始 (400,457)；模擬第一次開網頁加 `&coldcache` → `window.__game`；`g.opponent.aiEnabled=false`；量待機要等 ≥ 2.8 秒。
 - 截圖存 `assets-src/dev/screens/<日期>_<任務>/`。
 
 ## 進度記錄
 - 2026-12-09 18:15：建立呢個檔；主 session 開 /loop 自動續做，另設每小時後備排程。5 小時額度用咗 36%、每週 49%。下一步：A1。
+- 2026-12-09 19:20：A1＋A2 完成。原因：(1) 特效預熱邊 compile 邊 render，每個 shader 都同步等；(2) 預熱同收尾 compile 喺「畫面」目標做，但遊戲經後處理畫落 render target，一半 shader（約 470 個）係用唔着嘅版本；(3) dark-lightning／meteor-strike 自帶預熱硬性用畫面目標。改法：全部 compile 改喺 HalfFloat render target；特效預熱分兩階段（全部只 compile → 等驅動平行編譯完 → 逐個 render）；技能／Boss 特效預熱搬去標題畫面背景做，開始掣顯示「準備法術中 xx%」。實測（`?coldcache` 模擬第一次開）：標題 46 → 14.5 秒、可開始 18.8 秒；有 cache 標題 6.2 秒、可開始 7.2 秒；program 993 → 519；冇 cache 下 5 系技能、大招、Boss 4 招第一次出手全部 0 個新 program（Boss 最慢一格 16.9 ms）。未達 12 秒原因：剩低係驅動編譯場景 shader（約 6.5 秒）同 ANGLE 第一次繪製（約 5 秒），再減要合併特效庫 shader，留待之後。建議 Gary demo 前喺現場電腦開一次（之後 6 秒）。下一步：A3。

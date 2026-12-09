@@ -1,6 +1,6 @@
 import { Vector3, type Camera, type Scene, type WebGLRenderer } from 'three';
 import type { VfxHandle, VfxId } from './types';
-import type { VfxManager } from './VfxManager';
+import type { PrewarmBatch, VfxManager } from './VfxManager';
 
 /** 全部 Boss 專用特效 ID（預警＋攻擊＋狂暴＋登場＋死亡） */
 export const BOSS_VFX_IDS: readonly VfxId[] = [
@@ -80,6 +80,11 @@ export class BossVfx {
    * 載入期深度預熱全部 Boss 特效（預警圈＋4 招攻擊＋狂暴＋登場＋死亡）：
    * 透過 VfxManager.prewarmIds 於多階段時間點＋全子網格強制可見下完成著色器編譯與 GPU PSO 連結。
    */
+  /** Boss 特效預熱批次（交俾 VfxManager.prewarmBatches 同玩家特效一齊平行編譯） */
+  get prewarmBatch(): PrewarmBatch {
+    return { ids: BOSS_VFX_IDS, overrideTimes: BOSS_PREWARM_SAMPLES };
+  }
+
   async prewarm(renderer: WebGLRenderer, camera: Camera, scene: Scene): Promise<void> {
     await this.vfx.prewarmIds(BOSS_VFX_IDS, renderer, camera, scene, BOSS_PREWARM_SAMPLES);
   }

@@ -243,14 +243,60 @@ export class VfxManager {
     scene: Scene,
     overrideTimes?: Partial<Record<VfxId, readonly number[]>>,
   ): Promise<void> {
+    await this.prewarmBatches([{ ids, overrideTimes }], renderer, camera, scene);
+  }
+
+  /**
+   * 多批特效一齊預熱（例如玩家特效＋Boss 特效各自唔同取樣時間）：
+   * 全部批次先做階段一（只 compile），等一次驅動平行編譯完，再逐個做階段二渲染。
+   * 每個特效之間讓出一格，令背景預熱期間標題畫面繼續流暢郁動
+   */
+  async prewarmBatches(
+    batches: readonly PrewarmBatch[],
+    renderer: WebGLRenderer,
+    camera: Camera,
+    scene: Scene,
+  ): Promise<void> {
     const scratch = new WebGLRenderTarget(16, 16, { type: HalfFloatType });
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
     const prevXr = renderer.xr.enabled;
     const prevShadowAuto = renderer.shadowMap.autoUpdate;
 
+    const timings: [string, number, number][] = [];
     try {
-      for (const id of ids) {
+      // 階段一：全部特效逐個時間點推進、只 compile 唔 render。compile 唔會等驅動，
+      // 所以幾百個 shader 會一齊平行編譯（KHR_parallel_shader_compile）；之前邊 compile 邊 render，
+      // 每次 render 都要等嗰個 shader 連結完，冇 cache 時開場要 20–30 秒
+      for (const { ids, overrideTimes } of batches) for (const id of ids) {
+        const meta = VFX_LIBRARY[id];
+        const pool = this.pools.get(id)!;
+        if (pool.length === 0) pool.push(this.createFreshHandle(meta));
+        const handle = pool[pool.length - 1]!;
+        const g = handle.group;
+        camera.getWorldDirection(this.tmpDir);
+        g.position.setFromMatrixPosition(camera.matrixWorld).addScaledVector(this.tmpDir, 8);
+        g.quaternion.identity();
+        g.visible = true;
+        try {
+          handle.reset();
+          handle.setOptions(this.buildOptions(meta, { position: g.position }));
+          this.harvestProxyLights(handle);
+          const times = overrideTimes?.[id] ?? meta.prewarmTimes;
+          this.prewarmWithScratchTarget(renderer, camera, scene, scratch, handle, meta, times, true);
+        } catch (err) {
+          console.warn(`[VfxManager] 平行編譯 ${id} 失敗，稍後逐個預熱時會補編譯`, err);
+        }
+        handle.reset();
+        g.visible = false;
+      }
+      await waitAllProgramsReady(renderer);
+
+      // 階段二：逐個特效真正渲染一次（shader 已經編譯好），完成 PSO 連結同緩衝上傳
+      for (const { ids, overrideTimes } of batches) for (const id of ids) {
+        await yieldFrame();
+        const tStart = performance.now();
+        const progBefore = renderer.info.programs?.length ?? 0;
         const meta = VFX_LIBRARY[id];
         const pool = this.pools.get(id)!;
         const handle = pool.pop() ?? this.createFreshHandle(meta);
@@ -264,11 +310,10 @@ export class VfxManager {
           handle.reset();
           handle.setOptions(this.buildOptions(meta, { position: g.position }));
           this.harvestProxyLights(handle);
-          if (meta.useOwnPrewarm && handle.prewarm) {
-            renderer.setRenderTarget(null);
-            await handle.prewarm(renderer, camera, scene);
-            this.harvestProxyLights(handle);
-          }
+          // 唔再呼叫特效自帶 prewarm()：佢哋規定喺「畫面」（render target = null）下 compile，
+          // 但遊戲永遠經 EffectComposer 畫落 HalfFloat render target，畫面版本 shader 完全用唔着
+          // （dark-lightning 一個就多編譯 437 個 program、冇 cache 時 10.5 秒）。
+          // 暫存目標喺 prewarmTimes 多個時間點渲染已經覆蓋實際用到嘅版本
           const times = overrideTimes?.[id] ?? meta.prewarmTimes;
           this.prewarmWithScratchTarget(renderer, camera, scene, scratch, handle, meta, times);
         } catch (err) {
@@ -277,6 +322,12 @@ export class VfxManager {
         handle.reset();
         g.visible = false;
         pool.push(handle);
+        timings.push([id, Math.round(performance.now() - tStart), (renderer.info.programs?.length ?? 0) - progBefore]);
+      }
+      if (new URLSearchParams(location.search).has('debug')) {
+        // 除錯：列出最慢嘅預熱特效（毫秒、新增 program 數），用嚟追開場時間
+        const slow = [...timings].sort((a, b) => b[1] - a[1]).slice(0, 15);
+        console.info('[VfxPrewarmTiming]', JSON.stringify(slow));
       }
     } finally {
       renderer.setRenderTarget(prevTarget);
@@ -470,6 +521,7 @@ export class VfxManager {
     handle: VfxHandle,
     meta: VfxRegistryEntry,
     times: readonly number[],
+    compileOnly = false,
   ): void {
     const culledSet = new Set<Object3D>();
     const disableCulling = (): void => {
@@ -499,7 +551,7 @@ export class VfxManager {
         disableCulling();
         handle.group.updateWorldMatrix(true, true);
         renderer.compile(handle.group, camera, scene);
-        renderer.render(scene, camera);
+        if (!compileOnly) renderer.render(scene, camera);
       }
 
       // 額外強制全子網格、材質、InstancedBufferGeometry 與 drawRange 可見一次：
@@ -541,7 +593,7 @@ export class VfxManager {
       disableCulling();
       handle.group.updateWorldMatrix(true, true);
       renderer.compile(handle.group, camera, scene);
-      renderer.render(scene, camera);
+      if (!compileOnly) renderer.render(scene, camera);
       for (const [geo, start, count] of savedDrawRanges) geo.setDrawRange(start, count);
       for (const [geo, count] of savedInstGeoCounts) geo.instanceCount = count;
       for (const [m, vis] of savedMatVis) m.visible = vis;
@@ -673,4 +725,35 @@ function isVisibleWithin(obj: Object3D, stopRoot: Object3D): boolean {
 function setQuatFromUp(out: Quaternion, normal: Vector3): void {
   if (normal.y < -0.999) out.setFromAxisAngle(AXIS_X, Math.PI);
   else out.setFromUnitVectors(UP, normal);
+}
+
+/** 一批要預熱嘅特效，overrideTimes 可以覆蓋各特效嘅取樣時間 */
+export interface PrewarmBatch {
+  readonly ids: readonly VfxId[];
+  readonly overrideTimes?: Partial<Record<VfxId, readonly number[]>> | undefined;
+}
+
+/** 讓出一格俾 requestAnimationFrame（背景預熱時保持畫面流暢） */
+function yieldFrame(): Promise<void> {
+  return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+/** three.js WebGLProgram 執行期提供嘅 isReady()（@types/three 未宣告） */
+interface ReadyCheckProgram {
+  isReady?: () => boolean;
+}
+
+/**
+ * 等 renderer 入面全部 shader program 編譯完（用 KHR_parallel_shader_compile 非阻塞查詢），
+ * 每 10 ms 查一次，最多等 30 秒；冇擴充功能時 isReady() 會直接當完成
+ */
+export async function waitAllProgramsReady(renderer: WebGLRenderer, timeoutMs = 30000): Promise<void> {
+  const start = performance.now();
+  for (;;) {
+    const programs = (renderer.info.programs ?? []) as unknown as readonly ReadyCheckProgram[];
+    let pending = 0;
+    for (const p of programs) if (p.isReady && !p.isReady()) pending++;
+    if (pending === 0 || performance.now() - start > timeoutMs) return;
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 10));
+  }
 }

@@ -1,4 +1,5 @@
-import { InstancedMesh, Matrix4, Scene, Vector3 } from 'three';
+import { bootMark, bootReport } from './core/BootTiming';
+import { HalfFloatType, InstancedMesh, Matrix4, Scene, Vector3, WebGLRenderTarget } from 'three';
 import { ArenaLevel } from './arena/ArenaLevel';
 import {
   collectBuildingSurfaceReport, type BuildingSurfaceDebugReport,
@@ -384,6 +385,7 @@ export class Game {
       this.opponent.load(this.pipeline.renderer),
     ]);
     disposeLoaders();
+    bootMark('載入主角同 Boss 模型');
     this.atmosphere.initProceduralSky(this.tuning.light, this.tuning.fog);
     this.level.applyTuning(this.tuning, this.atmosphere.sunDiscDirection);
     this.atmosphere.registerScene(this.scene);
@@ -392,6 +394,7 @@ export class Game {
     // 於全部預熱前鎖定固定燈池基準（包含 Atmosphere 主光＋半球光、CastCharge 點光源與 VfxManager 固定燈池）
     this.lightMonitor.record(this.scene, this.camera.camera, 0);
 
+    bootMark('天空、品質設定');
     progress(0.75, '編譯著色器與預熱技能物件池');
     await nextFrame();
     this.physics.step();
@@ -413,19 +416,31 @@ export class Game {
     });
     this.skills.prepareWarmup(this.camera.camera);
     this.pipeline.setImpactFrameSubjects([this.avatar.root, this.opponent.root]);
-    await this.vfx.prewarm(this.pipeline.renderer, this.camera.camera, this.scene);
-    await this.bossVfx.prewarm(this.pipeline.renderer, this.camera.camera, this.scene);
-    this.skills.prewarmCharge(this.pipeline.renderer, this.camera.camera, this.scene);
-    this.ultChargeShow.prewarm(this.pipeline.renderer, this.camera.camera, this.scene);
-    this.pipeline.prewarmImpactFrame();
+    // 只等場景、角色、Boss 嘅 shader 就出標題畫面；技能／Boss 特效改喺標題畫面背景預熱（warmupDeferred）。
+    // 注意：正式畫面經後處理畫落 HalfFloat render target，shader 版本（線性色彩、冇 tone mapping）同直接畫去畫面唔同，
+    // 所以要喺同類 render target 下 compile，否則之後每次渲染都要逐個同步補編譯（冇 cache 時成個場景 16 秒）
+    {
+      const r0 = this.pipeline.renderer;
+      const warmRT = new WebGLRenderTarget(16, 16, { type: HalfFloatType });
+      const prevRT = r0.getRenderTarget();
+      r0.setRenderTarget(warmRT);
+      const pending = r0.compileAsync(this.scene, this.camera.camera);
+      r0.setRenderTarget(prevRT);
+      await pending;
+      warmRT.dispose();
+    }
+    bootMark('平行編譯場景 shader');
 
     // 預熱建築破壞系統（全部 archParts / fractureShards / 煙塵裂紋與陰影 depth program）與 Boss 材質／核心／粒子池
     const r = this.pipeline.renderer;
     this.level.destruction.prewarm(r, this.camera.camera, this.scene);
+    bootMark('預熱：建築破壞');
     this.level.ground.prewarm(r, this.camera.camera, this.scene);
     this.level.setpieces.prewarm(r, this.camera.camera, this.scene);
+    bootMark('預熱：地面、場景佈景');
     this.opponent.prewarm(r, this.camera.camera, this.scene);
     this.playerFeel.prewarm(r, this.camera.camera);
+    bootMark('預熱：Boss、手感');
 
     // 預熱 Boss 碎片池、塵土碎石火星池、投石巨岩與地形裂縫變形路徑（CraterEjecta＋DeformableTerrainMaterial＋Rapier 地形塊）
     const warmupPos = new Vector3(0, sampleIslandHeight(0, -14), -14);
@@ -436,9 +451,28 @@ export class Game {
     this.level.terrain.update(0.016, 0.016, this.camera.camera);
 
     r.shadowMap.needsUpdate = true;
-    r.compile(this.scene, this.camera.camera);
+    {
+      // 同上：喺 render target 下 compile，唔好編譯用唔着嘅畫面版本
+      const warmRT = new WebGLRenderTarget(16, 16, { type: HalfFloatType });
+      const prevRT = r.getRenderTarget();
+      r.setRenderTarget(warmRT);
+      r.compile(this.scene, this.camera.camera);
+      r.setRenderTarget(prevRT);
+      warmRT.dispose();
+    }
+    bootMark('全場景 compile');
     // 實際跑過一次完整後處理與陰影管線，強制驅動完成 PSO 連結與 InstancedMesh/Points 緩衝上傳，消除首次施法卡頓
+    const progBeforeFirst = r.info.programs?.length ?? 0;
     this.pipeline.render(0);
+    bootMark('第一次完整渲染');
+    if (this.debugMode) {
+      // 除錯：列出第一次完整渲染先新增嘅 program（應該係陰影深度、後處理），用嚟追開場時間
+      const progs = (r.info.programs ?? []) as unknown as readonly { name: string; cacheKey: string }[];
+      const added = progs.slice(progBeforeFirst);
+      const byName = new Map<string, number>();
+      for (const p of added) byName.set(p.name || p.cacheKey.slice(0, 40), (byName.get(p.name || p.cacheKey.slice(0, 40)) ?? 0) + 1);
+      console.info('[FirstRenderPrograms]', added.length, JSON.stringify([...byName.entries()].sort((x, y) => y[1] - x[1]).slice(0, 25)));
+    }
     this.opponent.debris.setWarmupVisible(false);
     this.opponent.effects.setWarmupVisible(false);
     this.level.reset();
@@ -452,6 +486,8 @@ export class Game {
       this.setupDebugGui(this.debug);
       this.debug.setVisible(true);
     }
+    bootMark('收尾、重置');
+    if (this.debugMode) console.info('[BootTiming]', JSON.stringify(bootReport()));
     progress(1, '就緒');
     this.state = 'title';
     this.pipeline.setPixelRatioOverride(1.0);
@@ -459,6 +495,36 @@ export class Game {
   }
 
   /** 由「開始遊戲」點擊觸發（使用者手勢內）：播放 2 秒競技場掃鏡＋3-2-1-開戰倒數 */
+  /** 背景預熱是否完成（完成先俾撳「開始遊戲」；除錯腳本亦用呢個判斷） */
+  warmupDone = false;
+
+  /**
+   * 標題畫面出現之後喺背景預熱技能、Boss、蓄力、大招、衝擊幀特效：
+   * 冇 shader cache（第一次開網頁）時呢部分要 15–20 秒，以前會卡住載入畫面，
+   * 而家標題鏡頭照郁，玩家睇標題期間完成。全部步驟之間讓出一格，避免標題畫面停頓
+   */
+  async warmupDeferred(progress: (p: number) => void): Promise<void> {
+    const r = this.pipeline.renderer;
+    const cam = this.camera.camera;
+    progress(0.05);
+    await this.vfx.prewarmBatches([{ ids: VFX_IDS }, this.bossVfx.prewarmBatch], r, cam, this.scene);
+    bootMark('背景預熱：技能同 Boss 特效');
+    progress(0.85);
+    await nextFrame();
+    this.skills.prewarmCharge(r, cam, this.scene);
+    await nextFrame();
+    this.ultChargeShow.prewarm(r, cam, this.scene);
+    await nextFrame();
+    this.pipeline.prewarmImpactFrame();
+    bootMark('背景預熱：蓄力、大招、衝擊幀');
+    this.vfx.reset();
+    this.skills.reset();
+    this.lightMonitor.record(this.scene, cam, 0);
+    this.warmupDone = true;
+    if (this.debugMode) console.info('[BootTiming]', JSON.stringify(bootReport()));
+    progress(1);
+  }
+
   async startFromTitle(): Promise<void> {
     if (this.state !== 'title') return;
     gameAudio.unlock();

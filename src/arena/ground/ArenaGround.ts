@@ -1,4 +1,4 @@
-import { type Camera, Group, type Scene, type Vector3, type WebGLRenderer } from 'three';
+import { type Camera, Group, HalfFloatType, type Scene, type Vector3, WebGLRenderTarget, type WebGLRenderer } from 'three';
 import type { QualityLevel } from '../../render/Quality';
 import type { TerrainDeformEvent } from '../terrain/types';
 import { FlagstoneFloor, type TileDebrisSpawner } from './FlagstoneFloor';
@@ -105,7 +105,14 @@ export class ArenaGround {
         obj.visible = true;
       }
     });
+    // 喺 HalfFloat render target 下 compile：正式畫面經後處理畫落 render target，
+    // 直接畫去畫面嘅 shader 版本（有 tone mapping、sRGB）用唔着，編譯咗只會拖慢開場
+    const scratch = new WebGLRenderTarget(16, 16, { type: HalfFloatType });
+    const prevTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(scratch);
     renderer.compile(this.group, camera, scene);
+    renderer.setRenderTarget(prevTarget);
+    scratch.dispose();
     for (const [obj, vis] of savedVis) obj.visible = vis;
   }
 
