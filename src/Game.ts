@@ -869,7 +869,7 @@ export class Game {
     }
 
     this.vfx.update(simulating ? gameDt : realDt, realDt, this.camera.camera);
-    this.level.update(simulating ? gameDt : realDt, this.time.elapsed, this.camera.camera);
+    this.level.update(simulating ? gameDt : realDt, this.time.elapsed, this.camera.camera, this.player.position, this.opponent.position);
     this.atmosphere.update();
     gameAudio.update(realDt, this.camera.camera, this.player, this.state === 'playing' && this.opponent.alive && this.playerHp > 0);
     this.updateScreenFlash(realDt);

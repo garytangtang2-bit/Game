@@ -52,18 +52,24 @@ const PATCH_COLORS: readonly string[] = [
 /**
  * 在不修改 src/vfx/lib/** 第三方原檔的前提下，為 painterly-grass 實例材質加上：
  * 1) 距離鏡頭 2.5 m 內縮矮＋抖色溶解淡出（避免巨型草葉貼近鏡頭遮住主角與準星）
- * 2) 限制白花高度至 ≤ 0.4 m
- * 3) 提亮暗部色階並加入暖黃葉尖透光，消除深黑草影
+ * 2) 主角／Boss 靠近推開互動（共享 uPlayerPos／uBossPos uniform，零每幀配置）
+ * 3) 限制白花高度至 ≤ 0.28 m；草根暗、葉尖亮帶暖色
  */
-function patchPainterlyGrassMaterial(mat: ShaderMaterial): void {
-  if (mat.userData.t10bf1Patched === true) return;
+function patchPainterlyGrassMaterial(
+  mat: ShaderMaterial,
+  playerUniform: { value: Vector3 },
+  bossUniform: { value: Vector3 },
+): void {
+  if (mat.userData.t12cPatched === true) return;
+  mat.uniforms.uPlayerPos = playerUniform;
+  mat.uniforms.uBossPos = bossUniform;
   let vs = mat.vertexShader;
   let fs = mat.fragmentShader;
 
   if (vs.includes('p.xz += root;')) {
     vs = vs
-      .replace('varying float vShade, vSeed, vPetal, vGrowth;', 'varying float vShade, vSeed, vPetal, vGrowth, vNearFade;')
-      .replace('float height = .48 + seed.z * .45;', 'float height = (.48 + seed.z * .45) * 0.80;')
+      .replace('varying float vShade, vSeed, vPetal, vGrowth;', 'uniform vec3 uPlayerPos, uBossPos;\nvarying float vShade, vSeed, vPetal, vGrowth, vNearFade;')
+      .replace('float height = .48 + seed.z * .45;', 'float height = (.48 + seed.z * .45) * 0.62;')
       .replace(
         'p *= uSize * vGrowth;\n      p.xz += root;',
         `vec3 patchRootW = (modelMatrix * vec4(root.x, 0.0, root.y, 1.0)).xyz;
@@ -71,6 +77,24 @@ function patchPainterlyGrassMaterial(mat: ShaderMaterial): void {
         float nearScale = smoothstep(0.95, 2.50, camDist);
         vNearFade = smoothstep(1.15, 2.50, camDist);
         p *= uSize * vGrowth * mix(0.05, 1.0, nearScale);
+        float bendH = clamp(p.y / max(0.25, uSize), 0.0, 1.0);
+        bendH *= bendH;
+        vec2 pDiff = patchRootW.xz - uPlayerPos.xz;
+        float pDist = length(pDiff);
+        if (pDist < 1.45 && abs(patchRootW.y - uPlayerPos.y) < 1.85) {
+          float pStr = (1.0 - smoothstep(0.18, 1.45, pDist)) * 0.32;
+          vec2 pDir = pDist > 0.001 ? pDiff / pDist : vec2(1.0, 0.0);
+          p.xz += pDir * pStr * bendH;
+          p.y *= 1.0 - pStr * 0.45 * bendH;
+        }
+        vec2 bDiff = patchRootW.xz - uBossPos.xz;
+        float bDist = length(bDiff);
+        if (bDist < 3.10 && abs(patchRootW.y - uBossPos.y) < 4.2) {
+          float bStr = (1.0 - smoothstep(0.55, 3.10, bDist)) * 0.38;
+          vec2 bDir = bDist > 0.001 ? bDiff / bDist : vec2(1.0, 0.0);
+          p.xz += bDir * bStr * bendH;
+          p.y *= 1.0 - bStr * 0.50 * bendH;
+        }
         p.xz += root;`,
       );
   }
@@ -86,14 +110,14 @@ function patchPainterlyGrassMaterial(mat: ShaderMaterial): void {
           if (dither > vNearFade) discard;
         }`,
       )
-      .replace('color = mix(uColor * .37, uColor * .77, step(.36, light));', 'color = mix(uColor * .58, uColor * .95, step(.34, light));')
-      .replace('color = mix(color, uColor * 1.13, step(.57, light));', 'color = mix(color, uColor * 1.20, step(.55, light));')
-      .replace('color = mix(color, mix(uColor, vec3(.70,.70,.22), .55), step(.76, light));', 'color = mix(color, mix(uColor, vec3(.82,.84,.28), .58), step(.74, light));');
+      .replace('color = mix(uColor * .37, uColor * .77, step(.36, light));', 'color = mix(uColor * .48, uColor * .92, step(.34, light));')
+      .replace('color = mix(color, uColor * 1.13, step(.57, light));', 'color = mix(color, uColor * 1.18, step(.55, light));')
+      .replace('color = mix(color, mix(uColor, vec3(.70,.70,.22), .55), step(.76, light));', 'color = mix(color, mix(uColor, vec3(.84,.86,.28), .60), step(.74, light));');
   }
 
   mat.vertexShader = vs;
   mat.fragmentShader = fs;
-  mat.userData.t10bf1Patched = true;
+  mat.userData.t12cPatched = true;
   mat.needsUpdate = true;
 }
 
@@ -228,6 +252,8 @@ export class PainterlyGrassField {
   private readonly tmpCamFwd = new Vector3();
   private readonly lastCamPos = new Vector3(9999, 9999, 9999);
   private readonly lastCamFwd = new Vector3();
+  private readonly playerPosUniform = { value: new Vector3(999, -999, 999) };
+  private readonly bossPosUniform = { value: new Vector3(999, -999, 999) };
 
   constructor(seed = 607319, initialQuality: QualityLevel = 'medium') {
     this.group.name = 'painterlyGrassField';
@@ -256,7 +282,9 @@ export class PainterlyGrassField {
           o.geometry.boundingSphere = patchBound.clone();
           o.frustumCulled = true;
           o.castShadow = false;
-          if (o.material instanceof ShaderMaterial) patchPainterlyGrassMaterial(o.material);
+          if (o.material instanceof ShaderMaterial) {
+            patchPainterlyGrassMaterial(o.material, this.playerPosUniform, this.bossPosUniform);
+          }
         }
       });
       // 跳過 0.6 秒萌芽過渡，開局第一幀草地同白花已完全展開
@@ -361,6 +389,13 @@ export class PainterlyGrassField {
       p.inst.group.visible = p.active;
     }
     this.lastCamPos.set(9999, 9999, 9999);
+  }
+
+  setCharacterPositions(playerPos?: Vector3, bossPos?: Vector3): void {
+    if (playerPos) this.playerPosUniform.value.copy(playerPos);
+    else this.playerPosUniform.value.set(999, -999, 999);
+    if (bossPos) this.bossPosUniform.value.copy(bossPos);
+    else this.bossPosUniform.value.set(999, -999, 999);
   }
 
   /** 依鏡頭視向與距離動態衰減草地密度並剔除鏡頭後方／極遠草叢（近鏡 18 m 內 100% 保留細節） */

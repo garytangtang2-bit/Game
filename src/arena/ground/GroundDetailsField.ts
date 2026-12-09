@@ -27,16 +27,16 @@ interface DetailLayer {
   readonly counts: Readonly<Record<QualityLevel, number>>;
 }
 
-// 4 色野花（粉、奶白、暖黃、淡紫）、碎石、秋落葉、林間細蘑菇色盤
-const FLOWER_COLORS = ['#f8a4c2', '#fff9ec', '#ffdc62', '#d2aef8'] as const;
+// 4 色野花（奶白、淡紫、暖黃、柔粉）、碎石、秋落葉、林間細蘑菇色盤
+const FLOWER_COLORS = ['#fff8ea', '#cbb0f4', '#f8d85a', '#f2a8c4'] as const;
 const PEBBLE_COLORS = ['#a29eb0', '#8d8b9e', '#b2adc0', '#838092'] as const;
 const LEAF_COLORS = ['#dc863c', '#cf643c', '#e6b84e', '#a89640', '#c47238'] as const;
 const MUSHROOM_COLORS = ['#dc6e52', '#ecae5e', '#f0e2c8', '#ce5c62'] as const;
 
 /**
  * 地面微觀細節散佈管理器（4 個 InstancedMesh = 4 Draw Calls）：
- * 細花叢（4 色，最高 ≤ 0.40 m，2.5 m 近鏡淡出）、稜角碎石、微捲落葉、林間細蘑菇；
- * 全層改以緊湊 TypedArray 儲存，並響應 TerrainDeformer 打窿。
+ * 細花叢（4 色：白／淡紫／黃／粉，約 10–20 cm 成叢聚生，近遠距淡出＋花瓣透光）、稜角碎石、微捲落葉、林間細蘑菇；
+ * 全層以緊湊 TypedArray 儲存，並響應 TerrainDeformer 打窿。
  */
 export class GroundDetailsField {
   readonly group = new Group();
@@ -44,6 +44,7 @@ export class GroundDetailsField {
   private readonly mats: MeshStandardMaterial[] = [];
   private readonly layers: DetailLayer[] = [];
   private readonly timeUniform = { value: 0 };
+  private readonly sunDirUniform = { value: new Vector3(-0.35, 0.45, -0.82).normalize() };
   private maxFlowerHeight = 0;
   private readonly tmpPos = new Vector3();
   private readonly tmpNorm = new Vector3();
@@ -64,33 +65,42 @@ export class GroundDetailsField {
     const mushGeo = buildMushroomClusterGeo();
     this.geos.push(flowerGeo, pebbleGeo, leafGeo, mushGeo);
 
-    const flowerMat = createSwayDetailMaterial('t10bf1-detail-flowers-v2', 0.042, 2.1, this.timeUniform, 2.5, 0.24);
-    const leafMat = createSwayDetailMaterial('t10bf1-detail-leaves-v2', 0.018, 2.9, this.timeUniform, 1.4, 0.14);
-    const mushMat = createSwayDetailMaterial('t10bf1-detail-mushrooms-v2', 0.012, 1.6, this.timeUniform, 1.6, 0.16);
+    const flowerMat = createSwayDetailMaterial(
+      't12c-detail-flowers-v3', 0.036, 2.1, this.timeUniform, 2.2, 0.16, this.sunDirUniform, 46.0,
+    );
+    const leafMat = createSwayDetailMaterial(
+      't12c-detail-leaves-v3', 0.018, 2.9, this.timeUniform, 1.4, 0.14, this.sunDirUniform, 42.0,
+    );
+    const mushMat = createSwayDetailMaterial(
+      't12c-detail-mushrooms-v3', 0.012, 1.6, this.timeUniform, 1.6, 0.16, this.sunDirUniform, 40.0,
+    );
     const pebbleMat = new MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.90, metalness: 0.03 });
     applyStandardStoneShader(pebbleMat, {
       cacheKey: 't10b-detail-pebbles-v1', worldScale: 1.4, mossStrength: 0.35, edgeStrength: 0.32, sunsetRim: 0.25, creviceInk: 0.28,
     });
     this.mats.push(flowerMat, leafMat, mushMat, pebbleMat);
 
-    // 1) 細花叢：成簇聚生於草地與石路交界（4 色，世界高度嚴格 ≤ 0.40 m）
-    this.addLayer('groundFlowers', flowerGeo, flowerMat, true, { low: 140, medium: 420, high: 640 }, 640, (out) => {
+    // 1) 細花叢：成簇聚生於草地與石路交界（白／淡紫／黃／粉 4 色，每叢約 10–20 cm）
+    this.addLayer('groundFlowers', flowerGeo, flowerMat, true, { low: 180, medium: 540, high: 840 }, 840, (out) => {
       const centers: [number, number, string][] = [];
-      for (let c = 0; c < 82; c++) {
+      for (let c = 0; c < 110; c++) {
         const a = rand() * Math.PI * 2;
-        const r = 4.5 + Math.sqrt(rand()) * (islandEdgeRadius(a) - 7.5);
+        const r = 4.2 + Math.sqrt(rand()) * (islandEdgeRadius(a) - 6.8);
         const cx = Math.cos(a) * r, cz = Math.sin(a) * r;
         if (curvedStonePathFactor(cx, cz) > 0.34 || isInsideBuildingFootprint(cx, cz, 0.3)) continue;
         centers.push([cx, cz, FLOWER_COLORS[c % FLOWER_COLORS.length]!]);
       }
-      for (let i = 0; i < 640 && centers.length > 0; i++) {
+      for (let i = 0; i < 840 && centers.length > 0; i++) {
         const [cx, cz, colHex] = centers[i % centers.length]!;
-        const x = cx + (rand() - 0.5) * 3.0;
-        const z = cz + (rand() - 0.5) * 3.0;
-        if (Math.hypot(x, z) > islandEdgeRadius(Math.atan2(z, x)) - 1.8) continue;
+        // 聚生分佈（越近叢心越密），形成一叢叢自然野花群
+        const spreadA = rand() * Math.PI * 2;
+        const spreadR = Math.pow(rand(), 0.72) * 1.65;
+        const x = cx + Math.cos(spreadA) * spreadR;
+        const z = cz + Math.sin(spreadA) * spreadR;
+        if (Math.hypot(x, z) > islandEdgeRadius(Math.atan2(z, x)) - 1.6) continue;
         if (curvedStonePathFactor(x, z) > 0.42 || isInsideBuildingFootprint(x, z, 0.2)) continue;
-        const s = 0.85 + rand() * 0.40;
-        const sy = s * (0.88 + rand() * 0.26); // 最大 sy ≈ 1.425 → 0.24 * 1.425 = 0.342 m ≤ 0.40 m
+        const s = 0.72 + rand() * 0.36;
+        const sy = s * (0.86 + rand() * 0.22); // 最大 sy ≈ 1.16 → 0.19 * 1.16 ≈ 0.22 m（約 10–20 cm 正常野花）
         const worldH = FLOWER_CLUSTER_MAX_HEIGHT * sy;
         if (worldH > this.maxFlowerHeight) this.maxFlowerHeight = worldH;
         out(x, z, -0.01, s, sy, s, colHex, 0.12);
@@ -202,6 +212,10 @@ export class GroundDetailsField {
     mesh.frustumCulled = true;
     this.layers.push({ mesh, data, state, deformedOrig: new Map(), maxCount: count, flattenOnRim, counts });
     this.group.add(mesh);
+  }
+
+  setSunDirection(dir: Vector3): void {
+    this.sunDirUniform.value.copy(dir).normalize();
   }
 
   applyQuality(level: QualityLevel): void {

@@ -22,11 +22,16 @@ interface MeadowQuad {
   readonly maxCount: number;
 }
 
-const QUALITY_FRAC: Readonly<Record<QualityLevel, number>> = { low: 0.30, medium: 0.72, high: 1.0 };
+const QUALITY_FRAC: Readonly<Record<QualityLevel, number>> = { low: 0.28, medium: 0.72, high: 1.0 };
+const FADE_RANGE_BY_QUALITY: Readonly<Record<QualityLevel, readonly [number, number]>> = {
+  low: [26, 38],
+  medium: [38, 52],
+  high: [52, 68],
+};
 
-/** 陽光黃綠草色盤（亮面約 #9bb04a、暗面約 #4f6b2e，避免整體發黑或單調平綠） */
+/** 陽光黃綠與深橄欖草色盤（深淺交替，亮面暖黃綠 #a8c04e、暗面深橄欖 #567d2c） */
 const MEADOW_PALETTE: readonly string[] = [
-  '#8eb444', '#9eb94c', '#7aa43c', '#aec454', '#6f9a38', '#b5c858', '#84ad42',
+  '#8cb242', '#9fb84a', '#6d9634', '#adc252', '#5f8a2e', '#b4c656', '#7ba43c', '#648e32',
 ];
 
 /**
@@ -70,41 +75,41 @@ export class GroundMeadowField {
       if (worldH > this.maxWorldHeight) this.maxWorldHeight = worldH;
     };
 
-    // 1) 主草地覆蓋（1.04 m 抖動網格，近密遠疏）
-    const step = 1.04;
-    const maxG = 34;
+    // 1) 主草地濃密覆蓋（0.58 m 抖動網格，有草區域密到睇唔到大片光地，石板路／建築底／懸崖外除外）
+    const step = 0.58;
+    const maxG = 61;
     for (let rz = -maxG; rz <= maxG; rz++) {
       for (let cx = -maxG; cx <= maxG; cx++) {
-        const x = cx * step + (rand() - 0.5) * 0.82;
-        const z = rz * step + (rand() - 0.5) * 0.82;
+        const x = cx * step + (rand() - 0.5) * 0.48;
+        const z = rz * step + (rand() - 0.5) * 0.48;
         const r = Math.hypot(x, z);
         const edge = islandEdgeRadius(Math.atan2(z, x));
-        if (r > edge - 1.35) continue;
+        if (r > edge - 1.25) continue;
         if (isInsideBuildingFootprint(x, z, 0.2)) continue;
 
         const pf = curvedStonePathFactor(x, z);
-        // 石板縫隙細草：在石路區域內少量生出低矮嫩草（約 0.17–0.26 m）
+        // 石板縫隙細草：在石路區域內少量生出低矮嫩草（約 0.14–0.22 m）
         if (pf > 0.44) {
-          if (rand() < 0.055 && r < 27) {
-            pushTuft(x, z, 0.55 + rand() * 0.25, 0.36 + rand() * 0.20, 0.55 + rand() * 0.25, '#8fb846');
+          if (rand() < 0.032 && r < 27) {
+            pushTuft(x, z, 0.48 + rand() * 0.22, 0.32 + rand() * 0.18, 0.48 + rand() * 0.22, '#8ab442');
           }
           continue;
         }
 
         const nearFocus = Math.hypot(x, z - 4);
-        const keepProb = nearFocus < 16 ? 0.94 : nearFocus < 26 ? 0.74 : 0.50;
+        const keepProb = nearFocus < 22 ? 0.98 : nearFocus < 32 ? 0.90 : 0.78;
         if (rand() > keepProb) continue;
 
         const isPathEdge = pf >= 0.04;
         const isRimEdge = r > edge - 5.2;
-        // 一般草高 0.36..0.57 m；路邊／島邊高一圈嚴格限制在 0.57..0.75 m（< 0.8 m）
+        // 嚴格控制草高 ≤ 0.60 m（MEADOW_TUFT_MAX_HEIGHT = 0.44）：一般草 0.27..0.47 m、路邊／島邊 0.42..0.57 m
         const sy = isPathEdge
-          ? 1.24 + rand() * 0.40
+          ? 0.96 + rand() * 0.34
           : isRimEdge
-            ? 1.18 + rand() * 0.36
-            : 0.78 + rand() * 0.46;
-        const sx = (0.82 + rand() * 0.32) * (isPathEdge ? 1.06 : 1.0);
-        const hex = MEADOW_PALETTE[Math.floor(rand() * MEADOW_PALETTE.length)] ?? '#8eb444';
+            ? 0.92 + rand() * 0.32
+            : 0.62 + rand() * 0.44;
+        const sx = (0.88 + rand() * 0.38) * (isPathEdge ? 1.05 : 1.0);
+        const hex = MEADOW_PALETTE[Math.floor(rand() * MEADOW_PALETTE.length)] ?? '#8cb242';
         pushTuft(x, z, sx, sy, sx, hex);
       }
     }
@@ -169,8 +174,14 @@ export class GroundMeadowField {
     this.matBundle.setSunDirection(dir);
   }
 
+  setCharacterPositions(playerPos?: Vector3, bossPos?: Vector3): void {
+    this.matBundle.setCharacterPositions(playerPos, bossPos);
+  }
+
   applyQuality(level: QualityLevel): void {
     const frac = QUALITY_FRAC[level];
+    const [fadeStart, fadeEnd] = FADE_RANGE_BY_QUALITY[level];
+    this.matBundle.setFadeRange(fadeStart, fadeEnd);
     for (const q of this.quads) {
       q.mesh.count = Math.max(1, Math.round(q.maxCount * frac));
     }

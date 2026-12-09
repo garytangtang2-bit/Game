@@ -168,13 +168,13 @@ export class ArenaLevel {
     this.setpieces.setAtmosphere(sunDir, tuning.fog.color, tuning.fog.density);
   }
 
-  update(dt: number, elapsed: number, camera?: Camera): void {
+  update(dt: number, elapsed: number, camera?: Camera, playerPos?: Vector3, bossPos?: Vector3): void {
     if (this.debugEnabled && !this.attachedToGame && typeof window !== 'undefined' && window.__game) {
       this.attachDebugHandles();
     }
     this.cloudSea.update(dt, camera);
     this.terrain.update(dt, elapsed, camera);
-    this.ground.update(dt, camera);
+    this.ground.update(dt, camera, playerPos, bossPos);
     this.setpieces.update(dt);
     this.destruction.update(dt, camera);
   }

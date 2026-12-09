@@ -72,14 +72,17 @@ export class ArenaGround {
     this.group.add(this.flagstones.group, this.meadow.group, this.grass.group, this.details.group);
   }
 
-  /** 隱藏 IslandProps 建立的舊平面石板（名為 plazaSlabs），新石板完全取代之 */
+  /** 隱藏 IslandProps 建立的舊平面石板與過大舊版花／草叢，由新地面系統完全取代 */
   private hideLegacySlabs(terrainGroup: Group): void {
-    const legacySlabs = terrainGroup.getObjectByName('plazaSlabs');
-    if (legacySlabs) legacySlabs.visible = false;
+    for (const legacyName of ['plazaSlabs', 'lib-flower-clump', 'lib-grass-clump']) {
+      const legacy = terrainGroup.getObjectByName(legacyName);
+      if (legacy) legacy.visible = false;
+    }
   }
 
   setSunDirection(dir: Vector3): void {
     this.meadow.setSunDirection(dir);
+    this.details.setSunDirection(dir);
   }
 
   applyQuality(level: QualityLevel): void {
@@ -171,9 +174,11 @@ export class ArenaGround {
     this.details.reset();
   }
 
-  update(dt: number, camera?: Camera): void {
+  update(dt: number, camera?: Camera, playerPos?: Vector3, bossPos?: Vector3): void {
     this.flagstones.update(camera);
+    this.grass.setCharacterPositions(playerPos, bossPos);
     this.grass.update(dt, camera);
+    this.meadow.setCharacterPositions(playerPos, bossPos);
     this.meadow.update(dt);
     this.details.update(dt);
   }
