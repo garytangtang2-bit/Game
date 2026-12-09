@@ -35,6 +35,8 @@ export class LightningDragonSkill implements SkillEffect {
   readonly group = new Group();
   private readonly pool: LightningInstance[] = [];
   private readonly tmpCastDir = new Vector3();
+  /** R2-2：天雷落地位置 */
+  private readonly tmpGround = new Vector3();
   private readonly hitIdSet = new Set<FighterId>();
   private cursor = 0;
 
@@ -110,7 +112,12 @@ export class LightningDragonSkill implements SkillEffect {
     const hit = inst.impactPos;
     const isOpponent = ctx.casterId === 'opponent';
     // 天雷直劈：一道落雷＋細電爆（電爆以前 2.2 倍係紫色大雲，縮到 1.2 倍對齊 6 m 傷害範圍）
-    this.vfx.spawn('presets/thunder-strike', { position: hit, size: 2.0, isOpponent });
+    // R2-2（第 2 次面試官評審：雷冇劈中 Boss，得頭頂一粒光球）：天雷改喺落點正下方地面生成、放大，
+    // 雷柱由天貫穿 Boss 直落地面；地面加紫色衝擊波做落點爆光
+    const gy = sampleIslandHeight(hit.x, hit.z);
+    this.tmpGround.set(hit.x, gy, hit.z);
+    this.vfx.spawn('presets/thunder-strike', { position: this.tmpGround, size: 2.8, isOpponent });
+    this.vfx.spawn('presets/shockwave', { position: this.tmpGround, size: 1.1, color: '#c48bff', isOpponent });
     gameAudio.play('thunder', hit);
     this.vfx.spawn('presets/energy-burst', { position: hit, size: 1.2, isOpponent });
 
