@@ -25,6 +25,7 @@ import { CastJuice } from './CastJuice';
 import { createChargeTuning, getChargeDuration, type ChargeTuning } from './ChargeTuning';
 import type { SkyStrikeConfig } from './SkyStrikeSkill';
 import { FireTornadoSkill } from './FireTornadoSkill';
+import { skillCallout } from '../ui/SkillCallout';
 import { GlacierSpikeSkill } from './GlacierSpikeSkill';
 import { LightningDragonSkill } from './LightningDragonSkill';
 import { MeteorFallSkill } from './MeteorFallSkill';
@@ -485,6 +486,8 @@ export class SkillManager {
     const dur = getChargeDuration(this.chargeTuning, element);
     this.beginCharge(element, hand, dur, false);
     void this.avatar.cast(meta.castKind, dur);
+    // I2：準星下面彈出元素色技能名，玩家即刻知自己放咗乜
+    skillCallout.show(element);
     return true;
   }
 
