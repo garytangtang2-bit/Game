@@ -5,7 +5,7 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 
 ## 心跳（防止兩個 runner 同時做）
 <!-- 每做完一個工作單位（約 15–30 分鐘）就更新呢兩行。另一個 runner 見到 75 分鐘內有更新，就唔好郁，直接結束 -->
-- 最後心跳：2026-12-09 20:05 HKT
+- 最後心跳：2026-12-09 20:37 HKT
 - 由邊個做緊：主 session（/loop）
 
 ## 續做方法（每次醒返都照做）
@@ -28,7 +28,7 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 | A5 | 土系技能打中 Boss 時大塊黑／橙平面碎片，逐格檢查修靚 | Claude | ✅ 46fed4b |
 | S0 | **Gary 2026-12-09 新方向（最優先）**：demo 係見工用，重點係俾人睇到華麗；以下 S1–S5 全部排喺 A7 驗收之後、A8 之前 | — | 說明 |
 | S1 | Boss 攻擊太密：拉長攻擊間隔（大約 ×1.8，三個階段都減），等人睇清楚技能；Boss 血量提高（而家 3000，一放大招就死）→ 目標要放 3–4 次大招先死，令 demo 有時間展示 | Claude（手感） | 待做 |
-| S2 | P 鍵展示模式：全部凍結（包括特效）、自由鏡頭 WASD／Space／C／Shift、H 隱藏介面、P 返回。指示：docs/handoff/S2_photo_mode.md | agy medium | Gemini 做緊（Gemini 每週剩 6%） |
+| S2 | P 鍵展示模式：全部凍結（包括特效）、自由鏡頭 WASD／Space／C／Shift、H 隱藏介面、P 返回。指示：docs/handoff/S2_photo_mode.md | agy medium | Gemini 交咗貨（未 commit：Game.ts、core/Input.ts、core/Time.ts、ui/DamageNumbers.ts、ui/HelpOverlay.ts 等），等驗收 |
 | S3 | 技能「毀天滅地」：飛行中要好大；雷系改做一條雷電龍游動過去攻擊；火球要好大好華麗；龍捲風唔好永遠貼地，玩家喺半空都要睇到（跟準星高度／空中目標）；落點範圍放大（≤ +50%）；由魔法陣落嚟嘅技能，魔法陣要喺目標頭頂直接出現 | agy high／Claude xhigh（Gemini 週額唔夠就 Claude） | 待做（大型，拆 S3a 火、S3b 雷龍、S3c 龍捲風、S3d 範圍＋頭頂魔法陣） |
 | S4 | 人物跑動好易穿模、唔真實：A7 驗收時一齊查（長袍／披風穿腳、法杖穿身、跑步姿勢、腳步重量），逐項修正 | Claude（手感） | 待做 |
 | A6 | 技能特效融入場景（Gary 2026-12-09 批准）：(1) 特效改用場景夕陽方向同暖色光；(2) 加同場景一樣嘅淡紫遠景霧；(3) 黑描邊改深紫；(4) 暗部跟環境紫色。指示：docs/handoff/A6_vfx_scene_grade.md | agy high | ✅ fafdee8 |
@@ -77,3 +77,4 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 - 2026-12-09 19:50：Gary 叫即刻驗收 A6 → ✅ fafdee8。發現 meteor-strike 等每次 spawn 重建材質，Gemini 版本實戰冇套到調色，已補 spawn 後同每格 update 後修補；五系＋大招實際材質 100% 套到，冷快取五系 0 新 program、60 fps。大招期間有 1 個陰影深度 program 即場編譯（同 A6 無關），記做 A8。
 - 2026-12-09 19:38：A7 Gemini 交貨（報告：assets-src/dev/agy/A7_report.md）。Claude 5 小時額度 95% → 停手，22:10 HKT 重置。重置後：(1) 驗收 A7——審 diff、正面／側面／背面／跑動／飛行改前改後截圖、切元素睇眼色、冷快取 0 新 program、60 fps、施法姿勢、腳底貼地；(2) 再做 A8。
 - 2026-12-09 20:05：Gary 新要求（見工 demo 要華麗、睇得清）→ 加入 S1–S4。Claude 5 小時 98% 停手；S2 交 Gemini medium（週額 6%）。22:10 重置後次序：A7 驗收＋S4 → S1 → S3 → S2 驗收 → A8。
+- 2026-12-09 20:37：S2 Gemini 交貨（未驗收）。Claude 5 小時 99%，等 22:10 HKT。工作目錄而家有 A7（character/*、MageAvatar）同 S2 兩批未 commit 改動，驗收時要分開 stage。
