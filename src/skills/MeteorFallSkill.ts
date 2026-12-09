@@ -52,7 +52,9 @@ export class MeteorFallSkill implements SkillEffect {
     this.cursor = (this.cursor + 1) % MAX_ACTIVE;
     const tx = ctx.aim.point.x;
     const tz = ctx.aim.point.z;
-    const ty = ctx.aim.hit ? ctx.aim.point.y : sampleIslandHeight(tx, tz);
+    // 隕石係落地範圍技：準星指住敵人（例如 Boss 胸口 8 m 高）都要砸落佢腳下地面。
+    // 以前喺半空爆，爆炸火球外殼放大到成個畫面，由下望上見到底部大塊平面同黑色溶解缺口（A5）
+    const ty = ctx.aim.hit && ctx.aim.targetKind !== 'enemy' ? ctx.aim.point.y : sampleIslandHeight(tx, tz);
 
     inst.active = true;
     inst.impacted = false;
@@ -62,7 +64,9 @@ export class MeteorFallSkill implements SkillEffect {
 
     inst.meteorVfx = this.vfx.spawn('standalone/meteor-strike', {
       position: inst.targetPos,
-      size: 1.45,
+      // 1.45 時地面煙環擴到 30 m、每團煙 7 m，玩家喺正常距離（約 28 m）都會被煙牆填滿畫面；
+      // 0.95 時煙環約 19 m，仍然遠大過 7 m 傷害範圍，但鏡頭睇到完整爆炸形狀（A5）
+      size: 0.95,
       speed: 1.0,
       isOpponent: ctx.casterId === 'opponent',
     });
