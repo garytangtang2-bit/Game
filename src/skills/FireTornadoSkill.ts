@@ -74,6 +74,8 @@ export class FireTornadoSkill implements SkillEffect {
     if (inst.dir.y < -0.999) this.tmpQuat.setFromAxisAngle(AXIS_X, Math.PI);
     else this.tmpQuat.setFromUnitVectors(UP, inst.dir);
 
+    // Gary 2026-12-10（I4）：火系唔再用火神劍（全畫面爆炸穹頂）→ 返用橙色火龍捲直飛，約 1 s 命中；
+    // 試過放大普攻火球（flame-magic-bolt），放大後係粉紅絲帶，睇唔出係火，放棄
     inst.vfx = this.vfx.spawn('presets/fire-vortex', {
       position: inst.pos,
       quaternion: this.tmpQuat,
@@ -165,16 +167,11 @@ export class FireTornadoSkill implements SkillEffect {
     if (!ctx) return;
 
     const isOpponent = ctx.casterId === 'opponent';
+    // 只留一下火爆（唔再加 billowing-airburst 大煙），範圍＝傷害半徑
     this.vfx.spawn('presets/fire-explosion', {
       position: hitPos,
       color: '#ff5c26',
-      size: 1.35,
-      isOpponent,
-    });
-    this.vfx.spawn('presets/billowing-airburst', {
-      position: hitPos,
-      color: '#ff7a24',
-      size: 1.25,
+      size: 1.2,
       isOpponent,
     });
 
@@ -186,7 +183,8 @@ export class FireTornadoSkill implements SkillEffect {
     gameAudio.play('fireExplosion', hitPos, Math.min(1, broken / 20));
 
     const blastR = COMBAT_CONST.fireHitRadius + 1.65;
-    const blastDamage = COMBAT_CONST.fireTickDamage * 5;
+    // I4：輸出提高（300 → 900），一粒火球要打得痛
+    const blastDamage = COMBAT_CONST.fireTickDamage * 15;
     for (const t of ctx.targets) {
       if (!t.alive || t.id === ctx.casterId) continue;
       const dx = t.position.x - hitPos.x;

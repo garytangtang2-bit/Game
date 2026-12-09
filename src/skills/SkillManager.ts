@@ -23,7 +23,8 @@ import { AIM_MAX_DISTANCE, AimRaycaster } from './AimRaycaster';
 import { BasicAttackSystem, type BasicAttackHitInfo } from './BasicAttackSystem';
 import { CastJuice } from './CastJuice';
 import { createChargeTuning, getChargeDuration, type ChargeTuning } from './ChargeTuning';
-import { SkyStrikeSkill, type SkyStrikeConfig } from './SkyStrikeSkill';
+import type { SkyStrikeConfig } from './SkyStrikeSkill';
+import { FireTornadoSkill } from './FireTornadoSkill';
 import { GlacierSpikeSkill } from './GlacierSpikeSkill';
 import { LightningDragonSkill } from './LightningDragonSkill';
 import { MeteorFallSkill } from './MeteorFallSkill';
@@ -103,7 +104,8 @@ export type WorldHitCallback = (kind: 'basic' | 'skill', hitPos: Vector3, isBuil
 /** 火：火神劍墜落（fire-god-sword）。實測原速時間線：1.2 s 烏雲聚集、2.5–3.6 s 巨劍下墜、約 4.6 s 劈地、6 s 火柱、8.5 s 碎石熔岩 */
 // 快版（Gary 2026-12-10：約 1 秒打中、煙霧快散）：由巨劍將落嗰刻（3.4 s）開始，1 秒劈地，
 // 撞地後保留 0.8 s 爆炸，再快進收尾；特效縮細到 0.6，傷害範圍跟特效實際大細
-const FIRE_GOD_SWORD: SkyStrikeConfig = {
+/** 火神劍快版：留俾 H4 大招用（Gary 揀咗火神劍做大招），火系技能已改巨型火球 */
+export const FIRE_GOD_SWORD: SkyStrikeConfig = {
   element: 'fire', vfxId: 'standalone/fire-god-sword', vfxSize: 0.6, impactSec: 1.0,
   timeline: [[0, 3.4], [1.0, 4.55], [1.8, 5.4], [2.6, 9.0], [3.4, 12.45]],
   blastRadius: 7.0, centerDamage: 1400, edgeDamage: 500, breakRadius: 7.0, breakForce: 12.0,
@@ -173,8 +175,8 @@ export class SkillManager {
     this.juice = new CastJuice(time, camera, pipeline, tuning);
     this.basicAttack = new BasicAttackSystem(physics, destruction, vfx);
 
-    // 火系暫時用火神劍快版（I4 會改巨型火球、火神劍搬去大招）；土系用清晰單粒火隕石（I1）
-    const fire = new SkyStrikeSkill(vfx, FIRE_GOD_SWORD);
+    // 火系＝巨型火球（I4，火神劍全畫面爆炸穹頂太大）；土系用清晰單粒火隕石（I1）
+    const fire = new FireTornadoSkill(vfx);
     const ice = new GlacierSpikeSkill(vfx);
     const lightning = new LightningDragonSkill(vfx);
     const wind = new WindCycloneSkill(vfx);

@@ -237,7 +237,8 @@ export class StoneGolemBoss implements BossEvents {
           this.effects.spawnDustRing(pos, 18, 2.2, 7.8, 1.55);
           this.effects.spawnPebbles(pos, 14, 7.2, 1.15);
         } else if (kind === 'throw') {
-          this.effects.spawnDustRing(pos, 14, 1.8, 6.4, 1.35);
+          // I3：投石落點通常就喺主角身上，以前 14 團 3 m 大塵飛 5 m 直接包住鏡頭（全畫面白）→ 細少啲、留喺落點
+          this.effects.spawnDustRing(pos, 8, 1.2, 3.2, 0.6);
           this.effects.spawnPebbles(pos, 10, 6.4, 1.05);
         } else if (kind === 'sweep') {
           this.effects.spawnDustRing(pos, 12, 2.0, 6.0, 1.15);
@@ -589,7 +590,8 @@ export class StoneGolemBoss implements BossEvents {
           this.effects.spawnDustRing(pos, 18, 2.2, 7.8, 1.55);
           this.effects.spawnPebbles(pos, 14, 7.2, 1.15);
         } else if (kind === 'throw') {
-          this.effects.spawnDustRing(pos, 14, 1.8, 6.4, 1.35);
+          // I3：投石落點通常就喺主角身上，以前 14 團 3 m 大塵飛 5 m 直接包住鏡頭（全畫面白）→ 細少啲、留喺落點
+          this.effects.spawnDustRing(pos, 8, 1.2, 3.2, 0.6);
           this.effects.spawnPebbles(pos, 10, 6.4, 1.05);
         } else if (kind === 'sweep') {
           this.effects.spawnDustRing(pos, 12, 2.0, 6.0, 1.15);

@@ -10,11 +10,15 @@ import type { SkillCastContext, SkillEffect } from './types';
 const MAX_ACTIVE = 3;
 /** standalone/meteor-strike 於 speed=1 時在視覺第 1.0 秒撞地，傷害與破拆對齊此時刻 */
 const METEOR_IMPACT_SEC = 1.0;
+/** 撞地後保留爆炸嘅秒數，之後收走煙環（煙霧 ≤ 1 s 規則） */
+const METEOR_SMOKE_KEEP_SEC = 0.7;
 const DOWN = new Vector3(0, -1, 0);
 
 interface MeteorInstance {
   active: boolean;
   impacted: boolean;
+  /** 撞地後經過秒數（控制幾時收走特效） */
+  afterImpact: number;
   age: number;
   targetPos: Vector3;
   meteorVfx: VfxHandle | null;
@@ -39,6 +43,7 @@ export class MeteorFallSkill implements SkillEffect {
       this.pool.push({
         active: false,
         impacted: false,
+        afterImpact: 0,
         age: 0,
         targetPos: new Vector3(),
         meteorVfx: null,
@@ -62,6 +67,8 @@ export class MeteorFallSkill implements SkillEffect {
     inst.ctx = ctx;
     inst.targetPos.set(tx, ty, tz);
 
+    // 同一格重用時，上一粒嘅殘餘爆炸即刻收走
+    inst.meteorVfx?.stop();
     inst.meteorVfx = this.vfx.spawn('standalone/meteor-strike', {
       position: inst.targetPos,
       // 1.45 時地面煙環擴到 30 m、每團煙 7 m，玩家喺正常距離（約 28 m）都會被煙牆填滿畫面；
@@ -78,6 +85,14 @@ export class MeteorFallSkill implements SkillEffect {
 
   update(dt: number): void {
     for (const inst of this.pool) {
+      // 撞地後只保留 0.7 s 爆炸，之後收走特效：原本煙環會擴散到成個畫面（Gary 2026-12-10 截圖全畫面白）
+      if (inst.impacted && inst.meteorVfx) {
+        inst.afterImpact += dt;
+        if (inst.afterImpact >= METEOR_SMOKE_KEEP_SEC) {
+          inst.meteorVfx.stop();
+          inst.meteorVfx = null;
+        }
+      }
       if (!inst.active || !inst.ctx) continue;
       inst.age += dt;
       if (!inst.impacted && inst.age >= METEOR_IMPACT_SEC) {
@@ -90,7 +105,7 @@ export class MeteorFallSkill implements SkillEffect {
 
   private triggerImpact(inst: MeteorInstance): void {
     const ctx = inst.ctx;
-    inst.meteorVfx = null;
+    inst.afterImpact = 0;
     if (!ctx) return;
 
     const hit = inst.targetPos;
@@ -150,6 +165,7 @@ export class MeteorFallSkill implements SkillEffect {
     for (const inst of this.pool) {
       inst.active = false;
       inst.impacted = false;
+      inst.meteorVfx?.stop();
       inst.meteorVfx = null;
       inst.ctx = null;
     }

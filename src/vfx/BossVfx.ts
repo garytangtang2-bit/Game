@@ -174,11 +174,10 @@ export class BossVfx {
   }
 
   /**
-   * 簡單落地衝擊（I3）：一圈塵土色衝擊波＋一團細煙，大細對齊傷害半徑（米），0.5 s 內散晒；
+   * 簡單落地衝擊（I3）：一圈塵土色衝擊波，大細對齊傷害半徑（米），0.5 s 內散晒（唔加煙：落點近鏡頭會遮畫面）；
    * 取代以前粉紅重力球／獄炎火柱等全畫面特效，等玩家一眼睇到「邊度被打中」
    */
   impactBurst(position: Vector3, radius: number): VfxHandle {
-    this.vfx.spawn('presets/smoke-puff', { position, size: Math.min(0.9, radius * 0.14), color: '#b9a48c' });
     return this.vfx.spawn('presets/shockwave', { position, size: Math.min(1.4, radius * 0.2), color: '#ffb070' });
   }
 
