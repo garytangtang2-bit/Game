@@ -143,6 +143,8 @@ export class CloudClusters {
         uColorSunRim: { value: colorRim.clone() },
         uFogColor: { value: colorFog.clone() },
         uGlobalOpacity: { value: tuning.opacity },
+        uUltWeight: { value: 0 },
+        uUltTime: { value: 0 },
       },
       vertexShader: TOON_CLOUD_VERT,
       fragmentShader: TOON_CLOUD_FRAG,
@@ -164,6 +166,8 @@ export class CloudClusters {
         uColorSunRim: { value: colorRim.clone() },
         uFogColor: { value: colorFog.clone() },
         uGlobalOpacity: { value: tuning.opacity },
+        uUltWeight: { value: 0 },
+        uUltTime: { value: 0 },
       },
       vertexShader: CLOUD_HALO_VERT,
       fragmentShader: CLOUD_HALO_FRAG,
@@ -231,6 +235,14 @@ export class CloudClusters {
   setFogColor(hex: string): void {
     (this.material.uniforms['uFogColor']?.value as Color | undefined)?.set(hex);
     (this.haloMaterial.uniforms['uFogColor']?.value as Color | undefined)?.set(hex);
+  }
+
+  /** 設定大招天地變色權重與真實時間（不重編譯材質） */
+  setUltShift(weight: number, time: number): void {
+    for (const mat of [this.material, this.haloMaterial]) {
+      if (mat.uniforms['uUltWeight']) mat.uniforms['uUltWeight'].value = weight;
+      if (mat.uniforms['uUltTime']) mat.uniforms['uUltTime'].value = time;
+    }
   }
 
   update(dt: number): void {

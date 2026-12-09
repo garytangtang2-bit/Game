@@ -55,6 +55,13 @@ export class CloudSea {
     this.islandMist.setFogColor(hex);
   }
 
+  /** 設定大招天地變色權重（0..1）與真實時間（秒），使雲海與近島霧轉暗紫並帶雲隙電光 */
+  setUltShift(weight: number, time: number): void {
+    this.seaSurface.setUltShift(weight, time);
+    this.clusters.setUltShift(weight, time);
+    this.islandMist.setUltShift(weight, time);
+  }
+
   update(dt: number, _camera?: Camera): void {
     this.seaSurface.update(dt);
     this.clusters.update(dt);

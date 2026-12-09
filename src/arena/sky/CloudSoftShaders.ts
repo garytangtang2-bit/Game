@@ -71,6 +71,8 @@ uniform vec3 uColorLow;
 uniform vec3 uColorSunRim;
 uniform vec3 uFogColor;
 uniform float uGlobalOpacity;
+uniform float uUltWeight;
+uniform float uUltTime;
 
 varying vec3 vNormalW;
 varying vec3 vLocalPos;
@@ -124,6 +126,12 @@ void main() {
   float aerial = smoothstep(100.0, 320.0, camDist);
   col = mix(col, skyTarget, aerial * 0.58);
   col = (vec3(1.0) - exp(-col * 1.20)) * 0.78;
+  float uw = clamp(uUltWeight, 0.0, 1.0);
+  if (uw > 0.001) {
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3 ultHalo = mix(vec3(0.075, 0.025, 0.145), vec3(0.32, 0.095, 0.28), clamp(luma, 0.0, 1.0));
+    col = mix(col, ultHalo, uw);
+  }
   gl_FragColor = vec4(max(col, vec3(0.0)), clamp(alpha, 0.0, 0.62));
 }
 `;
@@ -159,6 +167,8 @@ uniform vec3 uColorLow;
 uniform vec3 uColorSunRim;
 uniform vec3 uFogColor;
 uniform float uGlobalOpacity;
+uniform float uUltWeight;
+uniform float uUltTime;
 
 varying vec3 vWorldPos;
 varying vec2 vMistUv;
@@ -198,6 +208,15 @@ void main() {
   vec3 skyTarget = sunsetAerialColor(-V, L, uFogColor);
   col = mix(col, skyTarget, 0.25);
   col = (vec3(1.0) - exp(-col * 1.18)) * 0.78;
+  // 大招天地變色：近島薄霧轉暗紫紅並帶微弱電光脈衝
+  float uw = clamp(uUltWeight, 0.0, 1.0);
+  if (uw > 0.001) {
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3 ultMist = mix(vec3(0.085, 0.026, 0.16), vec3(0.30, 0.082, 0.26), clamp(luma, 0.0, 1.0));
+    float flicker = 0.5 + 0.5 * sin(uUltTime * 9.0 + vWorldPos.x * 0.18 + vWorldPos.z * 0.15);
+    ultMist += vec3(0.32, 0.12, 0.45) * smoothstep(0.86, 1.0, flicker) * mistPattern * 0.45;
+    col = mix(col, ultMist, uw);
+  }
   gl_FragColor = vec4(max(col, vec3(0.0)), clamp(alpha, 0.0, 0.42));
 }
 `;

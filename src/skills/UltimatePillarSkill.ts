@@ -1,4 +1,8 @@
-import { Group, Vector3 } from 'three';
+import {
+  AdditiveBlending, BufferGeometry, DoubleSide, FrontSide, Group, IcosahedronGeometry,
+  InstancedBufferAttribute, InstancedBufferGeometry, Mesh, NormalBlending, PlaneGeometry,
+  ShaderMaterial, Vector3,
+} from 'three';
 import { EXPLOSION_PRESETS } from '../arena/destruction/types';
 import { sampleIslandHeight } from '../arena/islandGeo';
 import { gameAudio } from '../audio';
@@ -33,6 +37,262 @@ const CATACLYSM_SPEED = 2.0;
 const SWEEP_START = new Vector3(-4, 0, 0);
 const SWEEP_END = new Vector3(4, 0, 0);
 const DOWN = new Vector3(0, -1, 0);
+/** 終結大爆後的長餘韻總持續秒數（地面發光裂紋＋翻湧塵雲＋緩慢落下碎屑） */
+const AFTERMATH_TOTAL_SEC = 5.2;
+
+interface CataclysmUniforms {
+  readonly [key: string]: { value: unknown };
+  readonly uAge: { value: number };
+  readonly uShockAge: { value: number };
+  readonly uShockScale: { value: number };
+  readonly uCrackAge: { value: number };
+  readonly uFinaleAge: { value: number };
+  readonly uActive: { value: number };
+}
+
+function makeSeededCataclysmGeo(base: BufferGeometry, count: number, seed: number): InstancedBufferGeometry {
+  const geo = new InstancedBufferGeometry();
+  geo.index = base.index;
+  for (const k of Object.keys(base.attributes)) geo.setAttribute(k, base.attributes[k]!);
+  let s = seed >>> 0;
+  const seeds = new Float32Array(count * 4);
+  for (let i = 0; i < count * 4; i++) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    seeds[i] = s / 4294967296;
+  }
+  geo.setAttribute('aSeed', new InstancedBufferAttribute(seeds, 4));
+  geo.instanceCount = count;
+  return geo;
+}
+
+/** 巨型光束落點雙重衝擊波環（半徑最遠擴至 16 m，1 draw call） */
+function createUltShockRingMesh(u: CataclysmUniforms): Mesh {
+  const geo = new PlaneGeometry(34, 34, 1, 1);
+  geo.rotateX(-Math.PI * 0.5);
+  const mat = new ShaderMaterial({
+    name: 'UltCataclysmShockRing',
+    uniforms: { ...u },
+    vertexShader: /* glsl */ `
+      uniform float uActive;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        if (uActive < 0.001) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uShockAge, uShockScale, uActive;
+      varying vec2 vUv;
+      void main() {
+        if (uActive < 0.001 || uShockAge > 1.15) discard;
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        float a = atan(p.y, p.x);
+        float t = clamp(uShockAge / 1.05, 0.0, 1.0);
+        float frontR = mix(0.08, 0.96 * uShockScale, pow(t, 0.62));
+        float backR = mix(0.04, 0.78 * uShockScale, pow(t, 0.78));
+        float ripple = 1.0 + 0.035 * sin(a * 12.0 + t * 14.0);
+        float ring1 = exp(-pow((r * ripple - frontR) / (0.045 + t * 0.05), 2.0));
+        float ring2 = exp(-pow((r - backR) / (0.038 + t * 0.04), 2.0)) * 0.72;
+        float fade = (1.0 - smoothstep(0.55, 1.0, t)) * smoothstep(0.0, 0.04, t) * smoothstep(1.0, 0.88, r);
+        float energy = (ring1 + ring2) * fade;
+        if (energy < 0.015) discard;
+        vec3 col = mix(vec3(1.0, 0.42, 0.14), vec3(1.0, 0.94, 0.78), clamp(ring1 * 0.85, 0.0, 1.0));
+        gl_FragColor = vec4((vec3(1.0) - exp(-col * 1.45)) * 2.0, clamp(energy * 0.92, 0.0, 1.0));
+      }
+    `,
+    transparent: true, depthWrite: false, blending: AdditiveBlending,
+    side: DoubleSide, forceSinglePass: true, toneMapped: false,
+  });
+  const m = new Mesh(geo, mat);
+  m.name = 'ult-cataclysm-shockring';
+  m.position.y = 0.18;
+  m.frustumCulled = false;
+  m.renderOrder = 6;
+  return m;
+}
+
+/** 地面大範圍發光熔岩裂紋盤（半徑 14.5 m，參考 golden-chain-rain / magma-fissure，1 draw call） */
+function createUltLavaCracksMesh(u: CataclysmUniforms): Mesh {
+  const geo = new PlaneGeometry(29, 29, 1, 1);
+  geo.rotateX(-Math.PI * 0.5);
+  const mat = new ShaderMaterial({
+    name: 'UltCataclysmLavaCracks',
+    uniforms: { ...u },
+    vertexShader: /* glsl */ `
+      uniform float uActive;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        if (uActive < 0.001) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uCrackAge, uActive;
+      varying vec2 vUv;
+      float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float n2(vec2 p) {
+        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + 1.0), f.x), f.y);
+      }
+      void main() {
+        if (uActive < 0.001 || uCrackAge <= 0.0) discard;
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+        // 裂紋自爆心隨時間向外擴展撕開，殘留餘熱緩慢冷卻
+        float reach = smoothstep(0.0, 0.85, uCrackAge * 1.15);
+        float cool = 1.0 - smoothstep(2.4, 7.2, uCrackAge);
+        if (cool < 0.01) discard;
+        float ang = atan(p.y, p.x);
+        float warp = (n2(p * 6.5) - 0.5) * 0.24 + (n2(p * 15.0) - 0.5) * 0.09;
+        float rays = abs(sin((ang + warp) * 7.0));
+        float subRays = abs(sin((ang - warp * 1.3) * 13.0 + r * 4.5));
+        float crack1 = 1.0 - smoothstep(0.015, 0.095 + r * 0.06, rays);
+        float crack2 = (1.0 - smoothstep(0.012, 0.075, subRays)) * 0.65;
+        float radialMask = smoothstep(reach, reach - 0.22, r) * (1.0 - smoothstep(0.68, 0.98, r));
+        float craterCore = exp(-r * r * 11.0) * 0.95;
+        float heat = clamp((crack1 + crack2) * radialMask + craterCore * reach, 0.0, 1.4) * cool;
+        if (heat < 0.02) discard;
+        vec3 col = mix(vec3(0.88, 0.14, 0.04), vec3(1.0, 0.58, 0.14), clamp(heat * 0.85, 0.0, 1.0));
+        col = mix(col, vec3(1.0, 0.94, 0.78), smoothstep(0.72, 1.25, heat));
+        gl_FragColor = vec4((vec3(1.0) - exp(-col * 1.45)) * 1.75, clamp(heat * 0.92, 0.0, 1.0));
+      }
+    `,
+    transparent: true, depthWrite: false, blending: AdditiveBlending,
+    side: DoubleSide, forceSinglePass: true, toneMapped: false,
+  });
+  const m = new Mesh(geo, mat);
+  m.name = 'ult-cataclysm-lava-cracks';
+  m.position.y = 0.12;
+  m.frustumCulled = false;
+  m.renderOrder = 4;
+  return m;
+}
+
+/** 3D 實體不透明 discard 翻湧塵雲與周邊火柱（參考 meteor-strike / billowing-airburst，1 draw call） */
+function createUltDustPlumesMesh(u: CataclysmUniforms, count = 34): Mesh {
+  const base = new IcosahedronGeometry(1.0, 1);
+  const geo = makeSeededCataclysmGeo(base, count, 81101);
+  base.dispose();
+  const mat = new ShaderMaterial({
+    name: 'UltCataclysmDustPlumes',
+    uniforms: { ...u },
+    vertexShader: /* glsl */ `
+      attribute vec4 aSeed;
+      uniform float uFinaleAge, uActive;
+      varying vec3 vNorm, vLocal;
+      varying float vLife, vHeat;
+      void main() {
+        if (uActive < 0.001 || uFinaleAge <= 0.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+        float t = clamp((uFinaleAge - aSeed.x * 0.35) / (3.4 + aSeed.w * 1.6), 0.0, 1.0);
+        vLife = t;
+        vHeat = clamp((1.0 - t * 2.4) * (0.4 + 0.6 * aSeed.z), 0.0, 1.0);
+        float ang = aSeed.y * 6.2831853 + t * (0.45 - aSeed.z * 0.9);
+        float rad = mix(1.4 + aSeed.z * 4.5, 6.8 + aSeed.z * 7.8, pow(t, 0.65));
+        float rise = pow(t, 0.72) * (5.2 + aSeed.w * 8.5);
+        float puff = (1.1 + aSeed.w * 1.35) * mix(0.45, 2.45, pow(t, 0.55));
+        vec3 p = position * puff;
+        vLocal = position;
+        vNorm = normalize(normal);
+        vec3 wp = p + vec3(cos(ang) * rad, rise + 0.4, sin(ang) * rad);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(wp, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uActive, uFinaleAge;
+      varying vec3 vNorm, vLocal;
+      varying float vLife, vHeat;
+      float h3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+      float n3(vec3 p) {
+        vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
+          mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+      void main() {
+        if (uActive < 0.001 || uFinaleAge <= 0.0 || vLife >= 0.995) discard;
+        float nv = n3(vLocal * 2.4 + vec3(0.0, -vLife * 2.6, 0.0));
+        // 不透明實體煙侵蝕穿洞溶解（VISUAL_STANDARD 第 4 節）
+        float dissolve = smoothstep(0.48, 0.99, vLife) * 0.96;
+        if (nv < dissolve) discard;
+        float ndl = clamp(dot(normalize(vNorm), normalize(vec3(0.35, 0.85, 0.4))) * 0.5 + 0.5, 0.0, 1.0);
+        vec3 smokeDark = vec3(0.14, 0.10, 0.16);
+        vec3 smokeLit = vec3(0.42, 0.34, 0.38);
+        vec3 col = mix(smokeDark, smokeLit, smoothstep(0.32, 0.72, ndl + (nv - 0.5) * 0.25));
+        vec3 fire = mix(vec3(1.0, 0.36, 0.08), vec3(1.0, 0.90, 0.65), smoothstep(0.35, 0.95, vHeat));
+        col = mix(col, fire * 1.45, vHeat * smoothstep(0.25, 0.85, nv));
+        gl_FragColor = vec4((vec3(1.0) - exp(-col * 1.15)) * 1.15, 1.0);
+      }
+    `,
+    transparent: false, depthWrite: true, side: DoubleSide,
+  });
+  const m = new Mesh(geo, mat);
+  m.name = 'ult-cataclysm-dust-plumes';
+  m.frustumCulled = false;
+  m.renderOrder = 3;
+  return m;
+}
+
+/** 爆炸後拋向高空並於長餘韻中緩慢翻滾落下的碎屑與餘燼（96 塊，1 draw call） */
+function createUltFallingDebrisMesh(u: CataclysmUniforms, count = 96): Mesh {
+  const base = new IcosahedronGeometry(0.18, 0);
+  const geo = makeSeededCataclysmGeo(base, count, 82213);
+  base.dispose();
+  const mat = new ShaderMaterial({
+    name: 'UltCataclysmFallingDebris',
+    uniforms: { ...u },
+    vertexShader: /* glsl */ `
+      attribute vec4 aSeed;
+      uniform float uFinaleAge, uActive;
+      varying float vEmber, vAlpha;
+      varying vec3 vNorm;
+      void main() {
+        if (uActive < 0.001 || uFinaleAge <= 0.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+        float t = uFinaleAge;
+        float life = 3.2 + aSeed.w * 2.0;
+        float normT = clamp(t / life, 0.0, 1.0);
+        // 低重力慢落拋物線，營造毀天滅地後的沉重餘韻
+        float ang = aSeed.x * 6.2831853;
+        float vHoriz = 2.4 + aSeed.y * 5.6;
+        float vUp = 9.5 + aSeed.z * 8.5;
+        float grav = 4.6 + aSeed.w * 2.2;
+        float r = 1.2 + aSeed.y * 4.5 + vHoriz * pow(t, 0.75);
+        float y = max(0.08, 0.4 + vUp * t - 0.5 * grav * t * t);
+        float spin = t * (3.0 + aSeed.z * 5.0) + aSeed.x * 6.28;
+        float c = cos(spin), s = sin(spin);
+        vec3 sc = position * vec3(0.7 + aSeed.x * 1.1, 0.45 + aSeed.y * 0.9, 0.65 + aSeed.z * 1.0);
+        vec3 rp = vec3(sc.x * c - sc.z * s, sc.y, sc.x * s + sc.z * c);
+        vNorm = normalize(vec3(normal.x * c - normal.z * s, normal.y, normal.x * s + normal.z * c));
+        vEmber = (1.0 - smoothstep(0.0, 0.82, normT)) * (0.45 + 0.55 * aSeed.z);
+        vAlpha = 1.0 - smoothstep(0.75, 1.0, normT);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(rp + vec3(cos(ang) * r, y, sin(ang) * r), 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uActive, uFinaleAge;
+      varying float vEmber, vAlpha;
+      varying vec3 vNorm;
+      void main() {
+        if (uActive < 0.001 || uFinaleAge <= 0.0 || vAlpha < 0.03) discard;
+        float ndl = clamp(dot(normalize(vNorm), normalize(vec3(0.3, 0.9, 0.3))) * 0.5 + 0.5, 0.0, 1.0);
+        vec3 rock = mix(vec3(0.10, 0.08, 0.12), vec3(0.28, 0.22, 0.26), ndl);
+        vec3 ember = mix(vec3(1.0, 0.32, 0.06), vec3(1.0, 0.85, 0.48), vEmber);
+        gl_FragColor = vec4(rock + ember * vEmber * 1.35, vAlpha);
+      }
+    `,
+    transparent: true, depthWrite: true, blending: NormalBlending, side: FrontSide,
+  });
+  const m = new Mesh(geo, mat);
+  m.name = 'ult-cataclysm-falling-debris';
+  m.frustumCulled = false;
+  m.renderOrder = 4;
+  return m;
+}
 
 interface UltInstance {
   active: boolean;
@@ -54,6 +314,15 @@ interface UltInstance {
  */
 export class UltimatePillarSkill {
   readonly group = new Group();
+  private readonly aftermathGroup = new Group();
+  private readonly cataclysmUniforms: CataclysmUniforms;
+  private readonly aftermathMeshes: Mesh[] = [];
+  private aftermathActive = false;
+  private aftermathAge = 0;
+  private shockAge = 99;
+  private crackAge = -1;
+  private finaleAge = -1;
+  private prewarmed = false;
   private readonly pool: UltInstance[] = [];
   private readonly tmpBlast = new Vector3();
   private readonly tmpDir = new Vector3();
@@ -61,6 +330,27 @@ export class UltimatePillarSkill {
 
   constructor(private readonly vfx: VfxManager) {
     this.group.name = 'ultimatePillarSkill';
+    this.aftermathGroup.name = 'ultCataclysmAftermath';
+    this.cataclysmUniforms = {
+      uAge: { value: 0 },
+      uShockAge: { value: 99 },
+      uShockScale: { value: 1 },
+      uCrackAge: { value: -1 },
+      uFinaleAge: { value: -1 },
+      uActive: { value: 0 },
+    };
+    const shockRing = createUltShockRingMesh(this.cataclysmUniforms);
+    const lavaCracks = createUltLavaCracksMesh(this.cataclysmUniforms);
+    const dustPlumes = createUltDustPlumesMesh(this.cataclysmUniforms, 34);
+    const fallingDebris = createUltFallingDebrisMesh(this.cataclysmUniforms, 96);
+    this.aftermathMeshes.push(shockRing, lavaCracks, dustPlumes, fallingDebris);
+    // 開局保持可見（uActive=0 時位於裁切空間外不耗像素）讓 Game.init() compile/render 自動完成預熱
+    for (const m of this.aftermathMeshes) {
+      m.onBeforeRender = () => { this.prewarmed = true; };
+      this.aftermathGroup.add(m);
+    }
+    this.group.add(this.aftermathGroup);
+
     for (let i = 0; i < MAX_ACTIVE; i++) {
       this.pool.push({
         active: false,
@@ -116,7 +406,7 @@ export class UltimatePillarSkill {
     ctx.onCasterFloat(skip ? 1.8 : 2.0, true);
   }
 
-  /** 以真實時間 realDt 推進 0–1.0–3.3–3.9 秒三階段演出（讓 0.5× 慢動作只影響其他物件） */
+  /** 以真實時間 realDt 推進 0–1.0–3.3–3.9 秒三階段演出與終結後的長餘韻（塵雲＋慢落碎屑） */
   update(realDt: number): void {
     for (const inst of this.pool) {
       if (!inst.active || !inst.ctx) continue;
@@ -126,6 +416,19 @@ export class UltimatePillarSkill {
         continue;
       }
       this.stepInstance(inst);
+    }
+    if (this.aftermathActive && realDt > 0) {
+      this.aftermathAge += realDt;
+      this.shockAge += realDt;
+      if (this.crackAge >= 0) this.crackAge += realDt;
+      if (this.finaleAge >= 0) this.finaleAge += realDt;
+      this.cataclysmUniforms.uAge.value = this.aftermathAge;
+      this.cataclysmUniforms.uShockAge.value = this.shockAge;
+      this.cataclysmUniforms.uCrackAge.value = this.crackAge;
+      this.cataclysmUniforms.uFinaleAge.value = this.finaleAge;
+      const done = (this.finaleAge >= 0 && this.finaleAge >= AFTERMATH_TOTAL_SEC)
+        || (this.finaleAge < 0 && this.aftermathAge >= 7.5);
+      if (done) this.hideAftermath();
     }
   }
 
@@ -178,39 +481,117 @@ export class UltimatePillarSkill {
     const ctx = inst.ctx!;
     const hit = inst.targetPos;
     const ult = EXPLOSION_PRESETS.ultimate;
-    const broken = ctx.destruction.explode(hit, ult.radius + 2.5, ult.force + 1.5, 0.55);
+    // 終結大爆擴大破壞半徑至 12–14 m：中心巨爆自動刻出 8 m 熔岩深坑＋外圍 6 向連環破拆令周邊建築崩塌
+    let broken = ctx.destruction.explode(hit, 13.0, ult.force + 3.2, 0.68);
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2 + 0.25;
+      this.tmpBlast.set(hit.x + Math.cos(a) * 7.2, hit.y + 0.8, hit.z + Math.sin(a) * 7.2);
+      broken += ctx.destruction.explode(this.tmpBlast, 6.8, ult.force + 1.4, 0.52);
+    }
     gameAudio.play('ultFinale', hit);
 
+    this.triggerAftermathWave(hit, true, 1.0);
     this.vfx.spawn('standalone/starblade-explosion', {
       position: hit,
-      size: 1.45,
+      size: 1.85,
       realTime: true,
     });
-    // 終結大爆瞬間觸發 00GameDevs 衝擊幀（400 ms 黑白反相剪影＋星芒爆光）
+    this.vfx.spawn('presets/shockwave', {
+      position: hit,
+      size: 2.25,
+      color: '#ffd88a',
+      realTime: true,
+    });
+    this.vfx.spawn('presets/billowing-airburst', {
+      position: hit,
+      size: 1.65,
+      color: '#ff7a2a',
+      realTime: true,
+    });
+    this.vfx.spawn('presets/smoke-puff', {
+      position: hit,
+      size: 2.2,
+      color: '#5a4a5e',
+      realTime: true,
+    });
+    // 終結大爆瞬間觸發 00GameDevs 衝擊幀與強白閃（400 ms 黑白反相剪影＋強光餘韻）
     ctx.onImpactFrame?.(hit);
-    ctx.onScreenFlash?.(0.36, 'ultimate');
-    ctx.onImpact(broken, 0.96, 0.42);
+    ctx.onScreenFlash?.(0.82, 'ultimate');
+    ctx.onImpact(broken, 1.0, 0.56);
   }
 
   private triggerUltExplode(inst: UltInstance, waveIdx: number): void {
     const ctx = inst.ctx!;
     const hit = inst.targetPos;
     const ult = EXPLOSION_PRESETS.ultimate;
-    let broken = ctx.destruction.explode(hit, ult.radius, ult.force, ult.upward);
-    // 第一波＝光柱貫地瞬間：起光柱轟鳴（持續到終結大爆），每波再加一下連爆轟
+    // 光束落點破壞範圍加大（10–13 m）：中心重爆＋外環破拆＋地形熔岩凹坑
+    let broken = ctx.destruction.explode(hit, ult.radius + 3.5, ult.force + 1.8, ult.upward + 0.1);
     if (waveIdx === 0) gameAudio.play('ultPillar', hit, 1, PHASE_PILLAR_END - PHASE_CHARGE);
-    gameAudio.play('ultBlast', hit, 0.8 + waveIdx * 0.1);
-    this.tmpBlast.set(hit.x, hit.y + 3.2 + waveIdx * 2.4, hit.z);
-    broken += ctx.destruction.explode(this.tmpBlast, ult.radius, ult.force, ult.upward);
-    if (waveIdx === 1) {
-      for (let k = 0; k < 4; k++) {
-        const a = (k / 4) * Math.PI * 2;
-        this.tmpBlast.set(hit.x + Math.cos(a) * 4.2, hit.y + 1.6, hit.z + Math.sin(a) * 4.2);
-        broken += ctx.destruction.explode(this.tmpBlast, ult.radius * 0.85, ult.force, ult.upward);
+    gameAudio.play('ultBlast', hit, 0.85 + waveIdx * 0.1);
+    this.tmpBlast.set(hit.x, hit.y + 3.4 + waveIdx * 2.4, hit.z);
+    broken += ctx.destruction.explode(this.tmpBlast, ult.radius + 2.0, ult.force + 1.0, ult.upward);
+
+    const ringCount = waveIdx === 1 ? 6 : 4;
+    const ringDist = waveIdx === 1 ? 6.6 : 5.2;
+    for (let k = 0; k < ringCount; k++) {
+      const a = (k / ringCount) * Math.PI * 2 + waveIdx * 0.45;
+      this.tmpBlast.set(hit.x + Math.cos(a) * ringDist, hit.y + 1.1, hit.z + Math.sin(a) * ringDist);
+      broken += ctx.destruction.explode(this.tmpBlast, ult.radius * 0.95, ult.force + 0.6, ult.upward);
+      // 外圈噴發火柱與翻湧火焰（僅使用玩家／世界 VFX，絕不與 Boss 共用）
+      if (k % 2 === 0) {
+        this.vfx.spawn('presets/fire-explosion', {
+          position: this.tmpBlast,
+          size: 1.35 + waveIdx * 0.2,
+          color: '#ff9638',
+          realTime: true,
+        });
       }
     }
+
+    this.triggerAftermathWave(hit, false, 0.72 + waveIdx * 0.12);
+    this.vfx.spawn('presets/shockwave', {
+      position: hit,
+      size: 1.55 + waveIdx * 0.25,
+      color: '#ffca72',
+      realTime: true,
+    });
+    if (waveIdx === 0) {
+      this.vfx.spawn('presets/fire-vortex', {
+        position: hit,
+        size: 1.45,
+        color: '#ff8a2a',
+        realTime: true,
+      });
+    }
     if (broken > 0) ctx.onWorldHit?.(hit, true);
-    ctx.onImpact(broken, 0.55, 0.28);
+    ctx.onImpact(broken, 0.68, 0.34);
+  }
+
+  private triggerAftermathWave(hit: Vector3, isFinale: boolean, shockScale: number): void {
+    this.aftermathGroup.position.copy(hit);
+    this.aftermathGroup.visible = true;
+    this.aftermathActive = true;
+    this.shockAge = 0;
+    this.cataclysmUniforms.uShockScale.value = shockScale;
+    this.cataclysmUniforms.uActive.value = 1;
+    if (this.crackAge < 0) {
+      this.aftermathAge = 0;
+      this.crackAge = 0;
+    }
+    if (isFinale) this.finaleAge = 0;
+  }
+
+  private hideAftermath(): void {
+    this.aftermathActive = false;
+    this.aftermathAge = 0;
+    this.shockAge = 99;
+    this.crackAge = -1;
+    this.finaleAge = -1;
+    this.cataclysmUniforms.uActive.value = 0;
+    this.cataclysmUniforms.uShockAge.value = 99;
+    this.cataclysmUniforms.uCrackAge.value = -1;
+    this.cataclysmUniforms.uFinaleAge.value = -1;
+    if (this.prewarmed) this.aftermathGroup.visible = false;
   }
 
   private applyPillarDamage(inst: UltInstance, isFinale: boolean): void {
@@ -266,9 +647,16 @@ export class UltimatePillarSkill {
 
   reset(): void {
     for (const inst of this.pool) this.endInstance(inst);
+    this.hideAftermath();
   }
 
   dispose(): void {
     this.reset();
+    for (const m of this.aftermathMeshes) {
+      m.geometry.dispose();
+      (m.material as ShaderMaterial).dispose();
+    }
+    this.aftermathMeshes.length = 0;
+    this.aftermathGroup.clear();
   }
 }

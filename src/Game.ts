@@ -20,6 +20,7 @@ import {
 } from './gameplay/boss';
 import { LightCountMonitor, type LightCountReport } from './gameplay/boss/BossFirstUseDebug';
 import { COMBAT_CONST, type CombatSkillKind, type CombatTarget, type DamageEvent } from './gameplay/combat/types';
+import { runDebugCastPoses, type CastPosesDebugReport } from './gameplay/player/CastPoseDebugRunner';
 import { runDebugClipTest, type ClipTestReport } from './gameplay/player/ClipTestRunner';
 import { MageAvatar } from './gameplay/player/MageAvatar';
 import { PlayerController } from './gameplay/player/PlayerController';
@@ -29,6 +30,7 @@ import { LAYER_DETAIL, LAYER_PROP } from './render/Layers';
 import { disposeLoaders } from './render/Loaders';
 import { QUALITY_LABELS } from './render/Quality';
 import { RenderPipeline } from './render/RenderPipeline';
+import { UltSkyShift } from './render/UltSkyShift';
 import { bindChargeDebugGui, getChargeDuration } from './skills/ChargeTuning';
 import { SkillManager, type CastChargeKind, type DebugChargeResult } from './skills/SkillManager';
 import type { ElementId } from './skills/types';
@@ -45,6 +47,7 @@ import { UiState, type AimTargetKind, type ScreenPoint } from './ui/UiState';
 import { BossVfx } from './vfx/BossVfx';
 import type { VfxHandle } from './vfx/types';
 import { resolveVfxId, VFX_IDS, VFX_LIBRARY } from './vfx/VfxLibrary';
+import { UltChargeShow } from './vfx/UltChargeShow';
 import { VfxManager } from './vfx/VfxManager';
 
 export type GameState = 'loading' | 'title' | 'intro' | 'playing' | 'paused' | 'ended' | 'bench';
@@ -170,6 +173,8 @@ export class Game {
   readonly camera: ThirdPersonCamera;
   readonly atmosphere: Atmosphere;
   readonly level: ArenaLevel;
+  readonly ultSkyShift: UltSkyShift;
+  readonly ultChargeShow: UltChargeShow;
   readonly player: PlayerController;
   readonly avatar: MageAvatar;
   readonly opponent: StoneGolemBoss;
@@ -238,6 +243,7 @@ export class Game {
     this.input = new Input(canvas, bus);
     this.input.setClock(() => this.time.realElapsed);
     this.camera = new ThirdPersonCamera(physics);
+    this.camera.syncDefaultTuning(this.tuning.camera);
     this.camera.camera.layers.enable(LAYER_DETAIL);
     this.camera.camera.layers.enable(LAYER_PROP);
 
@@ -247,6 +253,13 @@ export class Game {
 
     // 關卡雲海、草地透光與遠景剪影維持對準天空太陽 sunDiscDirection，與主光分離
     this.level = new ArenaLevel(this.scene, physics, this.tuning, this.atmosphere.sunDiscDirection);
+    this.ultSkyShift = new UltSkyShift({
+      atmosphere: this.atmosphere,
+      cloudSea: this.level.cloudSea,
+      distantTargets: [this.level.terrain, this.level.setpieces],
+    });
+    this.ultChargeShow = new UltChargeShow();
+    this.scene.add(this.ultChargeShow.group);
     this.avatar = new MageAvatar(physics);
     this.scene.add(this.avatar.root, this.avatar.trailPool.mesh);
     this.player = new PlayerController(physics, this.level.playerStart, this.level.playerStartYaw, this.tuning.move);
@@ -365,6 +378,7 @@ export class Game {
     await this.vfx.prewarm(this.pipeline.renderer, this.camera.camera, this.scene);
     await this.bossVfx.prewarm(this.pipeline.renderer, this.camera.camera, this.scene);
     this.skills.prewarmCharge(this.pipeline.renderer, this.camera.camera, this.scene);
+    this.ultChargeShow.prewarm(this.pipeline.renderer, this.camera.camera, this.scene);
     this.pipeline.prewarmImpactFrame();
 
     // 預熱建築破壞系統（全部 archParts / fractureShards / 煙塵裂紋與陰影 depth program）與 Boss 材質／核心／粒子池
@@ -567,7 +581,7 @@ export class Game {
       get velocity() { return self.player.velocity; },
       get alive() { return self.playerHp > 0; },
       radius: 0.42,
-      height: 1.25,
+      height: 1.75,
     };
     const oppTarget: CombatTarget = {
       id: 'opponent',
@@ -731,6 +745,7 @@ export class Game {
     this.level.applyTuning(this.tuning, this.atmosphere.sunDiscDirection);
     this.vfx.applyQuality(this.settings.quality);
     this.skills.applyQuality(this.settings.quality);
+    this.ultChargeShow.applyQuality(this.settings.quality);
     this.bus.emit('quality:applied', { level: this.settings.quality });
   }
 
@@ -1839,6 +1854,87 @@ export class Game {
       report,
     );
     return report;
+  }
+
+  /**
+   * T14b 大招天地變色＋儲能魔法陣自動展示（?debug 下呼叫 window.__game.debugUltShow(seconds)）：
+   * 以真實時間播放天地變色（0→1→0）、天頂旋轉雲渦、雲隙電光與多層儲能魔法陣匯聚，方便截圖與驗收。
+   */
+  async debugUltShow(seconds = 3.2): Promise<{
+    durationSec: number;
+    peakSkyWeight: number;
+    chargeDrawCalls: number;
+    lightsChanged: boolean;
+  }> {
+    this.ensureDebugPlaying(true);
+    const dur = Math.max(0.6, seconds);
+    const anchor = this.player.position.clone();
+    this.ultSkyShift.setCenter(anchor);
+    this.ultChargeShow.start(anchor);
+
+    let peakWeight = 0;
+    let peakDC = 0;
+    let stopped = false;
+    const startMs = performance.now();
+    let prevMs = startMs;
+
+    await new Promise<void>((resolve) => {
+      const tick = (now: number): void => {
+        const realDt = Math.min(0.05, Math.max(0.001, (now - prevMs) / 1000));
+        prevMs = now;
+        const elapsed = (now - startMs) / 1000;
+        const u = Math.min(1, elapsed / dur);
+
+        // 天地變色曲線：前 22% 迅速壓暗變紫、中段維持滿載、尾段 20% 完整還原至 0
+        const w = u < 0.22
+          ? u / 0.22
+          : u < 0.80
+            ? 1.0
+            : Math.max(0, 1 - (u - 0.80) / 0.20);
+        this.ultSkyShift.setCenter(this.player.position);
+        this.ultSkyShift.setWeight(w);
+        this.ultSkyShift.update(realDt);
+        if (w > peakWeight) peakWeight = w;
+
+        // 儲能進度：前 80% 由 0→1（尾段觸發強光收縮），之後平滑收尾
+        this.ultChargeShow.setPosition(this.player.position);
+        if (u < 0.80) {
+          this.ultChargeShow.setProgress(Math.min(1, u / 0.80));
+        } else if (!stopped) {
+          stopped = true;
+          this.ultChargeShow.setProgress(1);
+          this.ultChargeShow.stop();
+        }
+        this.ultChargeShow.update(realDt);
+        peakDC = Math.max(peakDC, this.ultChargeShow.getActiveDrawCalls());
+
+        if (elapsed >= dur + 0.38) {
+          this.ultSkyShift.setWeight(0);
+          this.ultChargeShow.reset();
+          resolve();
+          return;
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+
+    const lightRep = this.debugLightCount();
+    return {
+      durationSec: dur,
+      peakSkyWeight: Number(peakWeight.toFixed(3)),
+      chargeDrawCalls: peakDC,
+      lightsChanged: lightRep.changed,
+    };
+  }
+
+  /**
+   * 除錯主角全套 9 招專屬施法動作對齊檢驗（?debug 下呼叫 window.__game.debugCastPoses()）：
+   * 逐招定格至出手幀並量度杖頭／掌心與實際發射點距離（須 < 0.15 m），同步回報寫實身形頭身比與身高。
+   */
+  debugCastPoses(): CastPosesDebugReport {
+    this.ensureDebugPlaying(true);
+    return runDebugCastPoses(this.avatar, (kind, out) => this.skills.getCastOriginForKind(kind, out));
   }
 
   /** 巨型石魔像 Boss 別名（與 opponent 指向同一實例，方便 T9c2 與外部檢視） */

@@ -228,6 +228,8 @@ uniform vec3 uColorInk;
 uniform vec3 uColorSunRim;
 uniform vec3 uFogColor;
 uniform float uGlobalOpacity;
+uniform float uUltWeight;
+uniform float uUltTime;
 
 varying vec3 vNormalW;
 varying vec3 vLocalPos;
@@ -357,6 +359,20 @@ void main() {
 
   // 線性 HDR 動態範圍壓縮（保持柔亮空氣感，低於 Bloom 門檻 0.96 不爆白）
   col = (vec3(1.0) - exp(-col * 1.24)) * 0.78;
+  // 大招天地變色：雲體轉暗紫紅、壓暗亮部、雲隙偶發冷紫電光閃爍
+  float uw = clamp(uUltWeight, 0.0, 1.0);
+  if (uw > 0.001) {
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3 ultDark = mix(vec3(0.055, 0.020, 0.115), vec3(0.24, 0.068, 0.22), clamp(luma * 1.15, 0.0, 1.0));
+    // 雲瓣裂隙（低 microCrevice / 邊緣槽溝）電光閃爍
+    float cellT = floor(uUltTime * 6.5);
+    vec2 flashGrid = floor(vWorldPos.xz * 0.045);
+    float fHash = hash31(vec3(flashGrid, cellT));
+    float fPulse = smoothstep(0.82, 0.99, fHash) * pow(1.0 - fract(uUltTime * 6.5), 2.4);
+    float crevice = (1.0 - smoothstep(0.18, 0.52, microCrevice)) * smoothstep(0.20, 0.65, formField);
+    vec3 bolt = vec3(0.92, 0.56, 1.0) * crevice * fPulse * 1.35;
+    col = mix(col, ultDark + bolt, uw);
+  }
   col += (dither - 0.5) * (0.8 / 255.0);
   gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
 }
@@ -416,6 +432,8 @@ uniform vec3 uColorInk;
 uniform vec3 uColorSunRim;
 uniform vec3 uFogColor;
 uniform float uGlobalOpacity;
+uniform float uUltWeight;
+uniform float uUltTime;
 
 varying vec3 vWorldPos;
 varying vec3 vNormalW;
@@ -495,6 +513,19 @@ void main() {
   col = mix(col, hzCol * mix(0.88, 1.06, bCream), clamp(midLayer * 0.26 + farLayer * 0.52, 0.0, 0.78));
 
   col = (vec3(1.0) - exp(-col * 1.22)) * 0.76;
+  // 大招天地變色：雲海深底層轉暗紫，波谷裂隙透出紫白電光閃爍
+  float uw = clamp(uUltWeight, 0.0, 1.0);
+  if (uw > 0.001) {
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3 ultBed = mix(vec3(0.042, 0.015, 0.095), vec3(0.22, 0.058, 0.21), clamp(luma * 1.15, 0.0, 1.0));
+    float cellT = floor(uUltTime * 6.0);
+    vec2 flashCell = floor(vWorldPos.xz * 0.032);
+    float fHash = hash31(vec3(flashCell, cellT));
+    float fPulse = smoothstep(0.80, 0.99, fHash) * pow(1.0 - fract(uUltTime * 6.0), 2.2);
+    float valley = (1.0 - smoothstep(0.18, 0.48, billowHeight)) * smoothstep(25.0, 260.0, radial) * (1.0 - smoothstep(260.0, 440.0, radial));
+    vec3 bolt = vec3(0.88, 0.50, 1.0) * valley * fPulse * 1.45;
+    col = mix(col, ultBed + bolt, uw);
+  }
   col += (dither - 0.5) * (0.8 / 255.0);
   gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
 }

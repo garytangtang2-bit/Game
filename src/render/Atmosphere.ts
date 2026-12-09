@@ -87,8 +87,20 @@ export class Atmosphere {
   private readonly stormHemiSky = new Color('#622cd4');
   private readonly stormHemiGround = new Color('#190a36');
   private readonly stormFogColor = new Color('#3c1b66');
+  /** 大招「星劍焚界」天地變色目標色（冷暗主光、深紫環境光、暗紫紅霧） */
+  private readonly ultSunColor = new Color('#6a5898');
+  private readonly ultHemiSky = new Color('#52247e');
+  private readonly ultHemiGround = new Color('#160824');
+  private readonly ultFogColor = new Color('#260c34');
+  private baseFogDensity = 0.0017;
   private skyDarken = 0;
   private ultDim = 0;
+  private ultSkyWeight = 0;
+  private ultSkyTime = 0;
+  private readonly ultSkyCenter = new Vector3();
+  private readonly tmpHemiSky = new Color();
+  private readonly tmpHemiGround = new Color();
+  private readonly tmpFogCol = new Color();
   /** 已套用 shader 修補的受光材質 */
   private readonly patchedMaterials = new Set<Material>();
 
@@ -207,6 +219,7 @@ export class Atmosphere {
     this.baseEnvIntensity = Math.max(light.envIntensity * 1.65, 0.48);
     this.baseExposure = light.exposure;
     this.baseFogColor.set(fog.color);
+    this.baseFogDensity = fog.density;
     if (this.scene.fog instanceof FogExp2) {
       this.scene.fog.density = fog.density;
     }
@@ -279,24 +292,58 @@ export class Atmosphere {
     this.applyDarkenState();
   }
 
+  /** 大招「星劍焚界」天地變色（只調整現有燈光與 uniform，絕不增減燈或重編譯材質） */
+  setUltSkyShift(weight: number, time?: number, center?: Vector3): void {
+    const w = Math.max(0, Math.min(1, weight));
+    const timeChanged = time !== undefined && Math.abs(time - this.ultSkyTime) > 1e-5;
+    const weightChanged = Math.abs(w - this.ultSkyWeight) > 1e-5;
+    if (time !== undefined) this.ultSkyTime = time;
+    if (center) this.ultSkyCenter.copy(center);
+    if (!weightChanged && !timeChanged && !center) return;
+    this.ultSkyWeight = w;
+    if (this.proceduralSkyMat) {
+      const u = this.proceduralSkyMat.uniforms;
+      if (u['uUltWeight']) u['uUltWeight'].value = w;
+      if (u['uUltTime']) u['uUltTime'].value = this.ultSkyTime;
+      (u['uUltCenter']?.value as Vector3 | undefined)?.copy(this.ultSkyCenter);
+    }
+    if (weightChanged) this.applyDarkenState();
+  }
+
+  /** 取得基準霧色與霧密度（供 UltSkyShift 精準 lerp 與 w=0 完全還原） */
+  getBaseFog(): { readonly color: Color; readonly density: number } {
+    return { color: this.baseFogColor, density: this.baseFogDensity };
+  }
+
   private applyDarkenState(): void {
     const k = this.skyDarken;
     const u = this.ultDim;
+    const w = this.ultSkyWeight;
     if (this.proceduralSkyMat) {
       this.proceduralSkyMat.uniforms['uDarken']!.value = Math.max(k, u * 0.35);
+      if (this.proceduralSkyMat.uniforms['uUltWeight']) {
+        this.proceduralSkyMat.uniforms['uUltWeight'].value = w;
+      }
     }
-    // 雷龍壓暗 36%；大招讀條輕微變暗約 26%，令天空金白法陣與光柱成為全場焦點
-    const expMul = (1 - k * 0.36) * (1 - u * 0.26);
-    const sunMul = (1 - k * 0.58) * (1 - u * 0.32);
-    const envMul = (1 - k * 0.45) * (1 - u * 0.28);
+    // 雷龍壓暗 36%；大招讀條微暗 26%；大招天地變色進一步壓暗主光並轉冷紫，令魔法陣與星劍成為全場焦點
+    const expMul = (1 - k * 0.36) * (1 - u * 0.26) * (1 - w * 0.24);
+    const sunMul = (1 - k * 0.58) * (1 - u * 0.32) * (1 - w * 0.72);
+    const envMul = (1 - k * 0.45) * (1 - u * 0.28) * (1 - w * 0.62);
     this.renderer.toneMappingExposure = this.baseExposure * expMul;
     this.sunLight.intensity = this.baseSunIntensity * sunMul;
+    this.sunLight.color.copy(this.sunColor).lerp(this.ultSunColor, w);
     this.scene.environmentIntensity = this.baseEnvIntensity * envMul;
-    this.hemiLight.color.copy(this.baseHemiSky).lerp(this.stormHemiSky, k * 0.85);
-    this.hemiLight.groundColor.copy(this.baseHemiGround).lerp(this.stormHemiGround, k * 0.85);
-    this.hemiLight.intensity = this.baseHemiIntensity * (1 - k * 0.28) * (1 - u * 0.22);
+
+    this.tmpHemiSky.copy(this.baseHemiSky).lerp(this.stormHemiSky, k * 0.85).lerp(this.ultHemiSky, w * 0.92);
+    this.tmpHemiGround.copy(this.baseHemiGround).lerp(this.stormHemiGround, k * 0.85).lerp(this.ultHemiGround, w * 0.92);
+    this.hemiLight.color.copy(this.tmpHemiSky);
+    this.hemiLight.groundColor.copy(this.tmpHemiGround);
+    this.hemiLight.intensity = this.baseHemiIntensity * (1 - k * 0.28) * (1 - u * 0.22) * (1 - w * 0.22);
+
     if (this.scene.fog instanceof FogExp2) {
-      this.scene.fog.color.copy(this.baseFogColor).lerp(this.stormFogColor, k * 0.82);
+      this.tmpFogCol.copy(this.baseFogColor).lerp(this.stormFogColor, k * 0.82).lerp(this.ultFogColor, w * 0.94);
+      this.scene.fog.color.copy(this.tmpFogCol);
+      this.scene.fog.density = this.baseFogDensity * (1 + w * 0.55);
     }
   }
 

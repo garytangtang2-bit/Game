@@ -85,6 +85,8 @@ export class CloudIslandMist {
         uColorSunRim: { value: new Color('#ffd2a6') },
         uFogColor: { value: new Color('#c9a4dc') },
         uGlobalOpacity: { value: tuning.opacity },
+        uUltWeight: { value: 0 },
+        uUltTime: { value: 0 },
       },
       vertexShader: CLOUD_MIST_VERT,
       fragmentShader: CLOUD_MIST_FRAG,
@@ -119,6 +121,12 @@ export class CloudIslandMist {
 
   setFogColor(hex: string): void {
     (this.material.uniforms['uFogColor']?.value as Color | undefined)?.set(hex);
+  }
+
+  /** 設定大招天地變色權重與真實時間（不重編譯材質） */
+  setUltShift(weight: number, time: number): void {
+    if (this.material.uniforms['uUltWeight']) this.material.uniforms['uUltWeight'].value = weight;
+    if (this.material.uniforms['uUltTime']) this.material.uniforms['uUltTime'].value = time;
   }
 
   update(dt: number): void {

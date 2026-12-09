@@ -14,6 +14,12 @@ export interface SunsetSkyUniforms {
   uBelow: { value: Color };
   /** 技能（如雷龍）施放時短暫壓暗天空（0..1） */
   uDarken: { value: number };
+  /** 大招「星劍焚界」天地變色權重（0..1） */
+  uUltWeight: { value: number };
+  /** 大招真實時間（秒），驅動天頂旋轉雲渦與電光閃爍 */
+  uUltTime: { value: number };
+  /** 主角上空渦流中心世界座標 */
+  uUltCenter: { value: Vector3 };
 }
 
 export function createSunsetSkyMaterial(sunDir: Vector3, sunColor: Color): ShaderMaterial {
@@ -27,6 +33,9 @@ export function createSunsetSkyMaterial(sunDir: Vector3, sunColor: Color): Shade
     uHorizon: { value: new Color('#ffe092') },
     uBelow: { value: new Color('#4e3b7a') },
     uDarken: { value: 0.0 },
+    uUltWeight: { value: 0.0 },
+    uUltTime: { value: 0.0 },
+    uUltCenter: { value: new Vector3(0, 0, 0) },
   };
   return new ShaderMaterial({
     name: 'SunsetSky',
@@ -47,6 +56,9 @@ uniform vec3 uLowerMid;
 uniform vec3 uHorizon;
 uniform vec3 uBelow;
 uniform float uDarken;
+uniform float uUltWeight;
+uniform float uUltTime;
+uniform vec3 uUltCenter;
 varying vec3 vDir;
 
 // 三角波＋螢幕空間交錯梯度噪聲，消除 8-bit 天空漸層色帶（banding）
@@ -150,6 +162,54 @@ void main() {
   float dk = clamp(uDarken, 0.0, 1.0);
   color = mix(color, color * 0.16 + stormTint * 0.62, dk);
 
+  // 大招「星劍焚界」天地變色：夕陽轉暗紫紅、天頂近黑、主角上空旋轉雲渦向內捲動＋電光裂隙
+  float uw = clamp(uUltWeight, 0.0, 1.0);
+  if (uw > 0.001) {
+    vec3 ultBelow = vec3(0.025, 0.008, 0.055);
+    vec3 ultHorizon = vec3(0.28, 0.052, 0.155);
+    vec3 ultMid = vec3(0.145, 0.026, 0.145);
+    vec3 ultZenith = vec3(0.014, 0.007, 0.028);
+    vec3 ultSky = mix(ultHorizon, ultMid, smoothstep(0.0, 0.24, up));
+    ultSky = mix(ultSky, ultZenith, smoothstep(0.20, 0.74, up));
+    ultSky = mix(ultSky, ultBelow, smoothstep(0.03, -0.24, h));
+
+    // 日蝕感暗化太陽圓盤與冷紅紫殘暈
+    vec3 eclipseHalo = vec3(0.42, 0.10, 0.24) * pow(sunCos, 6.0) * 0.42 * horizonMask;
+    vec3 eclipseRing = vec3(0.82, 0.26, 0.34) * (disc - discCore * 0.75) * 0.55;
+
+    // 以主角上空為中心的穹頂旋轉雲渦（雲向內捲）
+    vec3 zenithAxis = normalize(vec3((uUltCenter.x - cameraPosition.x) * 0.0045, 1.0, (uUltCenter.z - cameraPosition.z) * 0.0045));
+    vec3 vRight = normalize(cross(vec3(0.0, 0.0, 1.0), zenithAxis));
+    vec3 vFwd = cross(zenithAxis, vRight);
+    float vUp = max(dot(d, zenithAxis), 0.02);
+    vec2 vPlane = vec2(dot(d, vRight), dot(d, vFwd)) / (vUp + 0.22);
+    float vr = length(vPlane);
+    float vang = atan(vPlane.y, vPlane.x);
+    // 旋臂角向扭轉＋向內吸入流動
+    float swirlAngle = vang + 3.2 / (vr + 0.42) - uUltTime * 0.62;
+    vec2 swirlUv = vec2(cos(swirlAngle), sin(swirlAngle)) * (vr * 1.45 + 0.15) - normalize(vPlane + vec2(1e-4)) * (uUltTime * 0.28);
+    float vortexA = skyFbm(swirlUv * 1.65 + vec2(2.4, -1.3));
+    float vortexB = skyFbm(swirlUv * 3.10 + vec2(-vortexA * 1.2, vortexA * 0.85));
+    float armBand = smoothstep(0.36, 0.76, vortexA * 0.66 + vortexB * 0.34);
+    float eyeOpen = smoothstep(0.12, 0.52, vr) * (1.0 - smoothstep(1.95, 3.80, vr)) * smoothstep(0.04, 0.22, up);
+    float eyeGlow = exp(-vr * vr * 5.8) * smoothstep(0.18, 0.55, up);
+    vec3 vortexCloudCol = mix(vec3(0.10, 0.025, 0.13), vec3(0.46, 0.10, 0.24), armBand);
+    vortexCloudCol = mix(vortexCloudCol, vec3(0.74, 0.28, 0.36), smoothstep(0.62, 0.88, vortexB) * 0.48);
+
+    // 雲渦隙縫偶發紫紅電光閃爍
+    float flashCell = floor(uUltTime * 5.5);
+    float flashSeed = skyHash(vec2(flashCell, floor(vang * 2.5)));
+    float flashPulse = smoothstep(0.84, 0.99, flashSeed) * pow(1.0 - fract(uUltTime * 5.5), 2.2);
+    float crackMask = smoothstep(0.64, 0.80, vortexB) * (1.0 - armBand * 0.55) * eyeOpen;
+    vec3 skyLightning = vec3(0.95, 0.55, 1.0) * crackMask * flashPulse * 1.25;
+
+    vec3 ultCol = mix(ultSky, vortexCloudCol, armBand * eyeOpen * 0.82)
+      + eclipseHalo + eclipseRing
+      + vec3(0.78, 0.28, 0.52) * eyeGlow * (0.45 + 0.25 * sin(uUltTime * 4.0))
+      + skyLightning;
+    color = mix(color, ultCol, uw);
+  }
+
   // 微量抖動消除漸層色帶
   color += ignDither(gl_FragCoord.xy) * (1.2 / 255.0);
   gl_FragColor = vec4(max(color, vec3(0.0)), 1.0);
@@ -190,6 +250,9 @@ uniform vec3 uMid;
 uniform vec3 uHorizon;
 uniform vec3 uBelow;
 uniform float uDarken;
+uniform float uUltWeight;
+uniform float uUltTime;
+uniform vec3 uUltCenter;
 varying vec3 vDir;
 void main() {
   vec3 d = normalize(vDir);

@@ -149,6 +149,8 @@ export class CloudSeaSurface {
         uColorSunRim: { value: sharedColors.rim.clone() },
         uFogColor: { value: sharedColors.fog.clone() },
         uGlobalOpacity: { value: tuning.opacity },
+        uUltWeight: { value: 0 },
+        uUltTime: { value: 0 },
       },
       vertexShader: TOON_CLOUD_VERT,
       fragmentShader: TOON_CLOUD_FRAG,
@@ -170,6 +172,8 @@ export class CloudSeaSurface {
         uColorSunRim: { value: sharedColors.rim.clone() },
         uFogColor: { value: sharedColors.fog.clone() },
         uGlobalOpacity: { value: tuning.opacity },
+        uUltWeight: { value: 0 },
+        uUltTime: { value: 0 },
       },
       vertexShader: CLOUD_HALO_VERT,
       fragmentShader: CLOUD_HALO_FRAG,
@@ -206,6 +210,8 @@ export class CloudSeaSurface {
         uColorSunRim: { value: sharedColors.rim.clone() },
         uFogColor: { value: sharedColors.fog.clone() },
         uGlobalOpacity: { value: tuning.opacity },
+        uUltWeight: { value: 0 },
+        uUltTime: { value: 0 },
       },
       vertexShader: CLOUD_BED_VERT,
       fragmentShader: CLOUD_BED_FRAG,
@@ -267,6 +273,14 @@ export class CloudSeaSurface {
     (this.billowMat.uniforms['uFogColor']?.value as Color | undefined)?.set(hex);
     (this.haloMat.uniforms['uFogColor']?.value as Color | undefined)?.set(hex);
     (this.bedMat.uniforms['uFogColor']?.value as Color | undefined)?.set(hex);
+  }
+
+  /** 設定大招天地變色權重與真實時間（不重編譯材質） */
+  setUltShift(weight: number, time: number): void {
+    for (const mat of [this.billowMat, this.haloMat, this.bedMat]) {
+      if (mat.uniforms['uUltWeight']) mat.uniforms['uUltWeight'].value = weight;
+      if (mat.uniforms['uUltTime']) mat.uniforms['uUltTime'].value = time;
+    }
   }
 
   update(dt: number): void {
