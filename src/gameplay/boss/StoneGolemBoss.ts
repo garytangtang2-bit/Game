@@ -392,7 +392,8 @@ export class StoneGolemBoss implements BossEvents {
     const u = this.materials.uniforms;
     u.uBossTime.value = this.elapsed;
     // 閃光強度按傷害（普攻約 0.36、重擊上限 0.65），避免每下都成隻變白剪影、睇唔到石面
-    u.uHitFlash.value = this.hitFlashPeak * Math.min(1, this.hitFlashTimer / 0.14);
+    // R4-6（第 4 次評審：Boss 命中冇閃白）：閃光 0.14 → 0.22 s，命中後幾格都見到
+    u.uHitFlash.value = this.hitFlashPeak * Math.min(1, this.hitFlashTimer / 0.22);
     u.uWeakPointFlash.value = Math.min(1, this.weakPointFlashTimer / 0.22);
     u.uFistBoost.value = this.attacks.fistChargeBoost;
     u.uCoreCharge.value = this.attacks.coreChargeBoost;
@@ -456,7 +457,7 @@ export class StoneGolemBoss implements BossEvents {
     const finalDamage = Math.round(rawAmount * (isWeakPoint ? BOSS_CONST.weakPointMultiplier : 1.0));
 
     this.hp = Math.max(0, this.hp - finalDamage);
-    this.hitFlashTimer = 0.14;
+    this.hitFlashTimer = 0.22;
     this.hitIntensity = Math.min(1, finalDamage / 320);
     // 細傷害觸發局部岩石抖動；弱點命中觸發核心閃白與身體退半步
     this.minorHitTimer = 0.16;

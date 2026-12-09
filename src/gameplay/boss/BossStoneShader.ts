@@ -223,6 +223,7 @@ const STONE_EMISSIVE_FRAG = /* glsl */ `
     }
   }
 
-  totalEmissiveRadiance += runeLight + scorchGlow + sunsetRim + uHitTint * uHitFlash * (0.1 + fr * 2.6) + elemGlow * deathMask;
+  // R4-6：受擊全身底光 0.1 → 0.32（第 4 次評審：Boss 命中冇閃白），邊緣光照舊
+  totalEmissiveRadiance += runeLight + scorchGlow + sunsetRim + uHitTint * uHitFlash * (0.32 + fr * 2.6) + elemGlow * deathMask;
 }
 `;
