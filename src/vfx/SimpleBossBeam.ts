@@ -19,6 +19,7 @@ import {
  * - 蓄力：一條幼身閃爍嘅瞄準線（話畀玩家知會射去邊）
  * - 發射：實心亮芯＋外層光暈，落點一個細光環
  * - 收招：0.15 s 收窄消失
+ * - 配色內白外橙，同 Boss 胸口符文暖橙金（#ffb24a）一致（面試官評審：粉紅平塗似 placeholder）
  * 寬度對齊傷害判定（BOSS_CONST.beamWidth × 0.72），睇到幾闊就打幾闊。
  */
 export class SimpleBossBeam {
@@ -47,14 +48,14 @@ export class SimpleBossBeam {
     const cyl = new CylinderGeometry(1, 1, 1, 18, 1, true);
     cyl.translate(0, 0.5, 0);
     this.coreMat = new MeshBasicMaterial({
-      color: '#fff0fa', transparent: true, opacity: 1, depthWrite: false, toneMapped: false,
+      color: '#fff6e6', transparent: true, opacity: 1, depthWrite: false, toneMapped: false,
     });
     this.glowMat = new MeshBasicMaterial({
-      color: '#ff3d9a', transparent: true, opacity: 0.45, blending: AdditiveBlending,
+      color: '#ff8a2a', transparent: true, opacity: 0.45, blending: AdditiveBlending,
       depthWrite: false, toneMapped: false,
     });
     this.impactMat = new MeshBasicMaterial({
-      color: '#ff7ac0', transparent: true, opacity: 0.8, blending: AdditiveBlending,
+      color: '#ffb24a', transparent: true, opacity: 0.8, blending: AdditiveBlending,
       depthWrite: false, toneMapped: false, side: 2,
     });
     this.core = new Mesh(cyl, this.coreMat);
