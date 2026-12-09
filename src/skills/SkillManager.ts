@@ -508,8 +508,7 @@ export class SkillManager {
     const dur = getChargeDuration(this.chargeTuning, element);
     this.beginCharge(element, hand, dur, false);
     void this.avatar.cast(meta.castKind, dur);
-    // I2：準星下面彈出元素色技能名，玩家即刻知自己放咗乜
-    skillCallout.show(element);
+    // Gary 2026-12-10：放技能完全唔需要技能名彈字（I2 撤回）；閃避斬擊「斬落！」保留
     if (element !== 'lightning') this.arcSuppressSec = 1.5;
     return true;
   }
