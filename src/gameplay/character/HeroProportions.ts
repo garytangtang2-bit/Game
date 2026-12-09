@@ -20,38 +20,23 @@ export interface HeroProportionStats {
   readonly anchors: HeroProportionAnchors;
 }
 
-/** 根據子骨本地位置判斷骨骼主軸（X/Y/Z），沿骨長方向拉長、橫截面微收 */
-function setBoneAxisScale(
-  bone: Object3D,
-  child: Object3D | null,
-  parentAcc: Vector3,
-  targetLen: number,
-  targetGirth: number,
-): void {
-  const dir = child ? child.position : new Vector3(0, 1, 0);
-  const ax = Math.abs(dir.x);
-  const ay = Math.abs(dir.y);
-  const az = Math.abs(dir.z);
-  let sx = targetGirth;
-  let sy = targetGirth;
-  let sz = targetGirth;
-  if (ax >= ay && ax >= az) sx = targetLen;
-  else if (az >= ax && az >= ay) sz = targetLen;
-  else sy = targetLen;
-  bone.scale.set(sx / parentAcc.x, sy / parentAcc.y, sz / parentAcc.z);
-}
-
 /** 取得某骨相對於模型根節點的累積縮放（不含 model 本身） */
 /** 新頭部比例：細個頭令頭身比由 4.4 提升（兜帽下緣同步降低，唔會甩開） */
-const HEAD_SCALE = 0.44;
+const HEAD_SCALE = 0.38;
 
 /**
  * KayKit 原本係極端 Q 版：盤骨到頭頂約 1.7 單位，盤骨到腳踭只有 0.38，露出嘅腳得身高 14%。
  * 腳拉長、身軀壓短，令比例接近真人（Gary 2026-12-09：「個人物睇落好奇怪」）
  */
-const LEG_LEN = 2.3;
+const LEG_LEN = 2.0;
+/** 小腿再拉長（膝頭由身高 20% 升到約 28%） */
+const SHIN_LEN = 1.2;
+/** 上臂、前臂累積長度倍數同粗幼 */
+const UPPER_ARM_LEN = 1.6;
+const FOREARM_LEN = 1.5;
+const ARM_GIRTH = 0.88;
 const LEG_GIRTH = 0.96;
-const TORSO_Y = 0.76;
+const TORSO_Y = 1.0;
 /**
  * 待機姿勢連兜帽尖嘅目標實高（m）。rest pose 同待機差好遠（待機實測高 1.5 倍），
  * 所以最終高度用 Idle 動畫第一格量，唔用 rest pose
@@ -154,30 +139,24 @@ export function applyHeroProportions(
   }
 
   for (const side of ['l', 'r'] as const) {
-    const sign = side === 'l' ? 1 : -1;
-    const ua = get(`upperarm.${side}`);
-    const la = get(`lowerarm.${side}`);
-    const ha = get(`hand.${side}`);
-    if (ua) {
-      getAccScale(ua.parent ?? model, model, pAcc);
-      ua.position.x += sign * 0.045;
-      setBoneAxisScale(ua, la, pAcc, 1.36, 0.86);
-    }
-    if (la) {
-      getAccScale(la.parent ?? model, model, pAcc);
-      setBoneAxisScale(la, ha, pAcc, 1.36, 0.84);
-    }
-    if (ha) {
-      getAccScale(ha.parent ?? model, model, pAcc);
-      ha.scale.set(0.74 / pAcc.x, 0.74 / pAcc.y, 0.74 / pAcc.z);
-    }
+    // 手臂：KayKit 上臂、前臂各得身高 7%（真人約 19%、14%），似兩條短樁。
+    // 子骨都喺本地 Y 軸，上臂拉長 UPPER_ARM_LEN，前臂再乘到 FOREARM_LEN，手腕反向抵消令手掌唔變形
+    const ua = get(`upperarm${side}`);
+    const la = get(`lowerarm${side}`);
+    const wr = get(`wrist${side}`);
+    if (ua) ua.scale.set(ARM_GIRTH, UPPER_ARM_LEN, ARM_GIRTH);
+    if (la) la.scale.set(1, FOREARM_LEN / UPPER_ARM_LEN, 1);
+    if (wr) wr.scale.set(1 / ARM_GIRTH, 1 / FOREARM_LEN, 1 / ARM_GIRTH);
 
     // 腳：用 three.js 刪咗「.」之後嘅真骨骼名。大腿沿骨長（本地 Y）拉長 LEG_LEN，小腿承繼同一縮放，
     // 腳掌反向抵消，靴唔會變長；長袍下擺跟大腿一齊落，露出嘅褲腳由 14% 身高增至約 34%
     const ul = get(`upperleg${side}`);
+    const ll = get(`lowerleg${side}`);
     const ft = get(`foot${side}`);
     if (ul) ul.scale.set(LEG_GIRTH, LEG_LEN, LEG_GIRTH);
-    if (ft) ft.scale.set(1 / LEG_GIRTH, 1 / LEG_LEN, 1 / LEG_GIRTH);
+    // 小腿原本比大腿短一截（真人差唔多長），再乘 SHIN_LEN
+    if (ll) ll.scale.set(1, SHIN_LEN, 1);
+    if (ft) ft.scale.set(1 / LEG_GIRTH, 1 / (LEG_LEN * SHIN_LEN), 1 / LEG_GIRTH);
   }
 
   // 兜帽成個綁喺頭骨，頭縮細、身拉長之後兜帽下緣會同膊頭甩開（實測甩開 0.45 m）。
@@ -322,6 +301,10 @@ function retargetClipsForProportions(
   posDelta: Map<string, Vector3>,
   boneScaleMap: Map<string, Vector3>,
 ): void {
+  // 22 個動畫入面好多條軌道共用同一個 values 陣列（glTF 共用 accessor）。以前逐個動畫改，
+  // 同一條軌道被疊加 7 次：脊椎 +0.06 變 +0.42、胸 +0.07 變 +0.49，腹部因此長咗一大截
+  // （Gary 2026-12-09：「腹部太長」）。記低改過嘅陣列，每條只改一次
+  const done = new Set<ArrayLike<number>>();
   for (const clip of clips) {
     const kept = [];
     for (const track of clip.tracks) {
@@ -339,8 +322,9 @@ function retargetClipsForProportions(
       } else if (prop === 'position' && track instanceof VectorKeyframeTrack) {
         const delta = posDelta.get(boneName);
         const rp = restPos.get(boneName);
-        if (delta && rp) {
+        if (delta && rp && !done.has(track.values)) {
           const vals = track.values;
+          done.add(vals);
           const isHips = boneName === 'hips';
           for (let i = 0; i < vals.length; i += 3) {
             if (isHips) {
