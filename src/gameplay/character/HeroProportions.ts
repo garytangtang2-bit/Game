@@ -1,5 +1,5 @@
 import {
-  type AnimationClip, Box3, Group, type Object3D, Vector3, VectorKeyframeTrack,
+  type AnimationClip, Box3, Group, type Object3D, type SkinnedMesh, Vector3, VectorKeyframeTrack,
 } from 'three';
 import { PLAYER_TARGET_HEIGHT } from './AnimConfig';
 
@@ -42,6 +42,41 @@ function setBoneAxisScale(
 }
 
 /** 取得某骨相對於模型根節點的累積縮放（不含 model 本身） */
+/** 新頭部比例：細個頭令頭身比由 4.4 提升（兜帽下緣同步降低，唔會甩開） */
+const HEAD_SCALE = 0.44;
+
+/** 兜帽下緣蓋過膊頭頂嘅比例（兜帽高 × 0.16） */
+const HOOD_OVERLAP = 0.16;
+
+/**
+ * 蒙皮網格喺目前骨骼姿勢下嘅模型空間高度範圍。
+ * 用 SkinnedMesh.getVertexPosition 計蒙皮後位置，唔受原始綁定座標軸影響。
+ */
+function meshExtentY(model: Object3D, mesh: SkinnedMesh): { min: number; max: number } {
+  model.updateMatrixWorld(true);
+  const pos = mesh.geometry.getAttribute('position');
+  const v = new Vector3();
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    mesh.getVertexPosition(i, v);
+    mesh.localToWorld(v);
+    model.worldToLocal(v);
+    if (v.y < min) min = v.y;
+    if (v.y > max) max = v.y;
+  }
+  return { min, max };
+}
+
+function findMeshByName(model: Object3D, re: RegExp): SkinnedMesh | null {
+  let found: SkinnedMesh | null = null;
+  model.traverse((o) => {
+    const sm = o as SkinnedMesh;
+    if (!found && sm.isSkinnedMesh && re.test(sm.name)) found = sm;
+  });
+  return found;
+}
+
 function getAccScale(node: Object3D, stopAt: Object3D, out: Vector3): Vector3 {
   out.set(1, 1, 1);
   let cur: Object3D | null = node;
@@ -73,6 +108,9 @@ export function applyHeroProportions(
     if (o.name) restPos.set(o.name, o.position.clone());
   });
 
+  // 注意：three.js 載入 glTF 會刪走骨骼名入面嘅「.」（upperarm.l → upperarml），所以下面手腳嘅
+  // upperarm.l 等查詢其實搵唔到、冇生效；試過改成搵得到，手腳加長後軀幹衣領過高、腳仍然好短，
+  // 身形更怪（2026-12-09 實測），所以維持現狀，只修兜帽位置
   const get = (name: string): Object3D | null => model.getObjectByName(name) ?? null;
   const pAcc = new Vector3();
 
@@ -97,10 +135,9 @@ export function applyHeroProportions(
     neck.position.y += 0.03;
   }
   if (head) {
-    // 頭骨精準抵消父骨非均勻縮放並均勻縮至 0.56 倍，令頭部與兜帽飾邊零變形
+    // 頭骨精準抵消父骨非均勻縮放並均勻縮至 HEAD_SCALE 倍，令頭部與兜帽飾邊零變形
     getAccScale(head.parent ?? model, model, pAcc);
-    // 頭維持 0.56：再細（0.42–0.46）兜帽會同膊頭甩開一截（2026-12-09 實測），要連頸骨位置一齊調先可以再縮
-    head.scale.set(0.56 / pAcc.x, 0.56 / pAcc.y, 0.56 / pAcc.z);
+    head.scale.set(HEAD_SCALE / pAcc.x, HEAD_SCALE / pAcc.y, HEAD_SCALE / pAcc.z);
     head.position.y += neck ? 0.03 : 0.08;
   }
 
@@ -140,6 +177,25 @@ export function applyHeroProportions(
     }
   }
 
+  // 兜帽成個綁喺頭骨，頭縮細、身拉長之後兜帽下緣會同膊頭甩開（實測甩開 0.45 m）。
+  // 手腳處理完先量：身體網格頂（膊頭）同兜帽上下緣，頭骨沿模型向上軸移動，
+  // 令兜帽下緣落到膊頭頂之下「兜帽高 × HOOD_OVERLAP」，蓋住頸位
+  const hood = findMeshByName(model, /head/i);
+  const body = findMeshByName(model, /body/i);
+  if (head?.parent && hood && body) {
+    const bodyTop = meshExtentY(model, body).max;
+    const hoodExt = meshExtentY(model, hood);
+    const target = bodyTop - (hoodExt.max - hoodExt.min) * HOOD_OVERLAP;
+    const shift = target - hoodExt.min;
+    if (Number.isFinite(shift)) {
+      const wp = head.getWorldPosition(new Vector3());
+      model.worldToLocal(wp);
+      wp.y += shift;
+      model.localToWorld(wp);
+      head.position.copy(head.parent.worldToLocal(wp));
+    }
+  }
+
   return finalizeProportions(model, clips, restPos, boneScaleMap);
 }
 
@@ -149,6 +205,9 @@ function finalizeProportions(
   restPos: Map<string, Vector3>,
   boneScaleMap: Map<string, Vector3>,
 ): HeroProportionStats {
+  // 注意：three.js 載入 glTF 會刪走骨骼名入面嘅「.」（upperarm.l → upperarml），所以下面手腳嘅
+  // upperarm.l 等查詢其實搵唔到、冇生效；試過改成搵得到，手腳加長後軀幹衣領過高、腳仍然好短，
+  // 身形更怪（2026-12-09 實測），所以維持現狀，只修兜帽位置
   const get = (name: string): Object3D | null => model.getObjectByName(name) ?? null;
   const hips = get('hips');
   const chest = get('chest') ?? model;
@@ -196,14 +255,15 @@ function finalizeProportions(
   model.scale.setScalar(1);
   model.position.set(0, 0, 0);
   model.updateMatrixWorld(true);
-  const rawBox = new Box3().setFromObject(model);
+  // precise＝true：逐頂點計蒙皮後位置（預設用快取包圍盒，骨骼改完唔會更新，會量錯高度）
+  const rawBox = new Box3().setFromObject(model, true);
   const rawHeight = Math.max(0.1, rawBox.max.y - rawBox.min.y);
   const rootScale = PLAYER_TARGET_HEIGHT / rawHeight;
   model.scale.setScalar(rootScale);
   model.position.y = -rawBox.min.y * rootScale;
   model.updateMatrixWorld(true);
 
-  const finalBox = new Box3().setFromObject(model);
+  const finalBox = new Box3().setFromObject(model, true);
   const standingHeightM = Number((finalBox.max.y - finalBox.min.y).toFixed(3));
   const headBaseY = head.getWorldPosition(new Vector3()).y;
   // KayKit 兜帽頂略高於顱頂約 12%，扣減帽尖餘量得出實質頭高並計算頭身比
@@ -236,6 +296,10 @@ function retargetClipsForProportions(
       if (prop === 'scale') {
         // 移除預設 scale 軌道，讓骨骼永久保留載入時套用的寫實縮放（零每幀重算）
         if (boneScaleMap.has(boneName)) continue;
+      } else if (prop === 'position' && boneName === 'head') {
+        // KayKit 動畫嘅頭骨平移同模型 rest pose 唔一致：待機時會將頭推高約 0.37（模型單位），
+        // 令兜帽同衣領甩開一大截。頭部擺動靠旋轉軌道已經足夠，移除平移軌道，頭固定喺載入時擺好嘅位置
+        continue;
       } else if (prop === 'position' && track instanceof VectorKeyframeTrack) {
         const delta = posDelta.get(boneName);
         const rp = restPos.get(boneName);
