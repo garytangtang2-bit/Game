@@ -13,7 +13,7 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 
 ## 心跳（防止兩個 runner 同時做）
 <!-- 每做完一個工作單位（約 15–30 分鐘）就更新呢兩行。另一個 runner 見到 75 分鐘內有更新，就唔好郁，直接結束 -->
-- 最後心跳：2026-12-10 02:05 HKT
+- 最後心跳：2026-12-10 02:15 HKT（Gary 02:12：全自動做唔好停，聽日驗收）
 - 由邊個做緊：主 session（/loop）
 
 ## 續做方法（每次醒返都照做）
@@ -36,7 +36,7 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 | A5 | 土系技能打中 Boss 時大塊黑／橙平面碎片，逐格檢查修靚 | Claude | ✅ 46fed4b |
 | R0 | **常規（Gary 2026-12-10 02:00）**：每完成 5 個項目或者到里程碑，開子代理扮遊戲公司面試官：用試玩版固定流程截圖（開場全景、五個技能各 3 格出手／命中／之後 1 秒、Boss 兩招、主角受擊、飛行），子代理自己睇圖，評分（會唔會請、清晰度、打擊感、畫面精細，各 1–10）同列出不足；結果寫入 docs/REVIEWS.md，低分項目排入隊列最前。下一次：I1–I3 完成後 | Claude＋子代理 | 常規 |
 | I0 | **Gary 2026-12-10 01:50 第四輪（最優先，排喺所有 H 項目之前）**：5 號技能完全唔知發生咩事，白色遮晒；最大問題係放咗技能都唔知自己放咗乜，Boss 招式特效太多令人唔知睇緊乜，成個畫面亂、冇清晰指示。Boss 技能要極度簡化或者換成自己整嘅普通技能 | — | 說明 |
-| I1 | 土系唔再用極大末日隕石（前段白色雲同符文圈遮晒畫面）→ 換返清晰隕石：一粒實心火隕石＋地面紅色落點圈＋一下爆炸，約 1 s，冇白霧 | Claude | 做緊：已換返單粒火隕石 meteor-strike（0.75 倍），實測命中 15000→14132、0 新 program；但截圖仍見 Boss 附近有粉紅大魔法陣＋白光柱（Boss AI 關咗都有）→ 要查係邊個特效（I3 一齊）。02:10 線索：土系施放時 VfxManager 只有 meteor-strike 活躍；場景入面 visible 嘅疑犯：ult-charge-pillars（大招儲能柱，Game.ts ultChargeShow）、spell-indicator-circle-surface、L05_DimensionalRiftRings、HellfirePillarVFX、dab-beam*、DarkPillarBurstVFX、dark-pillar-tempest、ult-cataclysm-shockring——逐個 visible=false 截圖對比搵出粉紅魔法陣＋白光柱 |
+| I1 | 土系唔再用極大末日隕石（前段白色雲同符文圈遮晒畫面）→ 換返清晰隕石：一粒實心火隕石＋地面紅色落點圈＋一下爆炸，約 1 s，冇白霧 | Claude | 做緊：已換返單粒火隕石 meteor-strike（0.75 倍），實測命中 15000→14132、0 新 program；但截圖仍見 Boss 附近有粉紅大魔法陣＋白光柱（Boss AI 關咗都有）→ 要查係邊個特效（I3 一齊）。02:10 線索：土系施放時 VfxManager 只有 meteor-strike 活躍；場景入面 visible 嘅疑犯：ult-charge-pillars（大招儲能柱，Game.ts ultChargeShow）、spell-indicator-circle-surface、L05_DimensionalRiftRings、HellfirePillarVFX、dab-beam*、DarkPillarBurstVFX、dark-pillar-tempest、ult-cataclysm-shockring——逐個 visible=false 截圖對比搵出粉紅魔法陣＋白光柱。02:15 ✔ 搵到：隱藏 ult-charge-pillars（大招儲能柱，src 搜 'ult-charge-pillars'）同 spell-indicator-circle-surface 之後，主角周圍白色漩渦即刻消失，火隕石同 Boss 清楚。下一步：分開兩個測邊個係主因，改成細、淡、唔遮主角（儲能柱只喺腳下細光環；施法圈縮細半透明） |
 | I2 | 「知道自己放咗乜」：施放時準星附近彈出技能名＋元素圖示，落點地面出元素色指示圈；技能本體用元素色、實心剪影 | Claude | 待做 |
 | I3 | Boss 招式極度簡化：列出全部 Boss 招式特效 → 換成自己整嘅簡單招：地面紅色預警圈（0.6–0.8 s）→ 一個簡單實心效果（石柱／落石／衝擊波）→ 細細嘅命中；唔准全畫面白、限制大細、近鏡頭變透明 | Claude | 待做 |
 | I4 | 火系技能都唔用火神劍（留大招），改清晰巨型火球（S3a） | Claude | 待做 |
