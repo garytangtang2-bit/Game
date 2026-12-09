@@ -4,10 +4,14 @@ import { gameAudio } from '../audio';
 import { COMBAT_CONST, type FighterId, type SkillHazard } from '../gameplay/combat/types';
 import type { VfxHandle } from '../vfx/types';
 import type { VfxManager } from '../vfx/VfxManager';
-import { LightningDragonVfx } from '../vfx/LightningDragonVfx';
 import type { SkillCastContext, SkillEffect } from './types';
 
 const MAX_ACTIVE = 3;
+/**
+ * 天雷直劈（H3，Gary 2026-12-10）：雷龍飛行 2–3 s 太慢、近鏡頭時紫色一大嚿遮半畫面、似條蟲蠕動 →
+ * 施放後 0.45 s 一道落雷由目標上空直劈落地，唔使飛行
+ */
+const STRIKE_DELAY_SEC = 0.45;
 const UP = new Vector3(0, 1, 0);
 
 interface LightningInstance {
@@ -22,10 +26,9 @@ interface LightningInstance {
 }
 
 /**
- * 雷元素技能：金刃雷矢＋天降落雷（00GameDevs）
- * - 飛行段：presets/electric-magic-arrow-strike 由手掌直衝準星命中點；
- * - 命中段：呼叫箭矢 hit() 並生成 presets/thunder-strike ＋ presets/energy-burst，
- *   保留原天空壓暗、落點 900 傷害、3 目標連鎖傷害、建築破壞與震屏。
+ * 雷元素技能：天雷直劈（00GameDevs presets/thunder-strike）
+ * - 施放：天空壓暗，0.45 s 後一道落雷由目標上空劈落（玩家飛高都睇到，因為係由天打落）；
+ * - 命中：thunder-strike ＋ 細 energy-burst，保留落點傷害、3 目標連鎖、建築破壞與震屏。
  */
 export class LightningDragonSkill implements SkillEffect {
   readonly element = 'lightning' as const;
@@ -35,13 +38,8 @@ export class LightningDragonSkill implements SkillEffect {
   private readonly hitIdSet = new Set<FighterId>();
   private cursor = 0;
 
-  /** 兩條雷龍輪流用（冷卻 6 s、一條飛行連淡出最多 3.7 s） */
-  private readonly dragons = [new LightningDragonVfx(), new LightningDragonVfx()];
-  private dragonCursor = 0;
-
   constructor(private readonly vfx: VfxManager) {
     this.group.name = 'lightningDragonSkill';
-    for (const d of this.dragons) this.group.add(d.group);
     for (let i = 0; i < MAX_ACTIVE; i++) {
       this.pool.push({
         active: false,
@@ -79,22 +77,19 @@ export class LightningDragonSkill implements SkillEffect {
     inst.active = true;
     inst.impacted = false;
     inst.age = 0;
-    // 雷龍要睇得清游動過程：飛行 2.0–3.0 s（以前雷矢 0.42–1.5 s 一閃即逝）
-    inst.flightDur = Math.max(2.0, Math.min(3.0, 1.8 + dist / 30));
+    // 天雷直劈：固定 0.45 s 後落雷（唔再按距離飛行）
+    void dist;
+    inst.flightDur = STRIKE_DELAY_SEC;
     inst.impactPos.set(tx, ty, tz);
     inst.diveDir.copy(this.tmpCastDir);
     inst.ctx = ctx;
 
-    // 雷電龍：由手掌升空盤旋，游到目標上空再俯衝（Gary 2026-12-09）
-    const dragon = this.dragons.find((d) => !d.busy) ?? this.dragons[this.dragonCursor++ % this.dragons.length]!;
-    dragon.launch(h, inst.impactPos, inst.flightDur);
     inst.vfx = null;
     // 雷矢飛行電流嗡嗡（長度對齊飛行時間）
     gameAudio.play('lightningCast', h, 1, inst.flightDur);
   }
 
   update(dt: number): void {
-    for (const d of this.dragons) d.update(dt);
     for (const inst of this.pool) {
       if (!inst.active || !inst.ctx) continue;
       inst.age += dt;
@@ -114,10 +109,10 @@ export class LightningDragonSkill implements SkillEffect {
 
     const hit = inst.impactPos;
     const isOpponent = ctx.casterId === 'opponent';
-    // 龍頭撞落：落雷同電爆放大（展示級）
-    this.vfx.spawn('presets/thunder-strike', { position: hit, size: 2.4, isOpponent });
+    // 天雷直劈：一道落雷＋細電爆（電爆以前 2.2 倍係紫色大雲，縮到 1.2 倍對齊 6 m 傷害範圍）
+    this.vfx.spawn('presets/thunder-strike', { position: hit, size: 2.0, isOpponent });
     gameAudio.play('thunder', hit);
-    this.vfx.spawn('presets/energy-burst', { position: hit, size: 2.2, isOpponent });
+    this.vfx.spawn('presets/energy-burst', { position: hit, size: 1.2, isOpponent });
 
     let totalBroken = ctx.destruction.explode(hit, COMBAT_CONST.lightningImpactRadius, 10.8, 0.40);
     ctx.onScreenFlash?.(0.40, 'lightning');
@@ -196,13 +191,12 @@ export class LightningDragonSkill implements SkillEffect {
     }
   }
 
-  /** 開場預熱：畫一格完整雷龍，令材質喺 compileAsync 前後都已編譯 */
+  /** 開場預熱：落雷用 VfxManager 預熱池，呢度唔使額外處理 */
   warmup(anchor: Vector3): void {
-    for (const d of this.dragons) d.warmupAt(anchor);
+    void anchor;
   }
 
   reset(): void {
-    for (const d of this.dragons) d.stop();
     for (const inst of this.pool) {
       inst.active = false;
       inst.impacted = false;
