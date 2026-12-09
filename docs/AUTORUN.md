@@ -5,7 +5,7 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 
 ## 心跳（防止兩個 runner 同時做）
 <!-- 每做完一個工作單位（約 15–30 分鐘）就更新呢兩行。另一個 runner 見到 75 分鐘內有更新，就唔好郁，直接結束 -->
-- 最後心跳：2026-12-09 19:50 HKT
+- 最後心跳：2026-12-09 19:38 HKT
 - 由邊個做緊：主 session（/loop）
 
 ## 續做方法（每次醒返都照做）
@@ -27,7 +27,7 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 | A4 | Boss 三階段（66%／33% 轉階段過場、咆哮、加速或新招）；最後一擊慢動作＋鏡頭環繞＋崩塌石雨；勝利評級 S/A/B＋戰績；死亡畫面＋「再來一局」完全重置實測 | Claude（節奏）＋agy（崩塌特效） | ✅ 83475ce |
 | A5 | 土系技能打中 Boss 時大塊黑／橙平面碎片，逐格檢查修靚 | Claude | ✅ 46fed4b |
 | A6 | 技能特效融入場景（Gary 2026-12-09 批准）：(1) 特效改用場景夕陽方向同暖色光；(2) 加同場景一樣嘅淡紫遠景霧；(3) 黑描邊改深紫；(4) 暗部跟環境紫色。指示：docs/handoff/A6_vfx_scene_grade.md | agy high | ✅ fafdee8 |
-| A7 | 主角重新造型（Gary 2026-12-09 批准，跳過概念圖）：兜帽黑影＋元素色發光眼；內袍深靛藍／炭黑、外披風深紅、皮革啡腰帶綁帶、金色只留幼邊、取消閃粉；長袍前開衩分層、遮住對靴、會擺動；四方肩甲換垂落布披肩。指示：docs/handoff/A7_hero_restyle.md | agy high（Gemini 週額唔夠就 Claude） | Gemini neon-high 做緊（19:30 開） |
+| A7 | 主角重新造型（Gary 2026-12-09 批准，跳過概念圖）：兜帽黑影＋元素色發光眼；內袍深靛藍／炭黑、外披風深紅、皮革啡腰帶綁帶、金色只留幼邊、取消閃粉；長袍前開衩分層、遮住對靴、會擺動；四方肩甲換垂落布披肩。指示：docs/handoff/A7_hero_restyle.md | agy high（Gemini 週額唔夠就 Claude） | Gemini 交咗貨（未 commit，改動留喺工作目錄：character/CharacterMaterials、CharacterParts、HeroRobeSkirt、ShaderCloth、新檔 HeroEyes、HeroRobeSkinMath；player/MageAvatar），等額度重置後驗收 |
 | B1 | 主角背後長袍橙色光邊太搶；主角塊面得一個平色 | agy medium | ✅ d9d47ad |
 | A8 | 大招運鏡期間冷快取多咗 1 個陰影深度 program（MeshDepthMaterial，同特效無關），最差一格 49 ms；搵出邊個物件、加入預熱 | Claude | 待做 |
 | B2 | 遠景雲似低多邊形 | agy medium | 待做 |
@@ -69,3 +69,4 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 - 2026-12-09 19:25：Gary 批准 A7 主角重新造型（四點）。額度：Claude 5 小時 87%（22:10 HKT 重置）、每週 56%；Gemini 每週剩 8%、5 小時 75%。A6 仲喺 Gemini 做緊。A7 未開，等 A6 完成再按額度決定由邊個做。
 - 2026-12-09 19:30：A6 Gemini 交貨（未 commit，改動留喺工作目錄：src/vfx/VfxSceneGrade.ts、VfxManager.ts、Game.ts）。Claude 5 小時額度 89%，停手等 22:10 HKT 重置；重置後先驗收 A6（debugVfxGrade 開關做改前改後對比、coldcache 0 新 program、60 fps），再審 A7。A7 已交 Gemini neon-high（週額 8%）。
 - 2026-12-09 19:50：Gary 叫即刻驗收 A6 → ✅ fafdee8。發現 meteor-strike 等每次 spawn 重建材質，Gemini 版本實戰冇套到調色，已補 spawn 後同每格 update 後修補；五系＋大招實際材質 100% 套到，冷快取五系 0 新 program、60 fps。大招期間有 1 個陰影深度 program 即場編譯（同 A6 無關），記做 A8。
+- 2026-12-09 19:38：A7 Gemini 交貨（報告：assets-src/dev/agy/A7_report.md）。Claude 5 小時額度 95% → 停手，22:10 HKT 重置。重置後：(1) 驗收 A7——審 diff、正面／側面／背面／跑動／飛行改前改後截圖、切元素睇眼色、冷快取 0 新 program、60 fps、施法姿勢、腳底貼地；(2) 再做 A8。
