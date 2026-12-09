@@ -35,6 +35,8 @@ const SHIN_LEN = 1.2;
 const UPPER_ARM_LEN = 1.6;
 const FOREARM_LEN = 1.5;
 const ARM_GIRTH = 0.88;
+/** KayKit 手套好大，手臂拉長之後更顯眼，手掌縮細 */
+const HAND_SCALE = 0.78;
 const LEG_GIRTH = 0.96;
 const TORSO_Y = 1.0;
 /**
@@ -146,7 +148,7 @@ export function applyHeroProportions(
     const wr = get(`wrist${side}`);
     if (ua) ua.scale.set(ARM_GIRTH, UPPER_ARM_LEN, ARM_GIRTH);
     if (la) la.scale.set(1, FOREARM_LEN / UPPER_ARM_LEN, 1);
-    if (wr) wr.scale.set(1 / ARM_GIRTH, 1 / FOREARM_LEN, 1 / ARM_GIRTH);
+    if (wr) wr.scale.set(HAND_SCALE / ARM_GIRTH, HAND_SCALE / FOREARM_LEN, HAND_SCALE / ARM_GIRTH);
 
     // 腳：用 three.js 刪咗「.」之後嘅真骨骼名。大腿沿骨長（本地 Y）拉長 LEG_LEN，小腿承繼同一縮放，
     // 腳掌反向抵消，靴唔會變長；長袍下擺跟大腿一齊落，露出嘅褲腳由 14% 身高增至約 34%
@@ -325,17 +327,12 @@ function retargetClipsForProportions(
         if (delta && rp && !done.has(track.values)) {
           const vals = track.values;
           done.add(vals);
-          const isHips = boneName === 'hips';
+          // 以前盤骨會以 rest pose 做中心將動畫位移放大 1.15／1.32 倍，但 KayKit rest pose 同動畫值差好遠，
+          // 放大後成個盤骨推咗去後面，上身變前傾 0.24 m（側面睇似駝背）。改成同其他骨一樣只加位移
           for (let i = 0; i < vals.length; i += 3) {
-            if (isHips) {
-              vals[i] = rp.x + (vals[i]! - rp.x) * 1.15 + delta.x;
-              vals[i + 1] = rp.y + (vals[i + 1]! - rp.y) * 1.32 + delta.y;
-              vals[i + 2] = rp.z + (vals[i + 2]! - rp.z) * 1.15 + delta.z;
-            } else {
-              vals[i] = vals[i]! + delta.x;
-              vals[i + 1] = vals[i + 1]! + delta.y;
-              vals[i + 2] = vals[i + 2]! + delta.z;
-            }
+            vals[i] = vals[i]! + delta.x;
+            vals[i + 1] = vals[i + 1]! + delta.y;
+            vals[i + 2] = vals[i + 2]! + delta.z;
           }
         }
       }
