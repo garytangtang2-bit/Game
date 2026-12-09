@@ -19,6 +19,7 @@ import {
 import { FlightTrailPool } from '../character/FlightTrailPool';
 import { FootGroundIK } from '../character/FootGroundIK';
 import { applyHeroProportions, type HeroProportionStats } from '../character/HeroProportions';
+import { addHeroRobeSkirt } from '../character/HeroRobeSkirt';
 import { HitFlashController } from '../character/HitFlash';
 import { type CharacterRenderStats, measureCharacterRenderStats } from '../character/KayKitRig';
 import { ProceduralPoseRig } from '../character/ProceduralPoseRig';
@@ -125,6 +126,8 @@ export class MageAvatar {
 
     // 1) 主體材質細節著色器（布紋、金飾微閃、皮革壓紋、夕陽輪廓光）並隱藏僵硬靜態 Rogue_Cape
     styleKayKitCharacter(model, PLAYER_CHAR_STYLE);
+    // 1b) 長袍下擺加長到小腿（共用長袍材質，要喺 style 之後先加）
+    addHeroRobeSkirt(model);
 
     // 2) assembleObject 風格多零件合併裝飾（掛載於已抵消非均勻縮放的錨點，零變形）
     const acc = createAccessoryDetailMaterial(PLAYER_CHAR_STYLE);
