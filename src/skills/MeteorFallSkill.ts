@@ -11,8 +11,10 @@ import type { SkillCastContext, SkillEffect } from './types';
 const MAX_ACTIVE = 3;
 /** standalone/meteor-strike 於 speed=1 時在視覺第 1.0 秒撞地，傷害與破拆對齊此時刻 */
 const METEOR_IMPACT_SEC = 1.0;
-/** 撞地後保留爆炸嘅秒數，之後收走煙環（煙霧 ≤ 1 s 規則） */
-const METEOR_SMOKE_KEEP_SEC = 0.7;
+/** 撞地後保留爆炸嘅秒數（遊戲時間），之後收走煙環（煙霧 ≤ 1 s 規則）
+ * R8-4（第 8 次評審：隕石命中得一柱啡灰煙；實測 0.7 s 時隕石特效自己嘅橙啡大煙泡遮住半個畫面）：
+ * 0.7 → 0.28；撞地有 0.3 s 慢鏡（×0.28）＋0.12 s 命中停頓，真實時間約 0.6 s 收走，撞擊火光喺頭 0.1 s 唔受影響 */
+const METEOR_SMOKE_KEEP_SEC = 0.28;
 const DOWN = new Vector3(0, -1, 0);
 
 interface MeteorInstance {
@@ -37,6 +39,8 @@ export class MeteorFallSkill implements SkillEffect {
   private readonly pool: MeteorInstance[] = [];
   /** R3-7：撞擊閃光擺喺 Boss 朝玩家嗰面 */
   private readonly tmpFront = new Vector3();
+  /** R8-4：地面衝擊環位置 */
+  private readonly tmpRing = new Vector3();
   private readonly tmpSky = new Vector3();
   private cursor = 0;
 
@@ -131,7 +135,11 @@ export class MeteorFallSkill implements SkillEffect {
     this.vfx.spawn('presets/energy-burst', { position: this.tmpFront, size: 1.5 * SKILL_VFX_SCALE, color: '#fff2c0' });
     this.vfx.spawn('presets/fire-explosion', { position: this.tmpFront, size: 1.0 * SKILL_VFX_SCALE, color: '#ff7a1a' });
     this.tmpFront.y = hit.y;
-    this.vfx.spawn('presets/smoke-puff', { position: this.tmpFront, size: 1.6 * SKILL_VFX_SCALE, color: '#b8a48c' });
+    // R8-4（第 8 次評審：隕石命中得一柱啡灰煙、冇撞擊火光）：煙 1.6 → 0.9、播快 1.8 倍（≤ 0.6 s 散），
+    // 地面加一圈白黃衝擊環（約 4 m 半徑），撞擊感交返火光同衝擊環
+    this.vfx.spawn('presets/smoke-puff', { position: this.tmpFront, size: 0.9 * SKILL_VFX_SCALE, color: '#b8a48c' });
+    this.tmpRing.set(hit.x, hit.y + 0.15, hit.z);
+    this.vfx.spawn('presets/shockwave', { position: this.tmpRing, size: 1.3 * SKILL_VFX_SCALE, color: '#fff0b0' });
 
     const blastR = COMBAT_CONST.meteorBlastRadius;
     for (const t of ctx.targets) {
