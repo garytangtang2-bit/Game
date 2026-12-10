@@ -29,8 +29,6 @@ const FLIGHT_ACCEL_SEC = 0.25;
 const FLIGHT_BRAKE_SEC = 0.35;
 const FLIGHT_HOLD_ENTER_SEC = 0.25;
 const FLIGHT_LAND_ALTITUDE = 0.6;
-/** 飛行時完全放手（冇移動、冇升降）嘅自動緩降速度 m/s：試玩者反映「飛起之後降唔落嚟」 */
-const FLIGHT_IDLE_SINK = 3.0;
 /** 貼地飛（離地 < FLIGHT_LAND_ALTITUDE）又冇撳上升超過呢個秒數，就自動著陸 */
 const FLIGHT_SKIM_LAND_SEC = 0.6;
 const FLIGHT_MAX_HEIGHT = 60.0;
@@ -365,8 +363,8 @@ export class PlayerController {
     }
 
     const tx = this.tmpFlyInput.x * maxSpeed;
-    // 完全放手就慢慢降落，唔使識得撳 C 都落得返地
-    const ty = inLen < 1e-3 ? -FLIGHT_IDLE_SINK : this.tmpFlyInput.y * maxSpeed;
+    // Gary 12-10：「飛起之後唔好再自動回落，好難控制」→ 放手就懸停喺當前高度（以前每秒緩降 3 m）；落地靠 C
+    const ty = this.tmpFlyInput.y * maxSpeed;
     const tz = this.tmpFlyInput.z * maxSpeed;
     this.flightHoldAscend = holdAscend;
 
