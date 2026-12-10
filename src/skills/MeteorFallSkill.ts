@@ -162,9 +162,11 @@ export class MeteorFallSkill implements SkillEffect {
     }
 
     if (broken > 0) ctx.onWorldHit?.(hit, true);
-    ctx.onScreenFlash?.(0.36, 'earth');
+    // R7-8：普通技命中光統一 ≈ 0.3（大招 0.9＝3×）
+    ctx.onScreenFlash?.(0.3, 'earth');
     ctx.onSlowMo?.(0.3, 0.28);
-    ctx.onImpact(broken, 0.86, 0.34);
+    // R7-8：普通技 trauma 0.3＋命中 0.2 ≈ 0.5、bloom 0.3（大招 1.0／0.9 約 3×）
+    ctx.onImpact(broken, 0.3, 0.3);
   }
 
   collectHazards(out: SkillHazard[]): void {

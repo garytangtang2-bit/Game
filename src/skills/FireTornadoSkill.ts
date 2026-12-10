@@ -211,7 +211,8 @@ export class FireTornadoSkill implements SkillEffect {
     const broken = ctx.destruction.explode(hitPos, med.radius, med.force, med.upward);
     ctx.destruction.swirlDebris(hitPos, med.radius + 1.4, 9.6, 5.4, -1.5);
     if (isBuilding || broken > 0) ctx.onWorldHit?.(hitPos, true);
-    ctx.onImpact(broken, Math.min(0.52, 0.24 + broken * 0.015), 0.28);
+    // R7-8：普通技 trauma 上限 0.48（大招 1.0 約 3× 震幅）
+    ctx.onImpact(broken, Math.min(0.48, 0.24 + broken * 0.015), 0.28);
     gameAudio.play('fireExplosion', hitPos, Math.min(1, broken / 20));
 
     const blastR = COMBAT_CONST.fireHitRadius + 1.65;

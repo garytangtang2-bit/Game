@@ -132,7 +132,8 @@ export class LightningDragonSkill implements SkillEffect {
 
     let totalBroken = ctx.destruction.explode(hit, COMBAT_CONST.lightningImpactRadius, 10.8, 0.40);
     // R3-6：命中格閃白加強（0.40 → 0.65）做高峰
-    ctx.onScreenFlash?.(0.65, 'lightning');
+    // R7-8：普通技命中光統一 ≈ 0.3（大招 0.9＝3×）
+    ctx.onScreenFlash?.(0.3, 'lightning');
 
     // 1) 落點主爆發傷害（半徑 4 m，900 傷害）
     this.hitIdSet.clear();
@@ -191,7 +192,8 @@ export class LightningDragonSkill implements SkillEffect {
     }
 
     if (totalBroken > 0) ctx.onWorldHit?.(hit, true);
-    ctx.onImpact(totalBroken, 0.70, 0.34);
+    // R7-8：普通技 trauma 0.3＋命中 0.2 ≈ 0.5（震幅∝trauma^1.5 → 大招 1.0 約 3×）、bloom 0.3（大招 0.9）
+    ctx.onImpact(totalBroken, 0.3, 0.3);
   }
 
   collectHazards(out: SkillHazard[]): void {

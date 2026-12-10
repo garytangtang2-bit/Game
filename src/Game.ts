@@ -839,8 +839,12 @@ export class Game {
       : dmg >= 300 ? 0.1 : 0.06;
     if (weak) sec = Math.min(0.18, sec * 1.3);
     this.time.hitstop(sec);
-    // GA1：技能重擊（≥ 600）加一下鏡頭衝擊震（世界位移 0.18–0.35 m、0.22 s），停頓完即刻感到撞擊
-    if (!ev.isBasic && dmg >= 600) this.camera.addImpulseShake(Math.min(0.35, 0.12 + dmg / 4000), 0.22);
+    // GA1：技能重擊（≥ 600）加一下鏡頭衝擊震，停頓完即刻感到撞擊
+    // R7-8（第 7 次評審：大招同普通技層次差距唔夠，要 1×／3×）：普通技 0.15–0.2 m、大招級 0.6 m＋0.36 s
+    if (!ev.isBasic && dmg >= 600) {
+      const ult = ev.kind === 'ultimate' || dmg >= 2000;
+      this.camera.addImpulseShake(ult ? 0.6 : Math.min(0.2, 0.08 + dmg / 7500), ult ? 0.36 : 0.22);
+    }
     this.lastHitStopAt = now;
   }
 
@@ -871,9 +875,11 @@ export class Game {
       if (hitRes.phaseNow !== 0) this.onBossPhase(hitRes.phaseNow);
       this.damageNumbers.spawn(ev.hitPos, dmg, ev.kind, false, hitRes.isWeakPoint);
       // G15（Gary：冇畫面震動）：火 0.1、風 0.18 震到睇唔到 → 全部提高，大招最勁
-      const hitTrauma = (ev.kind === 'ultimate' ? 0.6 : ev.kind === 'earth' ? 0.45
-        : ev.kind === 'lightning' ? 0.4 : ev.kind === 'ice' ? 0.32 : ev.kind === 'wind' ? 0.24
-        : ev.kind === 'fire' ? 0.34 : 0.12)
+      // R7-8（大招 vs 普通技要 3×）：技能本身 onImpact 已加 0.24–0.48，疊埋呢度普通技總和壓到 ≈ 0.5
+      // （震幅∝trauma^1.5 → 0.35），大招 1.0（上限）→ 約 3×；位移衝擊震同 hit-stop 照舊保留打擊感
+      const hitTrauma = (ev.kind === 'ultimate' ? 0.6 : ev.kind === 'earth' ? 0.2
+        : ev.kind === 'lightning' ? 0.2 : ev.kind === 'ice' ? 0.32 : ev.kind === 'wind' ? 0.24
+        : ev.kind === 'fire' ? 0.26 : 0.12)
         * (hitRes.isWeakPoint ? 1.35 : 1.0);
       this.camera.addTrauma(hitTrauma);
       if (ev.attackerId === 'player') this.applyHitStop(ev, dmg, hitRes.isWeakPoint);

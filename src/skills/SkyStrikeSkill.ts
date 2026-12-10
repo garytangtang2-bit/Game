@@ -175,7 +175,8 @@ export class SkyStrikeSkill implements SkillEffect {
     ctx.onGroundRubble?.(hit, 16, 8);
     ctx.onScreenFlash?.(0.9, 'ultimate');
     ctx.onSlowMo?.(0.25, 0.25);
-    ctx.onImpact(broken, 1.0, 0.6);
+    // R7-8：大招 bloom 0.6 → 0.9（普通技 0.3 嘅 3×）
+    ctx.onImpact(broken, 1.0, 0.9);
   }
 
   collectHazards(out: SkillHazard[]): void {
