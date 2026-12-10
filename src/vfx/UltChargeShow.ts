@@ -457,7 +457,8 @@ function createFloatingDebris(u: UltShowUniforms, count = 44): { mesh: Mesh; geo
         float c = cos(spin), s = sin(spin);
         vec3 center = vec3(cos(ang) * rad, lift, sin(ang) * rad);
         // 近鏡縮細：大招運鏡會貼住主角繞行，碎石離鏡頭 2.4 m 內逐粒縮細、0.9 m 內縮到冇，避免一嚿石遮滿畫面
-        float nearK = smoothstep(0.9, 2.4, distance((modelMatrix * vec4(center, 1.0)).xyz, cameraPosition));
+        // 🐞 12-10：鏡頭改 6.6 m 後碎石軌道（2.6–9.4 m）會喺鏡頭前 2.5–4 m 經過，原大遮住主角 → 縮細範圍 2.4 → 4.5 m
+        float nearK = smoothstep(1.5, 4.5, distance((modelMatrix * vec4(center, 1.0)).xyz, cameraPosition));
         vec3 sc = position * vec3(0.75 + aSeed.z * 0.9, 0.55 + aSeed.w * 0.85, 0.7 + aSeed.x * 0.8) * smoothstep(0.0, 0.14, lp) * nearK;
         vec3 rotP = vec3(sc.x * c - sc.z * s, sc.y, sc.x * s + sc.z * c);
         vec3 rotN = normalize(vec3(normal.x * c - normal.z * s, normal.y, normal.x * s + normal.z * c));
