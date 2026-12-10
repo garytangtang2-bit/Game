@@ -57,7 +57,6 @@ export class BossEnergyOrbs {
   private readonly coreMat: ShaderMaterial;
   private readonly shellMat: ShaderMaterial;
   private readonly haloMat: ShaderMaterial;
-  private readonly trailMat: ShaderMaterial;
   /** R5-5：地面預警圈（平放圓環，加色橙光） */
   private readonly warnGeo = new RingGeometry(0.62, 1, 48).rotateX(-Math.PI / 2);
   private readonly warnMat = new MeshBasicMaterial({
@@ -77,18 +76,18 @@ export class BossEnergyOrbs {
     this.coreMat = makeBeamMat('#fff3d0', 1.6, 0.0);
     this.shellMat = makeLavaRockMat();
     this.haloMat = makeBeamMat('#ff3a0c', 2.2, 0.0);
-    this.trailMat = makeBeamMat('#e8340a', 1.0, 0.0);
     this.coreMat.uniforms.uOpacity!.value = 1.0;
     // 光暈罩住成粒球會洗成橙色、睇唔到黑色石殼 → 0.12，淨係邊緣有少少熱氣
     this.haloMat.uniforms.uOpacity!.value = 0.12;
-    this.trailMat.uniforms.uOpacity!.value = 0.42;
     for (let i = 0; i < POOL; i++) {
       const orb = new Orb(new Mesh(geo, this.coreMat), new Mesh(shellGeo, this.shellMat), new Mesh(geo, this.haloMat));
       orb.core.scale.setScalar(ORB_RADIUS * 0.55);
       orb.shell.scale.setScalar(ORB_RADIUS);
       orb.halo.scale.setScalar(ORB_RADIUS * 1.7);
       for (let k = 0; k < TRAIL; k++) {
-        const t = new Mesh(geo, this.trailMat);
+        // Gary「仲未夠似」：拖尾由發光球改成一路滴落嘅細熔岩塊（同熔岩石材質、同一 program）
+        const t = new Mesh(shellGeo, this.shellMat);
+        t.rotation.set(k * 1.7, k * 2.3, k * 0.9);
         orb.trail.push(t);
         orb.history.push(new Vector3());
         this.group.add(t);
@@ -157,8 +156,13 @@ export class BossEnergyOrbs {
       }
       for (let k = 0; k < TRAIL; k++) {
         const t = orb.trail[k]!;
+        // 每格歷史約 0.035 s；熔岩滴受重力向下跌（½gt²），左右少少散開
+        const age = (k + 1) * 0.035;
         t.position.copy(orb.history[k]!);
-        t.scale.setScalar(ORB_RADIUS * (0.62 - k * 0.045));
+        t.position.y -= 4.5 * age * age + 0.25 * k * 0.1;
+        t.position.x += Math.sin(k * 12.9) * 0.12 * k;
+        t.position.z += Math.cos(k * 7.3) * 0.12 * k;
+        t.scale.setScalar(ORB_RADIUS * Math.max(0.05, 0.3 - k * 0.021));
       }
       // 地面預警圈：貼地跟住球，脈動；球越低圈越大越亮
       if (orb.warn) {
