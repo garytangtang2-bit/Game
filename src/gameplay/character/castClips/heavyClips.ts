@@ -5,7 +5,7 @@ import type { CastClipDefinition } from './CastClipBuilder';
  * 風、土、大招三招專屬施法動作（各自含預備 → 蓄力 → 出手 → 收招四段）：
  * - wind（風刃／旋風）：雙手於胸前交叉蓄力 → 橫向大幅揮開並伴隨身體扭轉（0.36 s 出手）
  * - earth（隕石）：雙手由下向上高托天際 → 猛力向下壓＋重下蹲（1.00 s 出手）
- * - ultimate（大招光柱）：浮空懸腿、雙臂張開仰天 → 最後合掌向下壓（1.40 s 出手，配合 setUltFloat）
+ * - ultimate（大招火神劍）：浮空懸腿、雙臂張開仰天 → 合掌向下壓（1.40 s 出手）→ 雙臂推前指揮劍劈落 → 命中反衝後仰（3.4 s）
  */
 export const HEAVY_CAST_DEFS: readonly CastClipDefinition[] = [
   {
@@ -114,7 +114,7 @@ export const HEAVY_CAST_DEFS: readonly CastClipDefinition[] = [
       { t: 0.0, hipOffset: [0, 0, 0], bones: { hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0], 'upperarml': [0, 0, 0], 'lowerarml': [0, 0, 0], 'handl': [0, 0, 0], 'upperarmr': [0, 0, 0], 'lowerarmr': [0, 0, 0], 'handr': [0, 0, 0] } },
       // 預備：浮空收腿聚能，雙手收胸
       {
-        t: 0.16,
+        t: 0.0965,
         hipOffset: [0, 0.08, 0],
         bones: {
           hips: [-6, 0, 0], spine: [-4, 0, 0], chest: [-4, 0, 0], head: [-8, 0, 0],
@@ -125,7 +125,7 @@ export const HEAVY_CAST_DEFS: readonly CastClipDefinition[] = [
       },
       // 蓄力張臂仰天：配合 setUltFloat 浮空，雙臂大幅張開、挺胸仰望星劍天穹
       {
-        t: 0.46,
+        t: 0.2774,
         hipOffset: [0, 0.12, 0],
         bones: {
           hips: [-10, 0, 0], spine: [-14, 0, 0], chest: [-18, 0, 0], head: [-32, 0, 0],
@@ -136,7 +136,7 @@ export const HEAVY_CAST_DEFS: readonly CastClipDefinition[] = [
       },
       // 出手前合攏：雙臂高舉過頂合掌聚力
       {
-        t: 0.60,
+        t: 0.3618,
         hipOffset: [0, 0.14, 0],
         bones: {
           hips: [-6, 0, 0], spine: [-8, 0, 0], chest: [-10, 0, 0], head: [-18, 0, 0],
@@ -145,9 +145,9 @@ export const HEAVY_CAST_DEFS: readonly CastClipDefinition[] = [
           'upperlegl': [-14, 0, 6], 'lowerlegl': [32, 0, 0], 'upperlegr': [12, 0, -6], 'lowerlegr': [24, 0, 0],
         },
       },
-      // 出手幀（0.683 = 1.40 s）：雙掌緊合猛力向下斬壓，貫地引爆光柱
+      // 出手幀（0.4118 × 3.4 s = 1.40 s，同舊版同一刻）：雙掌緊合猛力向下斬壓，召火神劍劈落
       {
-        t: 0.683,
+        t: 0.4118,
         hipOffset: [0, 0.04, 0.06],
         bones: {
           hips: [12, 0, 0], spine: [16, 0, 0], chest: [18, 0, 0], head: [14, 0, 0],
@@ -156,15 +156,49 @@ export const HEAVY_CAST_DEFS: readonly CastClipDefinition[] = [
           'upperlegl': [-12, 0, 4], 'lowerlegl': [24, 0, 0], 'upperlegr': [18, 0, -4], 'lowerlegr': [22, 0, 0],
         },
       },
-      // 收招定格：保持威嚴合掌下壓後隨落地放鬆
+      // Gary 12-10「劈落時主角企定冇力量感」：出手後唔再收招——雙臂伸直推向 Boss、上身大幅前傾，
+      // 「指揮」火神劍劈落（舊版 0.65 s 後就收返待機，劍未命中主角已經垂手企定）
       {
-        t: 0.86,
-        hipOffset: [0, 0.02, 0.02],
+        t: 0.49,
+        hipOffset: [0, 0.02, 0.12],
         bones: {
-          hips: [6, 0, 0], spine: [8, 0, 0], chest: [8, 0, 0], head: [6, 0, 0],
-          'upperarml': [-48, -18, -14], 'lowerarml': [-20, 0, 0], 'handl': [-24, 0, -10],
-          'upperarmr': [-48, 18, 14], 'lowerarmr': [-20, 0, 0], 'handr': [-24, 0, 10],
-          'upperlegl': [-6, 0, 0], 'lowerlegl': [12, 0, 0], 'upperlegr': [8, 0, 0], 'lowerlegr': [10, 0, 0],
+          hips: [14, 0, 0], spine: [18, 0, 0], chest: [22, 0, 0], head: [6, 0, 0],
+          'upperarml': [-86, -14, -10], 'lowerarml': [-6, 0, 0], 'handl': [-24, 0, -8],
+          'upperarmr': [-86, 14, 10], 'lowerarmr': [-6, 0, 0], 'handr': [-24, 0, 8],
+          'upperlegl': [-28, 0, 6], 'lowerlegl': [40, 0, 0], 'upperlegr': [22, 0, -4], 'lowerlegr': [30, 0, 0],
+        },
+      },
+      // 劍落途中：再推前少少、用力撐住（身體同手臂一條線指向落點）
+      {
+        t: 0.73,
+        hipOffset: [0, 0.0, 0.16],
+        bones: {
+          hips: [18, 0, 0], spine: [22, 0, 0], chest: [26, 0, 0], head: [4, 0, 0],
+          'upperarml': [-92, -10, -8], 'lowerarml': [-2, 0, 0], 'handl': [-30, 0, -6],
+          'upperarmr': [-92, 10, 8], 'lowerarmr': [-2, 0, 0], 'handr': [-30, 0, 6],
+          'upperlegl': [-30, 0, 6], 'lowerlegl': [44, 0, 0], 'upperlegr': [24, 0, -4], 'lowerlegr': [32, 0, 0],
+        },
+      },
+      // 命中（約 2.57 s）：爆炸反衝——上身後仰、雙臂向兩邊彈開、身體被推後
+      {
+        t: 0.775,
+        hipOffset: [0, 0.10, -0.14],
+        bones: {
+          hips: [-10, 0, 0], spine: [-14, 0, 0], chest: [-18, 0, 0], head: [-20, 0, 0],
+          'upperarml': [-70, 40, 70], 'lowerarml': [-12, 0, 8], 'handl': [-16, 0, 14],
+          'upperarmr': [-70, -40, -70], 'lowerarmr': [-12, 0, -8], 'handr': [-16, 0, -14],
+          'upperlegl': [-10, 0, 10], 'lowerlegl': [30, 0, 0], 'upperlegr': [26, 0, -8], 'lowerlegr': [36, 0, 0],
+        },
+      },
+      // 餘韻：慢慢收手、仍然微微張臂
+      {
+        t: 0.90,
+        hipOffset: [0, 0.04, -0.04],
+        bones: {
+          hips: [-2, 0, 0], spine: [-4, 0, 0], chest: [-4, 0, 0], head: [-6, 0, 0],
+          'upperarml': [-30, 20, 36], 'lowerarml': [-16, 0, 4], 'handl': [-10, 0, 8],
+          'upperarmr': [-30, -20, -36], 'lowerarmr': [-16, 0, -4], 'handr': [-10, 0, -8],
+          'upperlegl': [-6, 0, 4], 'lowerlegl': [14, 0, 0], 'upperlegr': [10, 0, -2], 'lowerlegr': [14, 0, 0],
         },
       },
       { t: 1.0, hipOffset: [0, 0, 0], bones: { hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0], 'upperarml': [0, 0, 0], 'lowerarml': [0, 0, 0], 'handl': [0, 0, 0], 'upperarmr': [0, 0, 0], 'lowerarmr': [0, 0, 0], 'handr': [0, 0, 0], 'upperlegl': [0, 0, 0], 'lowerlegl': [0, 0, 0], 'upperlegr': [0, 0, 0], 'lowerlegr': [0, 0, 0] } },

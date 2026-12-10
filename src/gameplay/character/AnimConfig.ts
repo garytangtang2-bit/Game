@@ -59,7 +59,8 @@ export const CAST_CLIP_SPECS: Readonly<Record<CastKind, CastClipSpec>> = {
   },
   ultimate: {
     clipName: 'Cast_Ultimate', upperClipName: 'Cast_Ultimate_Upper',
-    durationSec: 2.05, releaseRatio: 0.683, emitter: 'bothHands', hasLowerBodyMotion: true,
+    // Gary 12-10：出手後加「指揮劍劈落 → 命中反衝」，總長 2.05 → 3.4 s，出手時刻仍然 1.40 s
+    durationSec: 3.4, releaseRatio: 0.4118, emitter: 'bothHands', hasLowerBodyMotion: true,
   },
 };
 
