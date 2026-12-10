@@ -647,6 +647,12 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				0
 			] },
 			frame: { value: 0 },
+			// 本專案追加（Gary 12-10 參考片：紅黑、紫金線稿）：bw 0→darkColor、1→lightColor 上色；預設黑白＝原版效果
+			darkColor: { value: new T.Vector3(0, 0, 0) },
+			lightColor: { value: new T.Vector3(1, 1, 1) },
+			sceneKeep: { value: 0 },
+			streaks: { value: 0 },
+			bwGain: { value: 1 },
 			center: { value: new T.Vector2(.5, .5) },
 			attackDirection: { value: new T.Vector2() },
 			resolution: { value: new T.Vector2(1, 1) }
@@ -662,7 +668,36 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
       uniform vec2 center,resolution,attackDirection;
       uniform vec4 stars[4];
       uniform float reverseStars[4];
+      uniform vec3 darkColor,lightColor;
+      uniform float sceneKeep,streaks,bwGain;
       float hash(float n){return fract(sin(n*127.1+311.7)*43758.5453);}
+      // 斜向金色排線速度帶（參考片第 1 張）：一行行長短不一、兩頭收尖、帶細斜紋
+      float streakMask(vec2 p){
+        vec2 d=normalize(vec2(1.0,-.58)),n=vec2(-d.y,d.x);
+        float a=dot(p,d),b=dot(p,n)*11.0;
+        float row=floor(b),fr=fract(b);
+        float h1=hash(row*3.1+frame*7.0),h2=hash(row*5.7+frame*3.0+1.0),h3=hash(row*9.3+frame*1.7+2.0);
+        if(h3<.2)return 0.0;
+        float start=h2*1.9-.55,len=.35+1.05*h1;
+        float t=(a-start)/len;
+        if(t<0.0||t>1.0)return 0.0;
+        float taper=sin(3.14159*pow(t,.8));
+        float w=(.22+.4*h1)*taper;
+        float band=smoothstep(.0,.04,fr-(.5-w*.5))*(1.0-smoothstep(.0,.04,fr-(.5+w*.5)));
+        float hatch=step(.42,fract((a*1.4+b*.18)*46.0));
+        return band*hatch;
+      }
+      vec3 tone(float bw,vec3 src){
+        bw=clamp(bw*bwGain,0.0,1.0);
+        float l=dot(max(src,vec3(0.0)),vec3(.2126,.7152,.0722));
+        float keep=mix(1.0,clamp(.3+l*.85,.15,1.5),sceneKeep);
+        vec3 col=mix(darkColor*keep,lightColor,bw);
+        if(streaks>0.0){
+          vec2 sc=resolution/max(1.0,min(resolution.x,resolution.y));
+          col=mix(col,lightColor,streakMask(vUv*sc)*streaks);
+        }
+        return col;
+      }
       float luma(vec2 uv){vec3 c=texture2D(tInput,clamp(uv,vec2(0.0),vec2(1.0))).rgb;return dot(max(c,vec3(0.0)),vec3(.2126,.7152,.0722));}
       float classify(float l){return softness<=0.0?step(threshold,l):smoothstep(threshold-softness*.5,threshold+softness*.5,l);}
       float subject(vec2 uv){if(hasSubject<.5||any(lessThan(uv,vec2(0.0)))||any(greaterThan(uv,vec2(1.0))))return 0.0;return texture2D(tSubject,uv).r;}
@@ -817,7 +852,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
           // and dark regions alike. Finale strength is independent of star knobs.
           float ink=mix(graphic,1.0-graphic,body);
           float bw=mix(1.0-ink,ink,inverted);
-          gl_FragColor=vec4(mix(source.rgb,vec3(bw),intensity),source.a);return;
+          gl_FragColor=vec4(mix(source.rgb,tone(bw,source.rgb),intensity),source.a);return;
         }
         vec2 delta=(vUv-center)*scale;
         float radius=length(delta);
@@ -881,7 +916,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
         }}
         float paper=1.0-clamp(ink,0.0,1.0);
         float bw=mix(paper,1.0-paper,inverted);
-        gl_FragColor=vec4(mix(source.rgb,vec3(bw),intensity),source.a);
+        gl_FragColor=vec4(mix(source.rgb,tone(bw,source.rgb),intensity),source.a);
       }
     `,
 			depthTest: false,
@@ -994,6 +1029,16 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			}
 			setSubjects(scene, camera, objects) {
 				if (!disposed) subjects.setSubjects(scene, camera, objects);
+				return this;
+			}
+			/** 本專案追加：設定當前幀嘅上色（dark/light 為線性 RGB 三元組） */
+			setPalette(dark, light, sceneKeep = 0, streaks = 0, bwGain = 1) {
+				if (disposed) return this;
+				uniforms.darkColor.value.set(dark[0], dark[1], dark[2]);
+				uniforms.lightColor.value.set(light[0], light[1], light[2]);
+				uniforms.sceneKeep.value = sceneKeep;
+				uniforms.streaks.value = streaks;
+				uniforms.bwGain.value = bwGain;
 				return this;
 			}
 			setSubjectMask(texture) {

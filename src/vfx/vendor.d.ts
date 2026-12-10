@@ -78,6 +78,14 @@ declare module './lib/standalone/impact-frame*' {
     setDirection(direction: { x: number; y: number } | null): void;
     setSubjects(scene: Scene, camera: Camera, subjects: readonly Object3D[]): void;
     setSubjectMask(texture: Texture | null): void;
+    /** 本專案追加：當前幀上色（bw 0→dark、1→light；線性 RGB） */
+    setPalette(
+      dark: readonly [number, number, number],
+      light: readonly [number, number, number],
+      sceneKeep?: number,
+      streaks?: number,
+      bwGain?: number,
+    ): void;
     update(dt: number): void;
     reset(): void;
     setOptions(options: Partial<ImpactFrameOptions>): void;

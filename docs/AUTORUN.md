@@ -454,3 +454,10 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 - 開場 7 句（主角：「這次是石魔像嗎……」）→ 最後一下點擊開始掃鏡倒數；打贏 → 終結鏡頭 → 結局 7 句（神秘人現身）→ 戰果。輸咗同「再來一局」唔播劇情。`?nostory` 略過。
 - 立繪：Gary 揀「Claude 寫提示詞、Gary 喺 Gemini 用 Nano Banana 生成」。暫用遊戲內模型黑底截圖（hero、golem），神秘人用 CSS 剪影＋發光眼。提示詞見 docs/STORY_PORTRAITS.md。
 - 驗收：全流程（標題→開場→倒數→戰鬥→勝利→結局→戰果）通過，主控台 0 錯誤，tsc 通過。
+
+### 2026-12-10 19:30 — Gary 新指示：參考片式 1–2 幀衝擊幀（紅黑／黑白反相／紫金線稿＋符文魔法陣）
+- 喺 00gamedevs impact-frame.js 最後輸出加上色（darkColor／lightColor／sceneKeep／斜向金色排線 streaks／線稿 bwGain）＋ `setPalette()`；預設黑白＝原版。每幀只改 uniform，0 新 shader program（1146 → 1146）。
+- `src/vfx/impactStyles.ts`：ultimate（7 幀 ≈ 0.43 s：黑白放射 → 紅黑 → 紫金排線＋魔法陣 → 紫金線稿＋魔法陣 → 反白 → 紅黑放射 → 黑白收）、finisher（最後一擊 4 幀）、heavy（技能重擊 2 幀：紅黑放射 → 黑白放射）、arcane（雷／冰命中、Boss 轉階段：紫金魔法陣 2 幀＋線稿 1 幀）、hurt（主角食土系／大招 1 幀紅黑）。非大招衝擊幀相隔最少 1.4 s，多段技能只閃第一下。
+- 金色符文魔法陣 `src/ui/ImpactRuneRing.ts`：SVG 外粗環＋刻度環＋20 個程式砌嘅原創符文＋虛線內環，跟命中點、每幀轉少少。
+- 白用 ~1.1 略帶藍（> 1 會 bloom 泛光、畀暖色調壓成米黃）；紅用 0.92 純紅（高光紅會畀 tone mapping 壓成橙）。
+- 驗收：GPU 平時 3.2 ms／格，播緊衝擊幀 8.3–12.1 ms／格（最多十幾格）；土 825、火 900、雷 900；觸發 heavy／hurt／heavy／arcane 正確；0 錯誤。

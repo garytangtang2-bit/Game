@@ -3,7 +3,13 @@ import {
   Color, DoubleSide, Mesh, MeshBasicMaterial, UnsignedByteType, Vector3, WebGLRenderTarget,
   type Camera, type Object3D, type Scene, type Texture, type WebGLRenderer,
 } from 'three';
-import createImpactFramePass, { type ImpactFrameOptions, type RawImpactFramePass } from './lib/standalone/impact-frame.js';
+import createImpactFramePass, {
+  defaultOptions, type ImpactFrameOptions, type RawImpactFramePass,
+} from './lib/standalone/impact-frame.js';
+import { IMPACT_STYLES, type ImpactBeat, type ImpactStyleId } from './impactStyles';
+
+/** 有優先權嘅風格：播緊其他衝擊幀都會打斷重播 */
+const PRIORITY_STYLES: ReadonlySet<ImpactStyleId> = new Set(['ultimate', 'finisher']);
 
 /** 專供主體遮罩離屏繪製使用的獨立圖層（專案主圖層僅用到 0..4，第 31 層固定保留） */
 const SUBJECT_MASK_LAYER = 31;
@@ -38,6 +44,12 @@ export class ImpactFramePostPass extends Pass {
   private subjectRoots: readonly Object3D[] = [];
   private tracking = false;
   private failed = false;
+  /** 當前播緊嘅風格幀序列（null = vendor 預設黑白序列） */
+  private beats: readonly ImpactBeat[] | null = null;
+  private currentStyle: ImpactStyleId | null = null;
+  private beatIdx = -1;
+  /** 符文魔法陣：當前幀係咪顯示、中心（左下原點 UV）、第幾幀（用嚟轉角度） */
+  readonly ring = { visible: false, x: 0.5, y: 0.5, beat: 0 };
 
   constructor(options?: Partial<ImpactFrameOptions>) {
     super('ImpactFramePostPass');
@@ -47,9 +59,67 @@ export class ImpactFramePostPass extends Pass {
       this.inner = createImpactFramePass(options);
       this.inner.enabled = false;
       this.inner.needsSwap = true;
+      this.inner.setPalette([0, 0, 0], [1, 1, 1]);
     } catch (err) {
       this.disableOnError('create', err);
     }
+  }
+
+  /** 而家播緊邊款風格（冇播 = null） */
+  get style(): ImpactStyleId | null {
+    return this.active ? this.currentStyle : null;
+  }
+
+  /**
+   * 播一款風格化衝擊幀（Gary 12-10 參考片）：換幀序列（只改 uniform，唔會重新編譯 shader）後觸發。
+   * 播緊其他衝擊幀時：大招／最後一擊會打斷重播，其他就略過。回傳係咪有播。
+   */
+  play(style: ImpactStyleId, worldHitPos?: Vector3, camera?: Camera): boolean {
+    if (this.failed || !this.inner) return false;
+    if (this.inner.active) {
+      if (!PRIORITY_STYLES.has(style)) return false;
+      this.reset();
+    }
+    const beats = IMPACT_STYLES[style];
+    try {
+      this.inner.setOptions({ sequence: beats.map((b) => b.stage) });
+    } catch (err) {
+      this.disableOnError('setOptions', err);
+      return false;
+    }
+    this.beats = beats;
+    this.currentStyle = style;
+    this.beatIdx = -1;
+    const ok = worldHitPos ? this.triggerAtWorld(worldHitPos, camera) : false;
+    if (!ok) this.triggerCenter(true);
+    this.applyBeat();
+    return this.active;
+  }
+
+  /** 按 vendor 已播時間搵出當前幀，套用上色同魔法陣狀態 */
+  private applyBeat(): void {
+    const inner = this.inner;
+    if (!inner || !this.beats || !inner.active) {
+      this.ring.visible = false;
+      return;
+    }
+    let t = inner.elapsed * 1000;
+    let idx = this.beats.length - 1;
+    for (let i = 0; i < this.beats.length; i++) {
+      t -= this.beats[i]!.stage.durationMs;
+      if (t < -1e-6) {
+        idx = i;
+        break;
+      }
+    }
+    const b = this.beats[idx]!;
+    if (idx !== this.beatIdx) {
+      this.beatIdx = idx;
+      const pal = b.palette;
+      inner.setPalette(pal.dark, pal.light, pal.sceneKeep, pal.streaks, pal.bwGain);
+    }
+    this.ring.visible = b.ring;
+    this.ring.beat = idx;
   }
 
   get active(): boolean {
@@ -85,6 +155,8 @@ export class ImpactFramePostPass extends Pass {
     try {
       this.trackedWorld.copy(worldHitPos);
       this.tracking = true;
+      this.ring.x = uv.x;
+      this.ring.y = uv.y;
       this.inner.trigger(uv);
       this.enabled = this.inner.active;
       return this.inner.active;
@@ -95,10 +167,13 @@ export class ImpactFramePostPass extends Pass {
   }
 
   /** 以畫面中心觸發（除錯用） */
-  triggerCenter(): void {
+  triggerCenter(keepStyle = false): void {
     if (this.failed || !this.inner) return;
+    if (!keepStyle) this.useVendorDefault();
     try {
       this.tracking = false;
+      this.ring.x = 0.5;
+      this.ring.y = 0.5;
       this.inner.trigger({ x: 0.5, y: 0.5 });
       this.enabled = this.inner.active;
     } catch (err) {
@@ -118,13 +193,19 @@ export class ImpactFramePostPass extends Pass {
       if (!this.inner.active) {
         this.enabled = false;
         this.tracking = false;
+        this.ring.visible = false;
         return;
       }
       const cam = camera ?? this.hostCamera;
       if (this.tracking && cam) {
         const uv = this.projectToUv(this.trackedWorld, cam);
-        if (uv) this.inner.setCenter(uv);
+        if (uv) {
+          this.inner.setCenter(uv);
+          this.ring.x = uv.x;
+          this.ring.y = uv.y;
+        }
       }
+      this.applyBeat();
       this.enabled = true;
     } catch (err) {
       this.disableOnError('step', err);
@@ -135,6 +216,8 @@ export class ImpactFramePostPass extends Pass {
   reset(): void {
     this.tracking = false;
     this.enabled = false;
+    this.ring.visible = false;
+    this.beatIdx = -1;
     if (this.failed || !this.inner) return;
     try {
       this.inner.reset();
@@ -311,6 +394,15 @@ export class ImpactFramePostPass extends Pass {
     for (const child of node.children) {
       this.collectSubjectMeshes(child, camera);
     }
+  }
+
+  /** 除錯 triggerCenter／舊入口：還原 vendor 預設黑白序列 */
+  private useVendorDefault(): void {
+    if (!this.inner || this.currentStyle === null) return;
+    this.inner.setOptions({ sequence: defaultOptions.sequence });
+    this.beats = null;
+    this.currentStyle = null;
+    this.inner.setPalette([0, 0, 0], [1, 1, 1]);
   }
 
   private disableOnError(stage: string, err: unknown): void {

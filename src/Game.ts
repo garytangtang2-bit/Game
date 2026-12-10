@@ -58,6 +58,8 @@ import { HelpOverlay } from './ui/HelpOverlay';
 import { Hud } from './ui/Hud';
 import { MatchOverlay } from './ui/MatchOverlay';
 import { StoryDialogue } from './ui/StoryDialogue';
+import { ImpactRuneRing } from './ui/ImpactRuneRing';
+import type { ImpactStyleId } from './vfx/impactStyles';
 import { ENDING_SCRIPT, INTRO_SCRIPT } from './story/storyScripts';
 import { PauseMenu } from './ui/PauseMenu';
 import { SpeedLines } from './ui/SpeedLines';
@@ -221,6 +223,10 @@ export class Game {
   private bossAwake = false;
   /** 開場劇情播緊（防止重複觸發開始） */
   private storyStarting = false;
+  /** 衝擊幀金色符文魔法陣覆蓋層 */
+  private readonly impactRuneRing: ImpactRuneRing;
+  /** 上次非大招衝擊幀觸發時間（performance.now 毫秒）：技能多段命中唔會每段都閃 */
+  private lastImpactStyleMs = -1e9;
   readonly debug: DebugPanel | null;
   readonly pause: PauseMenu;
   readonly title: TitleScreen;
@@ -401,6 +407,7 @@ export class Game {
     });
     this.matchOverlay = new MatchOverlay(ui);
     this.story = new StoryDialogue(ui);
+    this.impactRuneRing = new ImpactRuneRing(ui);
     this.debug = debugMode ? new DebugPanel(ui) : null;
     this.pause = new PauseMenu(ui, bus, settings);
     this.wireCombat();
@@ -927,6 +934,10 @@ export class Game {
         * (hitRes.isWeakPoint ? 1.35 : 1.0);
       this.camera.addTrauma(hitTrauma);
       if (ev.attackerId === 'player') this.applyHitStop(ev, dmg, hitRes.isWeakPoint);
+      // 衝擊幀（Gary 12-10 參考片）：技能重擊命中 → 1–2 幀紅黑剪影／黑白放射；雷、冰 → 紫金魔法陣
+      if (ev.attackerId === 'player' && !ev.isBasic && ev.kind !== 'ultimate' && this.opponent.alive) {
+        this.playImpactStyle(ev.kind === 'lightning' || ev.kind === 'ice' ? 'arcane' : 'heavy', ev.hitPos, 1.4);
+      }
       if (!this.opponent.alive) this.beginMatchEnd(true);
     } else {
       // 大招前搖期間主角無敵（Boss 攻擊喺慢動作中照樣進行，但唔會扣血或者擊退）
@@ -955,6 +966,7 @@ export class Game {
       this.playerFeel.onHurt(ev, this.playerHp / this.playerMaxHp);
       if (ev.slowSec > 0) this.player.applySlow(ev.slowSec);
       this.damageNumbers.spawn(ev.hitPos, ev.amount, ev.kind, true);
+      if (ev.kind === 'earth' || ev.kind === 'ultimate') this.playImpactStyle('hurt', ev.hitPos, 1.0);
       const hurtTrauma = ev.kind === 'ultimate' ? 0.48 : ev.kind === 'earth' ? 0.52
         : ev.kind === 'lightning' ? 0.38 : ev.kind === 'ice' ? 0.34 : ev.kind === 'wind' ? 0.24 : 0.16;
       this.camera.addTrauma(hurtTrauma);
@@ -963,6 +975,24 @@ export class Game {
         this.beginMatchEnd(false);
       }
     }
+  }
+
+  /**
+   * 播風格化衝擊幀；minGapSec > 0 時同上一次相隔唔夠就略過（多段技能只閃第一下）。
+   * 大招運鏡中唔插其他衝擊幀（大招有自己嘅終結序列）
+   */
+  private playImpactStyle(style: ImpactStyleId, worldPos: Vector3, minGapSec: number): void {
+    const now = performance.now();
+    if (minGapSec > 0 && now - this.lastImpactStyleMs < minGapSec * 1000) return;
+    if (style !== 'finisher' && this.ultCinematic.active) return;
+    if (this.pipeline.playImpactStyle(style, worldPos)) this.lastImpactStyleMs = now;
+  }
+
+  /** 除錯：?debug 下 window.__game.debugImpact('heavy') 喺畫面中央播指定衝擊幀 */
+  debugImpact(style: ImpactStyleId): boolean {
+    if (!this.debugMode) return false;
+    this.opponent.getCoreWorldPos(this.tmpCorePos);
+    return this.pipeline.playImpactStyle(style, this.tmpCorePos);
   }
 
   private beginMatchEnd(victory: boolean): void {
@@ -981,6 +1011,7 @@ export class Game {
       this.tmpFinisherCenter.copy(this.opponent.position);
       this.tmpFinisherCenter.y += 6.5;
       this.director.beginFinisher(this.tmpFinisherCenter, this.camera.camera, this.player.position);
+      this.playImpactStyle('finisher', this.tmpFinisherCenter, 0);
       this.triggerScreenFlash(0.42, 'ultimate');
       this.hud.setVisible(false);
       this.enemyMarker.setVisible(false);
@@ -996,6 +1027,8 @@ export class Game {
   /** Boss 轉階段：慢動作脈衝、橫幅、閃光（大招運鏡中只出橫幅，唔搶慢動作） */
   private onBossPhase(phase: 2 | 3): void {
     this.director.phasePulse();
+    this.opponent.getCoreWorldPos(this.tmpCorePos);
+    this.playImpactStyle('arcane', this.tmpCorePos, 0);
     this.matchOverlay.showPhaseBanner(phase);
     if (!this.ultCinematic.active) this.triggerScreenFlash(phase === 3 ? 0.32 : 0.22, 'earth');
   }
@@ -1089,6 +1122,7 @@ export class Game {
     const heroDt = this.time.heroDelta;
     const simulating = this.state === 'playing' || this.state === 'bench';
     this.story.update(realDt);
+    this.impactRuneRing.update(this.pipeline.impactRing);
 
     if (simulating) {
       // Boss 死咗之後都要繼續推進 AI 死亡狀態（崩塌進度由佢驅動）；以前結尾就停咗 think，

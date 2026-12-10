@@ -753,7 +753,7 @@ export class SkillManager {
         onImpact: (b, t, bl) => this.juice.triggerImpact(b, t * 0.65, bl * 0.6),
         onDamage: this.damageHandler,
         onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt * 0.55, kind),
-        onImpactFrame: (hitPos) => this.pipeline.triggerImpactFrame(hitPos),
+        onImpactFrame: (hitPos) => { this.pipeline.playImpactStyle('ultimate', hitPos); },
         onCasterFloat: onCasterFloat ?? (() => {}),
       });
       return;

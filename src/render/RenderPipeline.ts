@@ -14,6 +14,9 @@ import { DynamicResolution } from './DynamicResolution';
 import { getPreset, type QualityLevel, type QualityPreset } from './Quality';
 import type { BloomTuning, PostTuning } from '../arena/tuning';
 import { ImpactFramePostPass } from '../vfx/ImpactFramePass';
+import type { ImpactStyleId } from '../vfx/impactStyles';
+
+const HIDDEN_RING = { visible: false, x: 0.5, y: 0.5, beat: 0 } as const;
 
 export interface RenderStats {
   drawCalls: number;
@@ -275,6 +278,17 @@ export class RenderPipeline {
     } else {
       this.impactFramePass.triggerCenter();
     }
+  }
+
+  /** 播風格化衝擊幀（紅黑／黑白反相／紫金線稿＋魔法陣，見 vfx/impactStyles.ts）；回傳係咪有播 */
+  playImpactStyle(style: ImpactStyleId, worldHitPos?: Vector3): boolean {
+    if (!this.impactFramePass || this.impactFramePass.disabled) return false;
+    return this.impactFramePass.play(style, worldHitPos, this.camera);
+  }
+
+  /** 符文魔法陣狀態（由 UI 覆蓋層每格讀取；冇衝擊幀時 visible = false） */
+  get impactRing(): { readonly visible: boolean; readonly x: number; readonly y: number; readonly beat: number } {
+    return this.impactFramePass?.ring ?? HIDDEN_RING;
   }
 
   /** 立即取消衝擊幀並關閉 Pass */
