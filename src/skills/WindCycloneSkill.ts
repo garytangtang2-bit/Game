@@ -135,6 +135,9 @@ export class WindCycloneSkill implements SkillEffect {
       speed: 1.3,
       // V3（面試官評審：風系似白煙，睇唔出係風）：預設淡青灰 → 飽和青綠，一眼分到同其他元素
       color: '#3fe6c0',
+      // 第 9 次評審（風柱半透明青色同天空接近）：用原件自帶 detail／density 加深筆觸同捲葉，拉開同背景對比
+      detail: 1.7,
+      density: 0.85,
       isOpponent,
     });
     inst.dustVfx = this.vfx.spawn('presets/dust-devil', {
