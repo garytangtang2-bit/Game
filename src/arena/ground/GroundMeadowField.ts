@@ -4,7 +4,7 @@ import { createSeededRng } from '../destruction/generators';
 import { islandEdgeRadius, sampleIslandHeight, sampleTerrainNormal } from '../islandGeo';
 import type { TerrainDeformEvent } from '../terrain/types';
 import {
-  buildMeadowTuftGeometry, createMeadowGrassMaterial, MEADOW_TUFT_MAX_HEIGHT, type MeadowMaterialBundle,
+  buildMeadowTuftGeometry, createMeadowGrassMaterial, FINE_GRASS, MEADOW_TUFT_MAX_HEIGHT, type MeadowMaterialBundle,
 } from './GroundMeadowGeo';
 import { curvedStonePathFactor, distToDeformStamp, isInsideBuildingFootprint } from './GroundPathField';
 
@@ -33,9 +33,9 @@ const FADE_RANGE_BY_QUALITY: Readonly<Record<QualityLevel, readonly [number, num
 };
 
 /** 陽光黃綠與深橄欖草色盤（深淺交替，亮面暖黃綠 #a8c04e、暗面深橄欖 #567d2c） */
-const MEADOW_PALETTE: readonly string[] = [
-  '#8cb242', '#9fb84a', '#6d9634', '#adc252', '#5f8a2e', '#b4c656', '#7ba43c', '#648e32',
-];
+const MEADOW_PALETTE: readonly string[] = FINE_GRASS
+  ? ['#5cb433', '#68be38', '#52a82e', '#74c43c', '#4ea02c', '#7ecb42', '#60b034', '#58aa30']
+  : ['#8cb242', '#9fb84a', '#6d9634', '#adc252', '#5f8a2e', '#b4c656', '#7ba43c', '#648e32'];
 
 /**
  * 全主島手繪風草毯 InstancedMesh（4 象限 = 4 Draw Calls）：

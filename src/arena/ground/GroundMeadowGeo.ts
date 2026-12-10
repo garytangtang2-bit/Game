@@ -1,6 +1,13 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, MeshStandardMaterial, Vector3 } from 'three';
 import { KEY_LIGHT_DIR } from '../destruction/StoneSurfacePatch';
 
+/**
+ * GR5 試做（Gary 12-10：「點解人哋嘅草地靚咁多」）：網址加 ?grass2 開「逐條幼草」版本。
+ * 參考片草地係一張厚草氈：好多條 2–3 cm 闊嘅單條草、高度一致、飽和鮮綠、草根深綠草尖黃綠，睇唔到泥。
+ * 舊版每叢係 14 塊闊葉，似一叢叢植物。未經 Gary 批准前預設保持舊版。
+ */
+export const FINE_GRASS = typeof location !== 'undefined' && new URLSearchParams(location.search).has('grass2');
+
 /** 單簇草叢模型局部最高高度（公尺），供實例縮放與 debugGroundReport 精確換算實際世界高度 */
 export const MEADOW_TUFT_MAX_HEIGHT = 0.44;
 
@@ -11,6 +18,7 @@ export const MEADOW_TUFT_MAX_HEIGHT = 0.44;
  * - 頂點色近地暗（根部 AO 0.46）至葉尖暖黃亮色（1.18），配合向上微外張法線對抗背光發黑
  */
 export function buildMeadowTuftGeometry(): BufferGeometry {
+  if (FINE_GRASS) return buildFineBladeTuftGeometry();
   const bladeCount = 14;
   const segs = 3; // 每片草葉 3 段（5 三角形 × 14 葉 = 70 三角形／簇）
   const widthCurve = [0.68, 1.0, 0.56] as const;
@@ -92,6 +100,77 @@ export function buildMeadowTuftGeometry(): BufferGeometry {
     idx.push(topPair, topPair + 1, tipIdx);
   }
 
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  geo.setAttribute('normal', new BufferAttribute(new Float32Array(norm), 3));
+  geo.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
+  geo.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
+  geo.setIndex(idx);
+  return geo;
+}
+
+/**
+ * 逐條幼草草叢：44 條單條草（每條 2 段＋尖 = 3 三角形），散佈喺半徑約 0.3 m 圓內，
+ * 高度集中 0.30–0.44 m（似剪齊嘅草氈），輕微向外同隨機方向彎；草根深綠 → 草尖黃綠
+ */
+function buildFineBladeTuftGeometry(): BufferGeometry {
+  const bladeCount = 44;
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const uv: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  // 固定種子亂數（每叢形狀一樣，靠實例旋轉／縮放變化）
+  let seed = 917331;
+  const rnd = (): number => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let b = 0; b < bladeCount; b++) {
+    // 均勻圓盤分佈（黃金角＋平方根半徑），中間密外圈疏少少
+    const ang = b * 2.399963 + rnd() * 0.4;
+    const radial = 0.3 * Math.sqrt((b + 0.5) / bladeCount);
+    const rx = Math.cos(ang) * radial;
+    const rz = Math.sin(ang) * radial;
+    // 草葉面向隨機（唔好全部對住中心，避免放射狀）
+    const face = rnd() * Math.PI * 2;
+    const sideX = Math.cos(face);
+    const sideZ = Math.sin(face);
+    // 彎向：大致向外＋隨機
+    const lean = 0.05 + rnd() * 0.09;
+    const leanA = ang + (rnd() - 0.5) * 1.6;
+    const lx = Math.cos(leanA) * lean;
+    const lz = Math.sin(leanA) * lean;
+    const h = 0.3 + rnd() * 0.14;
+    const halfW = 0.0105 + rnd() * 0.0045;
+    const baseVert = pos.length / 3;
+    const nLen = Math.hypot(lx * 1.8, 0.95, lz * 1.8);
+    const nx = (lx * 1.8) / nLen;
+    const ny = 0.95 / nLen;
+    const nz = (lz * 1.8) / nLen;
+    const tone = 0.9 + rnd() * 0.2;
+    const ts = [0, 0.55] as const;
+    const ws = [1.0, 0.72] as const;
+    for (let s2 = 0; s2 < 2; s2++) {
+      const t = ts[s2]!;
+      const w = halfW * ws[s2]!;
+      const cx = rx + lx * t * t;
+      const cz = rz + lz * t * t;
+      const cy = h * t;
+      // 草根深綠（0.42）→ 中段飽滿綠
+      const sh = (0.42 + t * 0.62) * tone;
+      pos.push(cx - sideX * w, cy, cz - sideZ * w, cx + sideX * w, cy, cz + sideZ * w);
+      norm.push(nx, ny, nz, nx, ny, nz);
+      uv.push(0, t, 1, t);
+      col.push(sh * 0.86, sh, sh * 0.7, sh * 0.86, sh, sh * 0.7);
+    }
+    // 草尖：黃綠受光
+    pos.push(rx + lx, h, rz + lz);
+    norm.push(nx, ny, nz);
+    uv.push(0.5, 1);
+    col.push(1.16 * tone, 1.2 * tone, 0.62 * tone);
+    idx.push(baseVert, baseVert + 1, baseVert + 3, baseVert, baseVert + 3, baseVert + 2, baseVert + 2, baseVert + 3, baseVert + 4);
+  }
   const geo = new BufferGeometry();
   geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
   geo.setAttribute('normal', new BufferAttribute(new Float32Array(norm), 3));
