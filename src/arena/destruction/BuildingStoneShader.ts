@@ -164,17 +164,33 @@ float bldgBumpStr = 0.0;
   float mortarLine = (1.0 - smoothstep(0.0, 0.034, edgeJagged)) * (1.0 - bldgInnerMask);
   float underLip = smoothstep(-0.32, -0.49, vBldgLocalPos.y) * (1.0 - abs(wn.y)) * (1.0 - bldgInnerMask);
 
-  // 大塊平面牆身（寬度 > 1.35 m 或高度 > 1.15 m）補世界座標石砌格紋，杜絕大片模糊平面
-  float isLargeBlock = smoothstep(1.25, 1.85, max(max(vBldgScale.x, vBldgScale.z), vBldgScale.y * 1.15));
-  float courseY = wp.y * 1.42;
-  float courseIdx = floor(courseY);
-  float hAxis = abs(wn.x) > abs(wn.z) ? wp.z : wp.x;
-  float brickU = hAxis * 0.92 + mod(courseIdx, 2.0) * 0.5;
-  float gridHoriz = 1.0 - smoothstep(0.0, 0.055, min(fract(courseY), 1.0 - fract(courseY)));
-  float gridVert = 1.0 - smoothstep(0.0, 0.048, min(fract(brickU), 1.0 - fract(brickU)));
-  float triMasonrySeam = max(gridHoriz, gridVert * 0.85) * (1.0 - abs(wn.y)) * isLargeBlock * uBldgStyleC.x * (1.0 - bldgInnerMask);
-  float triCellHash = bldgHash3(vec3(floor(brickU), courseIdx, floor(wp.z * 0.5)));
-  stoneCol *= mix(1.0, 0.91 + triCellHash * 0.18, isLargeBlock * uBldgStyleC.x * (1.0 - bldgInnerMask));
+  // GR4（Gary 12-10：建築太唔精細）：每粒物理磚側面按真實尺寸再分細磚——約 0.30 m 一行、0.58 m 一粒、逐行錯縫，
+  // 以磚自身 local 座標計（對齊磚邊；碎片飛走紋理跟住），每粒細磚獨立深淺；灰縫寬度隨距離放寬防遠處閃爍
+  float faceX = step(max(lpAbs.y, lpAbs.z), lpAbs.x);
+  float faceZ = step(max(lpAbs.x, lpAbs.y), lpAbs.z);
+  float sideFace = clamp(faceX + faceZ, 0.0, 1.0) * (1.0 - smoothstep(0.55, 0.85, abs(wn.y)));
+  float faceW = mix(vBldgScale.x, vBldgScale.z, faceX);
+  float subU = (mix(vBldgLocalPos.x, vBldgLocalPos.z, faceX) + 0.5) * faceW;
+  float subV = (vBldgLocalPos.y + 0.5) * vBldgScale.y;
+  float subRows = max(1.0, floor(vBldgScale.y / 0.30 + 0.5));
+  float subRowH = vBldgScale.y / subRows;
+  float subRowF = subV / subRowH;
+  float subRowIdx = floor(subRowF);
+  float subCols = max(1.0, floor(faceW / 0.58 + 0.5));
+  float subColW = faceW / subCols;
+  float subUOff = subU / subColW + mod(subRowIdx + brickCell.x + brickCell.y, 2.0) * 0.5;
+  float subColIdx = floor(subUOff);
+  float subD = min(min(fract(subRowF), 1.0 - fract(subRowF)) * subRowH, min(fract(subUOff), 1.0 - fract(subUOff)) * subColW);
+  float subW = 0.010 + camDist * 0.0011;
+  float isSubBlock = smoothstep(0.42, 0.62, max(vBldgScale.y, faceW));
+  float subMask = sideFace * isSubBlock * uBldgStyleC.x * (1.0 - bldgInnerMask);
+  float triMasonrySeam = (1.0 - smoothstep(subW * 0.6, subW * 1.8, subD)) * subMask * (0.45 + 0.55 * midFade);
+  float triCellHash = bldgHash3(vec3(subColIdx, subRowIdx, faceX * 13.0) + brickCell * 7.31);
+  float triCellHash2 = bldgHash3(vec3(subColIdx * 1.7, subRowIdx * 2.3, 5.0) + brickCell * 3.17);
+  stoneCol *= mix(1.0, 0.80 + triCellHash * 0.34, subMask);
+  // 少量細磚偏暖啡／偏冷灰，打破整幅牆同一色
+  stoneCol = mix(stoneCol, stoneCol * vec3(1.08, 0.97, 0.88), smoothstep(0.72, 0.95, triCellHash2) * subMask * 0.8);
+  stoneCol = mix(stoneCol, stoneCol * vec3(0.90, 0.94, 1.08), smoothstep(0.05, 0.25, 0.3 - triCellHash2) * subMask * 0.6);
 
   float mortarMask = clamp(max(mortarLine, triMasonrySeam * 0.85), 0.0, 1.0);
   float mortarVis = mortarMask * uBldgStyleB.z * (0.35 + 0.65 * nearFade);
