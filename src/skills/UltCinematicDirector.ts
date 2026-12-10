@@ -3,7 +3,7 @@ import type { PerspectiveCamera, Vector3 } from 'three';
 import type { Input } from '../core/Input';
 import type { Time } from '../core/Time';
 import {
-  ULT_CAM_BLEND_OUT_SEC, ULT_CAM_BLEND_START_SEC, ULT_CAM_WINDUP_SEC, type UltCinematicCamera,
+  ULT_CAM_WINDUP_SEC, type UltCinematicCamera,
 } from '../gameplay/camera/UltCinematicCamera';
 import type { UltSkyShift } from '../render/UltSkyShift';
 import type { CinematicBars } from '../ui/CinematicBars';
@@ -20,8 +20,6 @@ const SLOW_OUT_SEC = 0.25;
 /** 天地變色：前搖頭 1.2 s 由 0 推到 1，終結大爆後 1.5 s 還原 */
 const SKY_RAMP_IN_SEC = 1.2;
 export const ULT_SKY_FADE_SEC = 1.5;
-/** 上下黑邊展開秒數 */
-const BARS_IN_SEC = 0.3;
 
 export type UltCinematicPhase = 'idle' | 'windup' | 'beam' | 'skyFade';
 
@@ -174,11 +172,8 @@ export class UltCinematicDirector {
     // 5) 預設運鏡（交返完成後回傳 false）
     const camOn = d.camera.apply(cam, t, realDt, heroFeet, heroFloat, hands, face);
 
-    // 6) 上下黑邊：前搖 0.3 s 展開，交返鏡頭期間同步收起
-    const bars = t < ULT_WINDUP_SEC
-      ? smoother(t / BARS_IN_SEC)
-      : 1 - smoother((t - ULT_CAM_BLEND_START_SEC) / ULT_CAM_BLEND_OUT_SEC);
-    d.bars.setWeight(bars);
+    // 6) 上下黑邊：Gary 12-10「冇必要壓縮上下空間」→ 取消，全程保持 0（保留全畫面睇清大招特效）
+    d.bars.setWeight(0);
 
     // 7) 鏡頭交返第三人稱嗰刻：解除輸入鎖、HUD 淡入
     if (!camOn && d.input.isCinematicLocked) {
