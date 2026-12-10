@@ -2,11 +2,11 @@ import { BufferAttribute, BufferGeometry, DoubleSide, MeshStandardMaterial, Vect
 import { KEY_LIGHT_DIR } from '../destruction/StoneSurfacePatch';
 
 /**
- * GR5 試做（Gary 12-10：「點解人哋嘅草地靚咁多」）：網址加 ?grass2 開「逐條幼草」版本。
+ * GR5（Gary 12-10：「點解人哋嘅草地靚咁多」，睇完對比圖批准）：預設「逐條幼草」，網址加 ?grass1 返舊版對比。
  * 參考片草地係一張厚草氈：好多條 2–3 cm 闊嘅單條草、高度一致、飽和鮮綠、草根深綠草尖黃綠，睇唔到泥。
- * 舊版每叢係 14 塊闊葉，似一叢叢植物。未經 Gary 批准前預設保持舊版。
+ * 舊版每叢係 14 塊闊葉，似一叢叢植物。
  */
-export const FINE_GRASS = typeof location !== 'undefined' && new URLSearchParams(location.search).has('grass2');
+export const FINE_GRASS = !(typeof location !== 'undefined' && new URLSearchParams(location.search).has('grass1'));
 
 /** 單簇草叢模型局部最高高度（公尺），供實例縮放與 debugGroundReport 精確換算實際世界高度 */
 export const MEADOW_TUFT_MAX_HEIGHT = 0.44;
