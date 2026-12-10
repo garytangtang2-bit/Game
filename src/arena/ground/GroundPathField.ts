@@ -107,9 +107,47 @@ export function curvedStonePathFactor(x: number, z: number): number {
   return Math.max(hub, pathVal);
 }
 
+/** 長條城牆嘅實際佔地（中心、yaw、牆長、牆厚；同 arenaBuildings.buildArenaBuildings 一致） */
+interface WallFootprint {
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly length: number;
+  readonly thickness: number;
+}
+
+/**
+ * GR1（Gary 12-10 截圖：城牆前面大片地「冇草」）：三道城牆原本用半徑 6–6.2 m 圓形佔地，
+ * 但道牆只係 11–12 m 長、2 m 厚嘅長條 → 牆前後幾米空地被當成建築內，石板同草都唔擺，露出光地。
+ * 改用旋轉長方形（牆長 + 1.2 m、牆厚 + 1.8 m 頹垣碎石位）判斷；塔樓等其他建築維持圓形。
+ */
+const WALL_FOOTPRINTS: readonly WallFootprint[] = [
+  { x: -12, z: -26, yaw: 0.20, length: 12.2, thickness: 2.0 },
+  { x: 25, z: -4, yaw: Math.PI * 0.5 + 0.16, length: 11.4, thickness: 2.0 },
+  { x: -25, z: -5, yaw: Math.PI * 0.5 - 0.16, length: 11.4, thickness: 2.0 },
+];
+
+function isWallCenter(x: number, z: number): boolean {
+  for (const w of WALL_FOOTPRINTS) {
+    if (Math.abs(w.x - x) < 0.01 && Math.abs(w.z - z) < 0.01) return true;
+  }
+  return false;
+}
+
 /** 檢查 (x, z) 是否落在任何可破壞建築底座內（pad 可加額外安全距離） */
 export function isInsideBuildingFootprint(x: number, z: number, pad = 0): boolean {
+  for (const w of WALL_FOOTPRINTS) {
+    // 世界座標轉牆局部座標（toWorld 嘅反運算：局部 x 沿牆長、局部 z 沿牆厚）
+    const dx = x - w.x;
+    const dz = z - w.z;
+    const c = Math.cos(w.yaw);
+    const s = Math.sin(w.yaw);
+    const lx = dx * c - dz * s;
+    const lz = dx * s + dz * c;
+    if (Math.abs(lx) < w.length * 0.5 + 0.6 + pad && Math.abs(lz) < w.thickness * 0.5 + 0.9 + pad) return true;
+  }
   for (const fp of DESTRUCTIBLE_FOOTPRINTS) {
+    if (isWallCenter(fp.x, fp.z)) continue;
     if (Math.hypot(x - fp.x, z - fp.z) < fp.radius * 0.86 + pad) return true;
   }
   return false;

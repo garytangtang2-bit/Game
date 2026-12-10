@@ -111,7 +111,8 @@ export class GroundMeadowField {
           : isRimEdge
             ? 0.92 + rand() * 0.32
             : 0.62 + rand() * 0.44;
-        const sx = (0.88 + rand() * 0.38) * (isPathEdge ? 1.05 : 1.0);
+        // GR1：草叢闊度 ×1.25（由上望落去覆蓋面積約 +56%，向鏡頭斜坡唔再似光地；草高不變）
+        const sx = (0.88 + rand() * 0.38) * (isPathEdge ? 1.05 : 1.0) * 1.25;
         const hex = MEADOW_PALETTE[Math.floor(rand() * MEADOW_PALETTE.length)] ?? '#8cb242';
         pushTuft(x, z, sx, sy, sx, hex);
 
@@ -120,7 +121,7 @@ export class GroundMeadowField {
           const x2 = x + step * 0.5 + (rand() - 0.5) * 0.18;
           const z2 = z + step * 0.5 + (rand() - 0.5) * 0.18;
           if (curvedStonePathFactor(x2, z2) < 0.30 && !isInsideBuildingFootprint(x2, z2, 0.2)) {
-            const sx2 = 0.72 + rand() * 0.30;
+            const sx2 = (0.72 + rand() * 0.30) * 1.25;
             const sy2 = sy * (0.70 + rand() * 0.18);
             const hex2 = MEADOW_PALETTE[Math.floor(rand() * MEADOW_PALETTE.length)] ?? '#7ba43c';
             pushTuft(x2, z2, sx2, sy2, sx2, hex2);

@@ -14,6 +14,8 @@ const COL_GRASS_MID = new Color('#729438');
 const COL_GRASS_BRIGHT = new Color('#9cb448');
 const COL_GRASS_WARM = new Color('#b9c452');
 const COL_GRASS_COOL = new Color('#4f7c3c');
+/** GR1：草叢底下嘅草根暗綠（對齊 GroundMeadowField 草葉中段色） */
+const COL_GRASS_UNDER = new Color('#5f8a2e');
 // 三葉草與苔蘚斑塊色（略帶深翠／青苔冷綠，打破均一黃綠）
 const COL_CLOVER_PATCH = new Color('#47783a');
 const COL_MOSS_PATCH = new Color('#588434');
@@ -99,16 +101,22 @@ export function applyGroundBaseTint(terrainGroup: Group): void {
       const dirtPatch = smoothstep(0.52, 0.84,
         (0.5 + 0.5 * Math.sin(x * 0.31 + Math.cos(z * 0.27) * 1.8))
         * (0.5 + 0.5 * Math.cos(z * 0.42 + x * 0.19 - 0.6)));
-      out.lerp(COL_SOIL_LOAM, dirtPatch * grassArea * 0.42);
+      // GR1：草地加密後泥斑由 0.42 → 0.15（向鏡頭嘅斜坡由上望落去，大片泥斑似「冇草」，Gary 12-10 截圖）
+      out.lerp(COL_SOIL_LOAM, dirtPatch * grassArea * 0.15);
 
       // 腳印小泥徑（草地中蜿蜒淺踩踏痕跡）
       const trailWave = Math.abs(Math.sin(x * 0.17 + z * 0.13 + Math.sin(z * 0.24) * 1.4));
       const trailMask = (1 - smoothstep(0.04, 0.18, trailWave)) * smoothstep(5.5, 11.0, r) * (1 - smoothstep(24.0, 31.0, r));
-      out.lerp(COL_FOOTPATH_DIRT, trailMask * grassArea * 0.46);
+      out.lerp(COL_FOOTPATH_DIRT, trailMask * grassArea * 0.15);
 
       // 低窪位深色潮濕泥土
       const lowDip = 1 - smoothstep(-0.35, 0.45, y + (p1 - 0.5) * 0.32);
       out.lerp(COL_SOIL_DAMP, lowDip * grassArea * 0.36);
+
+      // GR1：草底色向草葉中段綠（#5f8a2e）靠攏 45% 並壓暗 12%：
+      // 由上望落去（向鏡頭斜坡）草葉之間見到嘅係「草根暗綠」而唔係亮黃綠光地
+      out.lerp(COL_GRASS_UNDER, grassArea * 0.45);
+      out.multiplyScalar(1 - grassArea * 0.12);
     }
     out.multiplyScalar(0.92 + micro * 0.16);
 
