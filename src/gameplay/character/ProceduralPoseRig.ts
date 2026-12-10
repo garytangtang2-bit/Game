@@ -75,6 +75,15 @@ export class ProceduralPoseRig {
   private castWeight = 0;
   private castReleaseFlash = 0;
   private readonly unsubCast: () => void;
+  /**
+   * 防累加：每格記低動畫寫入後嘅基礎姿勢同我哋加完偏移嘅結果。
+   * 如果下一格骨骼仍然等於上格結果（即動畫混合器冇覆寫呢條骨，例如企定攻擊＋防禦後上半身冇 clip 驅動），
+   * 先還原返基礎姿勢再加偏移，避免 += 每格疊加令上半身不停轉（Gary 12-10 bug 片）。
+   */
+  private poseBones: Object3D[] = [];
+  private readonly poseBase: Quaternion[] = [];
+  private readonly posePost: Quaternion[] = [];
+  private posePostValid = false;
 
   constructor() {
     this.unsubCast = onCastPhase((kind, phase, progress) => {
@@ -97,6 +106,15 @@ export class ProceduralPoseRig {
     this.lowerLegL = model.getObjectByName('lowerlegl') ?? null;
     this.upperLegR = model.getObjectByName('upperlegr') ?? null;
     this.lowerLegR = model.getObjectByName('lowerlegr') ?? null;
+    this.poseBones = [this.spine, this.chest, this.upperArmL, this.lowerArmL, this.upperArmR, this.lowerArmR,
+      this.upperLegL, this.lowerLegL, this.upperLegR, this.lowerLegR].filter((b): b is Object3D => b !== null);
+    this.poseBase.length = 0;
+    this.posePost.length = 0;
+    for (let i = 0; i < this.poseBones.length; i++) {
+      this.poseBase.push(new Quaternion());
+      this.posePost.push(new Quaternion());
+    }
+    this.posePostValid = false;
   }
 
   /** 觸發降落屈膝緩衝（由落地或 onFlightExit 呼叫） */
@@ -162,8 +180,16 @@ export class ProceduralPoseRig {
       ? 0
       : Math.max(0, (inp.isFlying ? 0.5 : 1) - this.castWeight * 1.6 - Math.max(0, this.boostSpring.value));
     stepSpring(this.armRelaxSpring, relaxTarget, 60, 15, dt);
+    // 動畫冇覆寫嘅骨骼先還原基礎姿勢（防止偏移逐格累加）
+    for (let i = 0; i < this.poseBones.length; i++) {
+      const q = this.poseBones[i]!.quaternion;
+      if (this.posePostValid && Math.abs(q.dot(this.posePost[i]!)) > 1 - 1e-10) q.copy(this.poseBase[i]!);
+      this.poseBase[i]!.copy(q);
+    }
     this.applyBoneOffsets(inp.isFlying, inp.phase, Boolean(inp.isDedicatedCastActive));
     this.applyArmRelax();
+    for (let i = 0; i < this.poseBones.length; i++) this.posePost[i]!.copy(this.poseBones[i]!.quaternion);
+    this.posePostValid = true;
   }
 
   private applyBoneOffsets(isFlying: boolean, phase: number, suppressGenericCast: boolean): void {
@@ -242,6 +268,7 @@ export class ProceduralPoseRig {
     this.castPhase = 'none';
     this.castWeight = 0;
     this.castReleaseFlash = 0;
+    this.posePostValid = false;
   }
 
   dispose(): void {
