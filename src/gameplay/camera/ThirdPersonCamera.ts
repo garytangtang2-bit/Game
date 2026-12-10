@@ -289,6 +289,8 @@ export class ThirdPersonCamera {
     if (this.trauma <= 0 && this.impulseTimer <= 0) return;
     this.shakeTime += realDt;
     const s = data.shake;
+    // frequency 係角頻率（rad/s）：舊值 18 → 主頻只有 2.9 Hz，似搖晃唔似震（Gemini 研究 bug C）。
+    // 12-10 改 95：主頻約 15 Hz、第二分量約 35 Hz，每 1–2 格換方向，對齊參考片 15–25 Hz
     const t = this.shakeTime * s.frequency;
     const n1 = Math.sin(t * 1.0) * 0.6 + Math.sin(t * 2.3 + 1.3) * 0.4;
     const n2 = Math.sin(t * 1.3 + 4.1) * 0.6 + Math.sin(t * 2.9 + 0.7) * 0.4;

@@ -16,8 +16,8 @@
   "shake": {
     "maxAngle": 0.07,
     "maxOffset": 0.3,
-    "decay": 1.7,
-    "frequency": 18
+    "decay": 2.2,
+    "frequency": 95
   },
   "hitPunch": {
     "maxDeg": 6,
