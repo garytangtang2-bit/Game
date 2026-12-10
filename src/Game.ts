@@ -240,6 +240,8 @@ export class Game {
   private readonly look = { x: 0, y: 0 };
   private readonly tmpCamLook = new Vector3();
   private readonly tmpProj = new Vector3();
+  /** R8-3：技能傷害數字錨點（Boss 胸口） */
+  private readonly tmpDmgNumPos = new Vector3();
   private readonly tmpCorePos = new Vector3();
   private readonly bossStartPos = new Vector3();
   private debugFallbackActive = false;
@@ -879,7 +881,15 @@ export class Game {
       }
       if (ev.attackerId === 'player') this.director.recordDealt(dmg, hitRes.isWeakPoint);
       if (hitRes.phaseNow !== 0) this.onBossPhase(hitRes.phaseNow);
-      this.damageNumbers.spawn(ev.hitPos, dmg, ev.kind, false, hitRes.isWeakPoint);
+      // R8-3（第 8 次評審：火冰風土 -900 飄喺主角頭側，似主角自己受傷）：
+      // 技能 hitPos 多數係 Boss 腳底 +1.25–1.5 m（Boss 高 15 m＝腳眼），第三身鏡頭由主角背後望，
+      // 投影落主角頭側 → 技能數字錨點升到 Boss 中軸 55% 高（胸口）；普攻係真命中點，照用
+      let numPos = ev.hitPos;
+      const chestY = this.opponent.position.y + this.opponent.height * 0.55;
+      if (!ev.isBasic && ev.hitPos.y < chestY) {
+        numPos = this.tmpDmgNumPos.set(this.opponent.position.x, chestY, this.opponent.position.z);
+      }
+      this.damageNumbers.spawn(numPos, dmg, ev.kind, false, hitRes.isWeakPoint);
       // G15（Gary：冇畫面震動）：火 0.1、風 0.18 震到睇唔到 → 全部提高，大招最勁
       // R7-8（大招 vs 普通技要 3×）：技能本身 onImpact 已加 0.24–0.48，疊埋呢度普通技總和壓到 ≈ 0.5
       // （震幅∝trauma^1.5 → 0.35），大招 1.0（上限）→ 約 3×；位移衝擊震同 hit-stop 照舊保留打擊感
