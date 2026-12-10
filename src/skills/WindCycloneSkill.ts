@@ -275,13 +275,24 @@ export class WindCycloneSkill implements SkillEffect {
     // R3-5（第 3 次評審：風刃差唔多睇唔到、冇「刃」嘅形狀）：每下連擊喺目標身上斬一道青白月牙刀光，
     // 角度每下轉，一連幾下睇得出「風刃亂斬」
     this.slashCount++;
-    this.tmpSlashRot.set(0.35 * Math.sin(this.slashCount * 2.1), this.slashCount * 1.3, (this.slashCount % 2 ? 0.55 : -0.55));
+    // R5-1（第 5 次評審：風刃命中細、同 Boss 混）：原本 XYZ 旋轉令月牙差唔多平放，近水平鏡頭睇落得一條線
+    // → 同 G12 揮劍一樣用 YXZ：先側斜、再企直、最後轉向攻擊方向，月牙正面對住鏡頭；斜角每下左右交替
+    const yaw = Math.atan2(dir.x, dir.z);
+    const tilt = (this.slashCount % 2 ? 0.7 : -0.7) + 0.25 * Math.sin(this.slashCount * 2.1);
+    this.tmpSlashRot.set(Math.PI / 2, yaw, tilt, 'YXZ');
+    // R5-1：月牙喺 Boss 身體中心會俾石身遮住 → 擺喺 Boss 面向施法者嗰面（中心向施法者退返半徑＋0.6 m）
     this.vfx.spawn('presets/azure-sweep', {
-      position: target.position.clone().setY(target.position.y + 2.6),
+      position: target.position.clone().addScaledVector(dir, -(target.radius + 0.6)).setY(target.position.y + 2.8),
       rotation: this.tmpSlashRot,
       // 2.6／#7ff7dd 時刀光偏淡 → 加大、偏白青，同灰石對比拉開
       size: (firstHit ? 3.4 : 2.8) * SKILL_VFX_SCALE,
       color: '#c4fff0',
+    });
+    // R5-1：每下連擊地面捲起一圈白色風塵環（約 0.4 s），首擊再加大青綠風環
+    this.vfx.spawn('presets/shockwave', {
+      position: target.position.clone().setY(target.position.y + 0.15),
+      size: 0.7 * SKILL_VFX_SCALE,
+      color: '#eafff8',
     });
     if (firstHit) {
       this.vfx.spawn('presets/shockwave', {

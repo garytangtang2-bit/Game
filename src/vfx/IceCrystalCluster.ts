@@ -7,6 +7,8 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  AdditiveBlending,
+  BackSide,
   Vector3,
 } from 'three';
 
@@ -53,6 +55,8 @@ export class IceCrystalCluster {
   private readonly frostGeo: CircleGeometry;
   private readonly iceMat: MeshStandardMaterial;
   private readonly frostMat: MeshBasicMaterial;
+  /** R5-1：冰晶白亮外輪廓 */
+  private readonly rimMat: MeshBasicMaterial;
   private cursor = 0;
   private sinceLastSpawn = 99;
 
@@ -66,13 +70,23 @@ export class IceCrystalCluster {
     this.iceMat = new MeshStandardMaterial({
       // 偏白時同光柱撞色、睇唔出係實體冰 → 深啲嘅冰藍＋藍色自發光
       color: '#8fd8ff',
-      emissive: '#1d6fd6',
-      emissiveIntensity: 0.7,
+      // R5-1（第 5 次評審：冰晶同 Boss 石色混埋）：自發光 0.7 → 1.25、偏藍紫
+      emissive: '#2f6bff',
+      emissiveIntensity: 1.25,
       roughness: 0.08,
       metalness: 0.15,
       flatShading: true,
       transparent: true,
       opacity: 0.9,
+    });
+    this.rimMat = new MeshBasicMaterial({
+      color: '#b9d8ff',
+      transparent: true,
+      opacity: 0.85,
+      side: BackSide,
+      blending: AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
     });
     this.frostMat = new MeshBasicMaterial({
       color: '#dff6ff',
@@ -93,6 +107,11 @@ export class IceCrystalCluster {
         const mesh = new Mesh(this.spikeGeo, this.iceMat);
         mesh.castShadow = false;
         mesh.receiveShadow = false;
+        // R5-1：背面放大一圈嘅白藍光殼＝冰晶白亮外輪廓，喺灰石前面跳出嚟
+        const rim = new Mesh(this.spikeGeo, this.rimMat);
+        rim.scale.set(1.16, 1.05, 1.16);
+        rim.position.y = -0.02;
+        mesh.add(rim);
         root.add(mesh);
         spikes.push({ mesh, yaw: 0, tilt: 0, height: 1, radius: 1 });
       }
