@@ -1,4 +1,4 @@
-import { AdditiveBlending, DoubleSide, Group, Mesh, MeshBasicMaterial, RingGeometry, SphereGeometry, Vector3, type ShaderMaterial } from 'three';
+import { AdditiveBlending, DoubleSide, Group, IcosahedronGeometry, Mesh, MeshBasicMaterial, RingGeometry, SphereGeometry, Vector3, type ShaderMaterial } from 'three';
 import { deflectables, type Deflectable } from '../gameplay/combat/Deflectables';
 import { makeBeamMat } from './SimpleBossBeam';
 import { makeLavaRockMat } from './LavaRockMaterial';
@@ -72,18 +72,20 @@ export class BossEnergyOrbs {
     const geo = new SphereGeometry(1, 22, 16);
     // Gary 12-10「好唔似熔岩，好似光球」：外殼改實心熔岩石（深色玄武岩＋發光裂縫，LavaRockMaterial），
     // 光暈調暗調深、拖尾改暗紅火星，唔再係成粒加色發光
-    const shellGeo = new SphereGeometry(1, 48, 32);
+    // Gary「熔岩球太平滑」：順滑球 → 細分 3 級二十面體（1280 塊三角面），配合平面著色出一塊塊石面
+    const shellGeo = new IcosahedronGeometry(1, 3);
     this.coreMat = makeBeamMat('#fff3d0', 1.6, 0.0);
     this.shellMat = makeLavaRockMat();
     this.haloMat = makeBeamMat('#ff3a0c', 2.2, 0.0);
     this.coreMat.uniforms.uOpacity!.value = 1.0;
     // 光暈罩住成粒球會洗成橙色、睇唔到黑色石殼 → 0.12，淨係邊緣有少少熱氣
-    this.haloMat.uniforms.uOpacity!.value = 0.12;
+    // Gary「熔岩球太平滑」：圓形橙光暈包住石殼，經 bloom 擴散後將凹凸輪廓包圓 → 關閉（0），mesh 保留照樣預熱
+    this.haloMat.uniforms.uOpacity!.value = 0.0;
     for (let i = 0; i < POOL; i++) {
       const orb = new Orb(new Mesh(geo, this.coreMat), new Mesh(shellGeo, this.shellMat), new Mesh(geo, this.haloMat));
       orb.core.scale.setScalar(ORB_RADIUS * 0.55);
       orb.shell.scale.setScalar(ORB_RADIUS);
-      orb.halo.scale.setScalar(ORB_RADIUS * 1.7);
+      orb.halo.scale.setScalar(ORB_RADIUS * 1.25);
       for (let k = 0; k < TRAIL; k++) {
         // Gary「仲未夠似」：拖尾由發光球改成一路滴落嘅細熔岩塊（同熔岩石材質、同一 program）
         const t = new Mesh(shellGeo, this.shellMat);
@@ -148,7 +150,7 @@ export class BossEnergyOrbs {
       // 熔岩石向前翻滾
       orb.shell.rotation.x += dt * 2.4;
       orb.shell.rotation.z += dt * 0.9;
-      orb.halo.scale.setScalar(ORB_RADIUS * (1.6 + 0.15 * Math.sin(orb.age * 9)));
+      orb.halo.scale.setScalar(ORB_RADIUS * (1.2 + 0.08 * Math.sin(orb.age * 9)));
       // 拖尾：每 0.035 s 推一格歷史位置，越後越細（12 粒 ≈ 3.4 m 長尾焰）
       if (Math.floor(orb.age / 0.035) !== Math.floor((orb.age - dt) / 0.035)) {
         for (let k = TRAIL - 1; k > 0; k--) orb.history[k]!.copy(orb.history[k - 1]!);
