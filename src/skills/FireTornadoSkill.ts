@@ -1,6 +1,7 @@
 import { SKILL_VFX_SCALE } from './SkillScale';
 import { Group, Quaternion, Vector3 } from 'three';
 import { EXPLOSION_PRESETS } from '../arena/destruction/types';
+import { applyHellfireSeeThrough } from '../vfx/hellfireSeeThrough';
 import { sampleIslandHeight } from '../arena/islandGeo';
 import { gameAudio } from '../audio';
 import { COMBAT_CONST, type SkillHazard } from '../gameplay/combat/types';
@@ -25,6 +26,8 @@ const MAX_ACTIVE = 4;
 const FIRE_VORTEX_SPEED = 28;
 const FIRE_MAX_RANGE = 400;
 const UP = new Vector3(0, 1, 0);
+/** R7-7：火柱頂火花高度（size 0.75×1.35 時火柱主體約 16–18 m 高，火花放喺火柱頂（13 m 時埋咗喺火柱入面睇唔到）） */
+const PILLAR_TOP_M = 16;
 const AXIS_X = new Vector3(1, 0, 0);
 
 /**
@@ -40,6 +43,7 @@ export class FireTornadoSkill implements SkillEffect {
   private readonly tmpQuat = new Quaternion();
   /** R2-2：火柱落地位置 */
   private readonly tmpGround = new Vector3();
+  private readonly tmpTop = new Vector3();
   private readonly tmpHitPos = new Vector3();
   private cursor = 0;
 
@@ -183,7 +187,7 @@ export class FireTornadoSkill implements SkillEffect {
     // R2-2（第 2 次面試官評審：火系似平面圓環、冇自己形狀）：命中位沖起一條直立獄炎火柱，
     // 遮住技能名淨睇剪影都知係火；播快 1.8 倍，約 1 s 內收
     this.tmpGround.set(hitPos.x, sampleIslandHeight(hitPos.x, hitPos.z), hitPos.z);
-    this.vfx.spawn('standalone/hellfire-pillar', {
+    const pillar = this.vfx.spawn('standalone/hellfire-pillar', {
       position: this.tmpGround,
       size: 0.75 * SKILL_VFX_SCALE,
       speed: 1.3,
@@ -191,6 +195,14 @@ export class FireTornadoSkill implements SkillEffect {
       // 直接由 2.8 s 開播，命中嗰刻已經沖起，約 1.1 s 收
       startTime: 2.8,
       isOpponent,
+    });
+    // R7-7（第 7 次評審：火柱似紙筒、遮晒 Boss）：內核＋主火柱 40%、外圈火舌 55% 固定透明，透出 Boss 輪廓
+    applyHellfireSeeThrough(pillar.group, 0.4, 0.55);
+    // R7-7：火柱頂一下金色火花爆（約 Boss 頭頂高度），令火柱有「噴到頂」嘅收尾
+    this.tmpTop.copy(this.tmpGround);
+    this.tmpTop.y += PILLAR_TOP_M;
+    this.vfx.spawn('presets/energy-burst', {
+      position: this.tmpTop, color: '#ffb347', size: 1.3 * SKILL_VFX_SCALE, isOpponent,
     });
     // R3-1：命中格一下暖色閃光做高峰
     ctx.onScreenFlash?.(0.3, 'earth');
