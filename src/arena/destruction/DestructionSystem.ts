@@ -419,7 +419,11 @@ export class DestructionSystem {
    * - 外圍石塊整件鬆脫拋出，跌落撞地時再二次碎裂並揚起塵土
    * - 同步炸碎或震脫範圍內木門、拱窗與塔頂尖頂，並檢查上層結構整段倒塌
    */
+  /** 每次爆破通知（中心、半徑）：ArenaLevel 接去打碎場景道具（木箱、木桶、木欄、石燈籠） */
+  onExplode: ((center: Vector3, radius: number) => void) | null = null;
+
   explode(center: Vector3, radius: number, force: number, upward = 0.38): number {
+    this.onExplode?.(center, radius);
     const r2 = radius * radius;
     const safeRadius = Math.max(0.01, radius);
     const effForce = Math.max(1, Math.min(force, MAX_EXPLOSION_SPEED));

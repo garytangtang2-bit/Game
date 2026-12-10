@@ -91,6 +91,11 @@ export class ArenaLevel {
 
     // 接線持久物理地形變形：破壞入口驅動印記，印記同步連動地磚、草地、環境道具與建築淘空倒塌
     this.destruction.setTerrainDeformer(this.terrain.deformer);
+    // Gary 12-11：木箱／木桶／木欄／石燈籠加碰撞體（唔再穿模），任何爆破範圍掃到即打碎
+    this.terrain.props.attachPhysics(physics);
+    this.destruction.onExplode = (center, radius) => {
+      this.terrain.props.breakNear(center, radius, (x, y, z, vx, vy, vz) => this.destruction.spawnWoodPropDebris(x, y, z, vx, vy, vz));
+    };
     this.terrain.deformer.addListener((ev) => {
       this.ground.applyDeformation(
         ev,

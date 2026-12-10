@@ -289,7 +289,8 @@ export class BasicAttackSystem {
       if (worldHit && worldHit.timeOfImpact <= bestDist) {
         const memberBits = worldHit.collider.collisionGroups() >>> 16;
         const isBoss = (memberBits & PhysicsGroup.BOSS) !== 0;
-        const isBuilding = (memberBits & PhysicsGroup.STRUCTURE) !== 0;
+        // 場景道具（PROP）當建築處理：命中點 explode → DestructionSystem.onExplode 通知道具打碎
+        const isBuilding = (memberBits & (PhysicsGroup.STRUCTURE | PhysicsGroup.PROP)) !== 0;
         this.tmpHitPos.copy(b.pos).addScaledVector(b.dir, worldHit.timeOfImpact);
         this.tmpHitNormal.set(worldHit.normal.x, worldHit.normal.y, worldHit.normal.z);
         if (this.tmpHitNormal.lengthSq() < 1e-4) this.tmpHitNormal.copy(UP);
