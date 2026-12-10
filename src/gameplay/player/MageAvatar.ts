@@ -643,7 +643,9 @@ export class MageAvatar {
         dip = -0.06 * k;
       }
     }
-    const amp = flying ? 0.5 : 1;
+    // GA2：企定全身施法時，施法片段（tools/cast_pose_gen.py）已經自己做馬步／弓步沉身同前傾、盆骨貼地；
+    // 再疊程序化前傾＋下沉會令雙腳陷落地 6–17 cm → 只喺跑動／飛行嘅上半身施法先用
+    const amp = this.anim?.isFullBodyCast && !flying ? 0 : flying ? 0.5 : 1;
     lean *= amp;
     dip *= amp;
     // 衝向前傾用快彈簧（爆發），其他方向用慢啲嘅彈簧（蓄勢／收招）

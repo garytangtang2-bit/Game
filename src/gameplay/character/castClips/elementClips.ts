@@ -2,10 +2,10 @@ import { CAST_CLIP_SPECS } from '../AnimConfig';
 import type { CastClipDefinition } from './CastClipBuilder';
 
 /**
- * 火、冰、雷三招元素專屬施法動作（各自含預備 → 蓄力 → 出手 → 收招四段）：
- * - fire（火龍捲）：法杖於身前畫大圈＋轉身半周＋向前猛戳出（0.40 s 出手，杖頭對準發射點）
- * - ice（冰刺）：單膝跪低＋左手掌心拍地（0.38 s 出手，左掌貼低向前觸發冰刺）
- * - lightning（雷龍）：右手法杖高舉指天引雷＋左手直指目標出雷（0.48 s 出手，左指尖對準發射點）
+ * 火、冰、雷三招元素專屬施法動作（GA2 中國功夫版，frames 由 tools/cast_pose_gen.py 生成，盆骨自動計令腳貼地）：
+ * - fire：退半步法杖舉頂聚火 → 弓步收杖蓄勢 → 出手法杖如槍直刺正前（大弓步前撲）
+ * - ice：金雞獨立、左手刀舉頂 → 出手落馬步，手刀由頭頂直劈前下
+ * - lightning：提膝、左手劍指直指天引雷 → 出手重踏弓步，左手由天一劈指向前下
  */
 export const ELEMENT_CAST_DEFS: readonly CastClipDefinition[] = [
   {
@@ -14,63 +14,78 @@ export const ELEMENT_CAST_DEFS: readonly CastClipDefinition[] = [
     upperName: CAST_CLIP_SPECS.fire.upperClipName,
     duration: CAST_CLIP_SPECS.fire.durationSec,
     frames: [
-      { t: 0.0, hipOffset: [0, 0, 0], bones: { hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0], 'upperarmr': [0, 0, 0], 'lowerarmr': [0, 0, 0], 'handr': [0, 0, 0], 'upperarml': [0, 0, 0], 'lowerarml': [0, 0, 0] } },
-      // 預備：法杖掃向右下方跨身起圓
+      // 起始垂手
       {
-        t: 0.14,
-        hipOffset: [0, -0.05, 0],
+        t: 0.0,
+        hipOffset: [0.0, 0.0, 0.0],
         bones: {
-          hips: [4, 24, 0], spine: [6, 22, 4], chest: [8, 24, 6], head: [-4, -36, 0],
-          'upperarmr': [-42, 34, 34], 'lowerarmr': [-26, 0, 12], 'handr': [18, 0, 14],
-          'upperarml': [-28, 12, 24], 'lowerarml': [-40, 0, 0],
-          'upperlegl': [-16, 8, 4], 'lowerlegl': [22, 0, 0], 'upperlegr': [8, -8, -4], 'lowerlegr': [14, 0, 0],
+          hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0],
+          'upperarml': [-3.7, -4.6, -76.9], 'lowerarml': [-2.1, -38.8, -6.1], 'handl': [0, 0, 0],
+          'upperarmr': [-3.7, 4.6, 76.9], 'lowerarmr': [-2.1, 38.8, 6.1], 'handr': [0, 0, 0],
+          'upperlegl': [0.3, 0.0, 1.1], 'lowerlegl': [11.9, 0.2, -2.1], 'footl': [-32.7, -0.4, -0.5],
+          'upperlegr': [0.3, -0.0, -1.1], 'lowerlegr': [11.9, -0.2, 2.1], 'footr': [-32.7, 0.4, 0.5],
         },
       },
-      // 蓄力上弧＋轉身半周：法杖畫大圈過頭頂，身體順勢轉半周蓄勢
+      // 火・起手：退半步，法杖舉過頭畫圈聚火，左掌立胸前
       {
-        t: 0.30,
-        hipOffset: [0, -0.08, -0.03],
+        t: 0.16,
+        hipOffset: [0.0, -0.154, 0.0],
         bones: {
-          hips: [4, -92, 0], spine: [-4, -44, -4], chest: [-6, -34, -6], head: [2, 118, 0],
-          'upperarmr': [-146, -24, -44], 'lowerarmr': [-30, 0, -14], 'handr': [-22, 0, -16],
-          'upperarml': [-52, 22, 42], 'lowerarml': [-48, 0, 0],
-          'upperlegl': [14, -18, 4], 'lowerlegl': [26, 0, 0], 'upperlegr': [-24, 18, -4], 'lowerlegr': [32, 0, 0],
+          hips: [-4, -8, 0], spine: [-4, -4, 0], chest: [-6, -4, 0], head: [-10, 6, 0],
+          'upperarml': [-17.6, -47.7, -38.6], 'lowerarml': [27.3, -35.6, 74.2], 'handl': [0, 0, 0],
+          'upperarmr': [17.6, 23.7, -73.0], 'lowerarmr': [-1.1, -6.3, -19.5], 'handr': [-2.4, 16.2, 65.3],
+          'upperlegl': [-36.6, -5.3, 17.6], 'lowerlegl': [45.1, -4.8, -18.7], 'footl': [-7.8, -3.3, -3.4],
+          'upperlegr': [38.3, -7.4, -19.4], 'lowerlegr': [-10.5, -0.9, 3.4], 'footr': [-32.3, 8.1, 8.7],
         },
       },
-      // 蓄力收圓後拉：重心低伏準備突刺
+      // 火・蓄勢：法杖收到右腰杖頭向前，沉身弓步，左掌前伸瞄準
       {
-        t: 0.42,
-        hipOffset: [0, -0.10, -0.05],
+        t: 0.36,
+        hipOffset: [0.0, -0.398, 0.0],
         bones: {
-          hips: [8, -56, 0], spine: [8, -32, 0], chest: [6, -24, 0], head: [-6, 82, 0],
-          'upperarmr': [-54, -28, -42], 'lowerarmr': [-84, 0, -12], 'handr': [-14, 0, -8],
-          'upperarml': [-38, 14, 34], 'lowerarml': [-56, 0, 0],
-          'upperlegl': [-20, 0, 4], 'lowerlegl': [28, 0, 0], 'upperlegr': [16, 0, -4], 'lowerlegr': [24, 0, 0],
+          hips: [6, -20, 0], spine: [4, -10, 0], chest: [2, -10, 0], head: [0, 18, 0],
+          'upperarml': [6.0, -47.7, 13.5], 'lowerarml': [0.1, -1.3, 12.0], 'handl': [0, 0, 0],
+          'upperarmr': [0.2, -0.6, 41.4], 'lowerarmr': [-18.2, 96.2, 16.3], 'handr': [-5.3, 13.9, 69.5],
+          'upperlegl': [-51.7, -24.2, 50.2], 'lowerlegl': [48.4, -13.5, -44.1], 'footl': [10.7, 0.6, 0.6],
+          'upperlegr': [42.1, -18.3, -42.4], 'lowerlegr': [-11.2, -0.6, 2.1], 'footr': [-41.0, 13.2, 14.3],
         },
       },
-      // 出手幀（0.513 = 0.40 s）：轉回正向猛力前戳，杖頭直指前方火龍捲起點
+      // 火・出手：法杖如槍直刺正前，右臂伸盡，左掌拉返腰，大弓步前撲
       {
         t: 0.513,
-        hipOffset: [0, -0.06, 0.10],
+        hipOffset: [0.0, -0.396, 0.0],
         bones: {
-          hips: [10, 14, 0], spine: [14, 14, 0], chest: [14, 16, 0], head: [-14, -30, 0],
-          'upperarmr': [-88, 10, 6], 'lowerarmr': [-8, 0, 0], 'handr': [24, 0, 6],
-          'upperarml': [32, -16, 30], 'lowerarml': [-34, 0, 0],
-          'upperlegl': [-32, 0, 4], 'lowerlegl': [34, 0, 0], 'upperlegr': [26, 0, -4], 'lowerlegr': [14, 0, 0],
+          hips: [12, 10, 0], spine: [8, 6, 0], chest: [8, 6, 0], head: [0, -10, 0],
+          'upperarml': [-0.2, -0.3, -63.4], 'lowerarml': [-9.7, -101.1, -8.0], 'handl': [0, 0, 0],
+          'upperarmr': [13.4, 52.8, -26.7], 'lowerarmr': [0.2, 9.3, -2.7], 'handr': [-4.8, 12.1, 63.1],
+          'upperlegl': [-73.0, -6.4, 8.8], 'lowerlegl': [59.7, -1.3, -2.9], 'footl': [11.6, -13.7, -14.1],
+          'upperlegr': [49.8, -3.1, -6.4], 'lowerlegr': [-12.3, -0.7, 2.4], 'footr': [-41.1, -3.2, -3.4],
         },
       },
-      // 收招：微震回拉，逐步回正
+      // 火・收勢：杖頭停喺前方
       {
-        t: 0.74,
-        hipOffset: [0, -0.02, 0.04],
+        t: 0.72,
+        hipOffset: [0.0, -0.154, 0.0],
         bones: {
-          hips: [4, 6, 0], spine: [6, 6, 0], chest: [6, 6, 0], head: [-6, -12, 0],
-          'upperarmr': [-52, 8, 4], 'lowerarmr': [-26, 0, 0], 'handr': [10, 0, 4],
-          'upperarml': [12, -6, 14], 'lowerarml': [-18, 0, 0],
-          'upperlegl': [-12, 0, 0], 'lowerlegl': [14, 0, 0], 'upperlegr': [10, 0, 0], 'lowerlegr': [6, 0, 0],
+          hips: [8, 6, 0], spine: [6, 4, 0], chest: [6, 4, 0], head: [0, -6, 0],
+          'upperarml': [6.5, 10.4, -64.0], 'lowerarml': [-13.7, -99.8, -11.6], 'handl': [0, 0, 0],
+          'upperarmr': [8.9, 66.4, -13.6], 'lowerarmr': [-0.4, 9.9, 4.8], 'handr': [-3.2, 14.3, 63.3],
+          'upperlegl': [-51.3, -3.1, 6.8], 'lowerlegl': [47.4, -1.2, -4.4], 'footl': [-7.5, -9.9, -10.3],
+          'upperlegr': [30.0, -2.4, -8.0], 'lowerlegr': [-11.4, -1.0, 3.8], 'footr': [-32.3, -0.6, -0.6],
         },
       },
-      { t: 1.0, hipOffset: [0, 0, 0], bones: { hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0], 'upperarmr': [0, 0, 0], 'lowerarmr': [0, 0, 0], 'handr': [0, 0, 0], 'upperarml': [0, 0, 0], 'lowerarml': [0, 0, 0], 'upperlegl': [0, 0, 0], 'lowerlegl': [0, 0, 0], 'upperlegr': [0, 0, 0], 'lowerlegr': [0, 0, 0] } },
+      // 垂手（同待機銜接）
+      {
+        t: 1.0,
+        hipOffset: [0.0, 0.0, 0.0],
+        bones: {
+          hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0],
+          'upperarml': [-3.7, -4.6, -76.9], 'lowerarml': [-2.1, -38.8, -6.1], 'handl': [0, 0, 0],
+          'upperarmr': [-3.7, 4.6, 76.9], 'lowerarmr': [-2.1, 38.8, 6.1], 'handr': [0, 0, 0],
+          'upperlegl': [0.3, 0.0, 1.1], 'lowerlegl': [11.9, 0.2, -2.1], 'footl': [-32.7, -0.4, -0.5],
+          'upperlegr': [0.3, -0.0, -1.1], 'lowerlegr': [11.9, -0.2, 2.1], 'footr': [-32.7, 0.4, 0.5],
+        },
+      },
     ],
   },
   {
@@ -79,52 +94,66 @@ export const ELEMENT_CAST_DEFS: readonly CastClipDefinition[] = [
     upperName: CAST_CLIP_SPECS.ice.upperClipName,
     duration: CAST_CLIP_SPECS.ice.durationSec,
     frames: [
-      { t: 0.0, hipOffset: [0, 0, 0], bones: { hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0], 'upperarml': [0, 0, 0], 'lowerarml': [0, 0, 0], 'handl': [0, 0, 0], 'upperarmr': [0, 0, 0], 'lowerarmr': [0, 0, 0] } },
-      // 預備：左手舉高蓄勢，身體微升準備下跪拍地
+      // 起始垂手
       {
-        t: 0.16,
-        hipOffset: [0, 0.04, 0],
+        t: 0.0,
+        hipOffset: [0.0, 0.0, 0.0],
         bones: {
-          hips: [-4, 12, 0], spine: [-6, 10, 0], chest: [-8, 12, 0], head: [4, -18, 0],
-          'upperarml': [-138, -10, 22], 'lowerarml': [-42, 0, 0], 'handl': [-32, 0, 0],
-          'upperarmr': [24, -12, -26], 'lowerarmr': [-36, 0, 0],
-          'upperlegl': [-28, 0, 4], 'lowerlegl': [32, 0, 0], 'upperlegr': [10, 0, -4], 'lowerlegr': [12, 0, 0],
+          hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0],
+          'upperarml': [-3.7, -4.6, -76.9], 'lowerarml': [-2.1, -38.8, -6.1], 'handl': [0, 0, 0],
+          'upperarmr': [-3.7, 4.6, 76.9], 'lowerarmr': [-2.1, 38.8, 6.1], 'handr': [0, 0, 0],
+          'upperlegl': [0.3, 0.0, 1.1], 'lowerlegl': [11.9, 0.2, -2.1], 'footl': [-32.7, -0.4, -0.5],
+          'upperlegr': [0.3, -0.0, -1.1], 'lowerlegr': [11.9, -0.2, 2.1], 'footr': [-32.7, 0.4, 0.5],
         },
       },
-      // 蓄力下跪：單膝急降，掌心向下蓄勁
+      // 冰・起手：左手刀舉過頭，提左膝（金雞獨立），法杖垂後
       {
-        t: 0.34,
-        hipOffset: [0, -0.34, 0.06],
+        t: 0.2,
+        hipOffset: [0.0, -0.007, 0.0],
         bones: {
-          hips: [14, 10, 0], spine: [18, 8, 0], chest: [20, 8, 0], head: [-24, -14, 0],
-          'upperarml': [-108, -10, 12], 'lowerarml': [-52, 0, 0], 'handl': [-45, 0, 0],
-          'upperarmr': [44, -18, -32], 'lowerarmr': [-26, 0, 0],
-          'upperlegl': [-66, 0, 6], 'lowerlegl': [76, 0, 0], 'upperlegr': [16, 0, -6], 'lowerlegr': [88, 0, 0],
+          hips: [-4, 8, 0], spine: [-6, 4, 0], chest: [-8, 4, 0], head: [-12, -6, 0],
+          'upperarml': [23.5, -43.8, 54.7], 'lowerarml': [2.3, -11.7, 22.3], 'handl': [0, 0, 0],
+          'upperarmr': [21.4, -55.1, 39.9], 'lowerarmr': [-0.4, 2.7, 14.8], 'handr': [-23.9, -7.1, -70.4],
+          'upperlegl': [-86.6, 18.3, -19.5], 'lowerlegl': [75.8, 3.3, 4.7], 'footl': [0, 0, 0],
+          'upperlegr': [5.1, -0.1, -1.9], 'lowerlegr': [3.6, -0.8, 5.5], 'footr': [-26.6, -3.9, -4.2],
         },
       },
-      // 出手幀（0.463 = 0.38 s）：單膝跪地，左手掌猛拍地面向前震出冰刺
+      // 冰・出手：落馬步，左手刀由頭頂直劈向前下，身體前壓
       {
         t: 0.463,
-        hipOffset: [0, -0.44, 0.10],
+        hipOffset: [0.0, -0.251, 0.0],
         bones: {
-          hips: [20, 6, 0], spine: [24, -6, 0], chest: [26, -8, 0], head: [-32, 8, 0],
-          'upperarml': [-46, -12, -6], 'lowerarml': [-14, 0, 0], 'handl': [-64, 0, 0],
-          'upperarmr': [56, -20, -38], 'lowerarmr': [-22, 0, 0],
-          'upperlegl': [-76, 0, 6], 'lowerlegl': [84, 0, 0], 'upperlegr': [22, 0, -6], 'lowerlegr': [102, 0, 0],
+          hips: [14, -6, 0], spine: [10, -4, 0], chest: [10, -4, 0], head: [6, 4, 0],
+          'upperarml': [14.7, -66.1, 22.4], 'lowerarml': [-6.7, -21.7, -33.8], 'handl': [0, 0, 0],
+          'upperarmr': [7.0, -16.7, 45.5], 'lowerarmr': [-1.4, 6.6, 24.5], 'handr': [-48.9, -7.8, -47.0],
+          'upperlegl': [-39.9, -14.0, 40.6], 'lowerlegl': [32.2, -5.1, -42.2], 'footl': [-10.9, -8.5, -8.9],
+          'upperlegr': [-47.0, 14.3, -34.3], 'lowerlegr': [39.3, 6.4, 33.0], 'footr': [-10.4, 15.2, 15.9],
         },
       },
-      // 收招定勢：維持按地片刻再起身
+      // 冰・收勢：手刀停喺前下
       {
-        t: 0.70,
-        hipOffset: [0, -0.34, 0.06],
+        t: 0.7,
+        hipOffset: [0.0, -0.252, 0.0],
         bones: {
-          hips: [14, 4, 0], spine: [16, -4, 0], chest: [16, -4, 0], head: [-20, 4, 0],
-          'upperarml': [-42, -8, 0], 'lowerarml': [-22, 0, 0], 'handl': [-44, 0, 0],
-          'upperarmr': [34, -12, -22], 'lowerarmr': [-24, 0, 0],
-          'upperlegl': [-52, 0, 4], 'lowerlegl': [60, 0, 0], 'upperlegr': [14, 0, -4], 'lowerlegr': [68, 0, 0],
+          hips: [10, -4, 0], spine: [8, -2, 0], chest: [8, -2, 0], head: [4, 2, 0],
+          'upperarml': [6.7, -78.2, 8.3], 'lowerarml': [-4.3, -13.7, -34.8], 'handl': [0, 0, 0],
+          'upperarmr': [9.1, -20.2, 48.2], 'lowerarmr': [-0.1, 0.3, 21.4], 'handr': [-44.6, -7.7, -47.5],
+          'upperlegl': [-38.0, -12.2, 37.7], 'lowerlegl': [34.2, -5.6, -40.0], 'footl': [-10.8, -10.2, -10.7],
+          'upperlegr': [-42.6, 12.3, -33.4], 'lowerlegr': [38.7, 6.4, 33.9], 'footr': [-10.4, 14.6, 15.3],
         },
       },
-      { t: 1.0, hipOffset: [0, 0, 0], bones: { hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0], 'upperarml': [0, 0, 0], 'lowerarml': [0, 0, 0], 'handl': [0, 0, 0], 'upperarmr': [0, 0, 0], 'lowerarmr': [0, 0, 0], 'upperlegl': [0, 0, 0], 'lowerlegl': [0, 0, 0], 'upperlegr': [0, 0, 0], 'lowerlegr': [0, 0, 0] } },
+      // 垂手（同待機銜接）
+      {
+        t: 1.0,
+        hipOffset: [0.0, 0.0, 0.0],
+        bones: {
+          hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0],
+          'upperarml': [-3.7, -4.6, -76.9], 'lowerarml': [-2.1, -38.8, -6.1], 'handl': [0, 0, 0],
+          'upperarmr': [-3.7, 4.6, 76.9], 'lowerarmr': [-2.1, 38.8, 6.1], 'handr': [0, 0, 0],
+          'upperlegl': [0.3, 0.0, 1.1], 'lowerlegl': [11.9, 0.2, -2.1], 'footl': [-32.7, -0.4, -0.5],
+          'upperlegr': [0.3, -0.0, -1.1], 'lowerlegr': [11.9, -0.2, 2.1], 'footr': [-32.7, 0.4, 0.5],
+        },
+      },
     ],
   },
   {
@@ -133,52 +162,78 @@ export const ELEMENT_CAST_DEFS: readonly CastClipDefinition[] = [
     upperName: CAST_CLIP_SPECS.lightning.upperClipName,
     duration: CAST_CLIP_SPECS.lightning.durationSec,
     frames: [
-      { t: 0.0, hipOffset: [0, 0, 0], bones: { hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0], 'upperarmr': [0, 0, 0], 'lowerarmr': [0, 0, 0], 'handr': [0, 0, 0], 'upperarml': [0, 0, 0], 'lowerarml': [0, 0, 0], 'handl': [0, 0, 0] } },
-      // 預備：開胸舉杖，重心微沉
+      // 起始垂手
       {
-        t: 0.16,
-        hipOffset: [0, -0.05, 0],
+        t: 0.0,
+        hipOffset: [0.0, 0.0, 0.0],
         bones: {
-          hips: [0, -14, 0], spine: [-6, -12, 0], chest: [-10, -14, -4], head: [-10, 20, 0],
-          'upperarmr': [-128, 0, -24], 'lowerarmr': [-26, 0, 0], 'handr': [-16, 0, 0],
-          'upperarml': [-34, 18, 26], 'lowerarml': [-78, 0, 0], 'handl': [-20, 0, 0],
-          'upperlegl': [-12, 0, 4], 'lowerlegl': [16, 0, 0], 'upperlegr': [10, 0, -4], 'lowerlegr': [14, 0, 0],
+          hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0],
+          'upperarml': [-3.7, -4.6, -76.9], 'lowerarml': [-2.1, -38.8, -6.1], 'handl': [0, 0, 0],
+          'upperarmr': [-3.7, 4.6, 76.9], 'lowerarmr': [-2.1, 38.8, 6.1], 'handr': [0, 0, 0],
+          'upperlegl': [0.3, 0.0, 1.1], 'lowerlegl': [11.9, 0.2, -2.1], 'footl': [-32.7, -0.4, -0.5],
+          'upperlegr': [0.3, -0.0, -1.1], 'lowerlegr': [11.9, -0.2, 2.1], 'footr': [-32.7, 0.4, 0.5],
         },
       },
-      // 蓄力引雷：右手法杖筆直高舉指天引落天雷，抬頭仰望，左手聚能收胸
+      // 雷・起手：左手劍指直指天、法杖斜舉，提膝仰望引雷
       {
-        t: 0.38,
-        hipOffset: [0, 0.03, -0.03],
+        t: 0.25,
+        hipOffset: [0.0, -0.006, 0.0],
         bones: {
-          hips: [-4, -18, 0], spine: [-10, -12, 0], chest: [-14, -12, -6], head: [-24, 18, 0],
-          'upperarmr': [-168, 0, -12], 'lowerarmr': [-6, 0, 0], 'handr': [-20, 0, 0],
-          'upperarml': [-46, -14, 12], 'lowerarml': [-96, 0, 0], 'handl': [-28, 0, 0],
-          'upperlegl': [-8, 0, 5], 'lowerlegl': [10, 0, 0], 'upperlegr': [12, 0, -5], 'lowerlegr': [12, 0, 0],
+          hips: [-6, 0, 0], spine: [-8, 0, 0], chest: [-10, 0, 0], head: [-24, 0, 0],
+          'upperarml': [18.8, -28.0, 67.4], 'lowerarml': [1.6, -11.5, 16.0], 'handl': [0, 0, 0],
+          'upperarmr': [-0.7, -1.8, -43.7], 'lowerarmr': [7.9, 22.5, -38.2], 'handr': [-6.8, 10.5, 66.5],
+          'upperlegl': [-81.6, -45.5, 52.3], 'lowerlegl': [75.1, -12.8, -18.7], 'footl': [0, 0, 0],
+          'upperlegr': [6.9, -0.2, -1.7], 'lowerlegr': [4.2, -0.5, 3.3], 'footr': [-26.6, 0.6, 0.6],
         },
       },
-      // 出手幀（0.533 = 0.48 s）：杖仍高舉接雷，左手猛然筆直指向前方目標導出雷龍
+      // 雷・蓄勢：手仍指天，身向後弓
+      {
+        t: 0.42,
+        hipOffset: [0.0, -0.005, 0.0],
+        bones: {
+          hips: [-10, 0, 0], spine: [-10, 0, 0], chest: [-12, 0, 0], head: [-20, 0, 0],
+          'upperarml': [17.9, -24.2, 72.7], 'lowerarml': [0.4, -3.0, 13.7], 'handl': [0, 0, 0],
+          'upperarmr': [-1.6, -4.3, -40.2], 'lowerarmr': [7.8, 25.9, -33.1], 'handr': [-4.3, 14.6, 67.7],
+          'upperlegl': [-78.7, -29.6, 36.2], 'lowerlegl': [75.2, -11.9, -17.3], 'footl': [0, 0, 0],
+          'upperlegr': [10.9, -0.2, -1.8], 'lowerlegr': [4.2, -0.5, 3.3], 'footr': [-26.6, 0.6, 0.6],
+        },
+      },
+      // 雷・出手：重踏弓步，左手由天一劈指向前下，法杖向後展
       {
         t: 0.533,
-        hipOffset: [0, -0.05, 0.08],
+        hipOffset: [0.0, -0.395, 0.0],
         bones: {
-          hips: [8, 12, 0], spine: [10, 14, 0], chest: [10, 14, -4], head: [-10, -24, 0],
-          'upperarmr': [-158, -8, -18], 'lowerarmr': [-10, 0, 0], 'handr': [-16, 0, 0],
-          'upperarml': [-90, -8, -4], 'lowerarml': [-6, 0, 0], 'handl': [-12, 0, 0],
-          'upperlegl': [-26, 0, 5], 'lowerlegl': [28, 0, 0], 'upperlegr': [22, 0, -5], 'lowerlegr': [16, 0, 0],
+          hips: [14, 6, 0], spine: [10, 4, 0], chest: [10, 4, 0], head: [6, -4, 0],
+          'upperarml': [31.3, -87.0, 32.9], 'lowerarml': [-3.8, -17.2, -24.7], 'handl': [0, 0, 0],
+          'upperarmr': [16.2, -35.5, 48.0], 'lowerarmr': [-1.4, 6.4, 24.8], 'handr': [-54.1, -25.3, -1.9],
+          'upperlegl': [-73.9, -16.5, 22.3], 'lowerlegl': [59.3, -4.6, -10.5], 'footl': [11.4, -11.6, -11.9],
+          'upperlegr': [47.2, -5.3, -11.3], 'lowerlegr': [-12.2, -0.7, 2.4], 'footr': [-41.1, -1.2, -1.3],
         },
       },
-      // 收招：保持指雷餘勢後放下法杖
+      // 雷・收勢：指住落雷點
       {
-        t: 0.78,
-        hipOffset: [0, -0.02, 0.03],
+        t: 0.75,
+        hipOffset: [0.0, -0.153, 0.0],
         bones: {
-          hips: [4, 6, 0], spine: [4, 6, 0], chest: [4, 6, 0], head: [-4, -10, 0],
-          'upperarmr': [-108, -4, -14], 'lowerarmr': [-24, 0, 0], 'handr': [-8, 0, 0],
-          'upperarml': [-56, -4, 4], 'lowerarml': [-18, 0, 0], 'handl': [-8, 0, 0],
-          'upperlegl': [-10, 0, 0], 'lowerlegl': [12, 0, 0], 'upperlegr': [8, 0, 0], 'lowerlegr': [8, 0, 0],
+          hips: [10, 4, 0], spine: [8, 2, 0], chest: [8, 2, 0], head: [4, -2, 0],
+          'upperarml': [19.0, -92.2, 18.3], 'lowerarml': [-2.9, -11.6, -28.0], 'handl': [0, 0, 0],
+          'upperarmr': [13.9, -32.6, 45.1], 'lowerarmr': [0.1, -0.3, 21.6], 'handr': [-46.8, -16.6, -16.7],
+          'upperlegl': [-53.0, -4.5, 9.4], 'lowerlegl': [47.2, -1.9, -7.0], 'footl': [-7.5, -8.7, -9.1],
+          'upperlegr': [27.7, -2.6, -9.2], 'lowerlegr': [-11.3, -1.0, 3.7], 'footr': [-32.3, 0.4, 0.5],
         },
       },
-      { t: 1.0, hipOffset: [0, 0, 0], bones: { hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0], 'upperarmr': [0, 0, 0], 'lowerarmr': [0, 0, 0], 'handr': [0, 0, 0], 'upperarml': [0, 0, 0], 'lowerarml': [0, 0, 0], 'handl': [0, 0, 0], 'upperlegl': [0, 0, 0], 'lowerlegl': [0, 0, 0], 'upperlegr': [0, 0, 0], 'lowerlegr': [0, 0, 0] } },
+      // 垂手（同待機銜接）
+      {
+        t: 1.0,
+        hipOffset: [0.0, 0.0, 0.0],
+        bones: {
+          hips: [0, 0, 0], spine: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0],
+          'upperarml': [-3.7, -4.6, -76.9], 'lowerarml': [-2.1, -38.8, -6.1], 'handl': [0, 0, 0],
+          'upperarmr': [-3.7, 4.6, 76.9], 'lowerarmr': [-2.1, 38.8, 6.1], 'handr': [0, 0, 0],
+          'upperlegl': [0.3, 0.0, 1.1], 'lowerlegl': [11.9, 0.2, -2.1], 'footl': [-32.7, -0.4, -0.5],
+          'upperlegr': [0.3, -0.0, -1.1], 'lowerlegr': [11.9, -0.2, 2.1], 'footr': [-32.7, 0.4, 0.5],
+        },
+      },
     ],
   },
 ];
