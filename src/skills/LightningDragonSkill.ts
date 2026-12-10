@@ -1,4 +1,5 @@
 import { LightningPillar } from '../vfx/LightningPillar';
+import { BossSurfaceArcs } from '../vfx/BossSurfaceArcs';
 import { SKILL_VFX_SCALE } from './SkillScale';
 import { Group, Vector3 } from 'three';
 import { sampleIslandHeight } from '../arena/islandGeo';
@@ -43,10 +44,13 @@ export class LightningDragonSkill implements SkillEffect {
   private cursor = 0;
   /** R5-2：命中時白芯紫邊粗雷柱 */
   private readonly pillar = new LightningPillar();
+  /** R7-3：被直接劈中嘅目標身上電弧爬行 0.35 s */
+  private readonly arcs = new BossSurfaceArcs();
 
   constructor(private readonly vfx: VfxManager) {
     this.group.name = 'lightningDragonSkill';
     this.group.add(this.pillar.group);
+    this.group.add(this.arcs.group);
     for (let i = 0; i < MAX_ACTIVE; i++) {
       this.pool.push({
         active: false,
@@ -98,6 +102,7 @@ export class LightningDragonSkill implements SkillEffect {
 
   update(dt: number): void {
     this.pillar.update(dt);
+    this.arcs.update(dt);
     for (const inst of this.pool) {
       if (!inst.active || !inst.ctx) continue;
       inst.age += dt;
@@ -146,6 +151,8 @@ export class LightningDragonSkill implements SkillEffect {
       if (dx * dx + dz * dz > rSum * rSum) continue;
       if (t.position.y > hit.y + 5.5 || t.position.y + t.height < hit.y - 2.0) continue;
       this.hitIdSet.add(t.id);
+      // R7-3（第 7 次評審：Boss 中雷冇受擊反應）：身表面電弧爬行 0.35 s（只得一組，最後一個被劈中嘅目標）
+      this.arcs.trigger(t.position, t.radius, t.height);
       const dist = Math.max(0.01, Math.hypot(dx, dz));
       ctx.onDamage({
         targetId: t.id, attackerId: ctx.casterId, amount: COMBAT_CONST.lightningImpactDamage,
