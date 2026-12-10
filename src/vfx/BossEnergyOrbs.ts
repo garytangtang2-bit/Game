@@ -1,4 +1,4 @@
-import { Group, Mesh, SphereGeometry, Vector3, type ShaderMaterial } from 'three';
+import { AdditiveBlending, DoubleSide, Group, Mesh, MeshBasicMaterial, RingGeometry, SphereGeometry, Vector3, type ShaderMaterial } from 'three';
 import { deflectables, type Deflectable } from '../gameplay/combat/Deflectables';
 import { makeBeamMat } from './SimpleBossBeam';
 
@@ -6,16 +6,17 @@ import { makeBeamMat } from './SimpleBossBeam';
  * G14（Gary 2026-12-10：Boss 將光束改能量球應該好切啲，令佢飛慢啲，用戶容易啲切）：
  * Boss 胸口射出嘅熔岩能量球。
  * - 飛行：每秒 8 m，輕微追蹤（每秒最多轉 0.9 rad），最長 7 s
- * - 外觀：白熱芯＋橙紅流動熔岩殼＋外層光暈＋6 粒拖尾，半徑 1.4 m（睇到幾大就打到幾大，大啲易切）
+ * - 外觀：白熱芯＋橙紅流動熔岩殼＋外層光暈＋12 粒拖尾＋地面預警圈，半徑 1.95 m（睇到幾大就打到幾大，大啲易切）
  * - 可被破壞：飛行期間登記入 deflectables，閃避斬、技能（G11）、右鍵能量刃（G12）都可以切開
  * - 材質沿用 SimpleBossBeam 嘅同一個 shader（唔會多編 program）；閒置時縮到 0.0001 照樣參與預熱
  */
 const POOL = 3;
-const TRAIL = 6;
+// R5-5（第 5 次評審：熔岩球遠睇似爆炸、偏細）：拖尾 6 → 12 粒、半徑 1.4 → 1.95 m（睇到幾大就打到幾大），地面加橙色預警圈
+const TRAIL = 12;
 const SPEED = 8;
 const TURN_RATE = 0.9;
 const MAX_LIFE = 7;
-export const ORB_RADIUS = 1.4;
+export const ORB_RADIUS = 1.95;
 
 export interface OrbCallbacks {
   /** 打中玩家：位置 */
@@ -35,6 +36,8 @@ class Orb implements Deflectable {
   cutRequested = false;
   readonly trail: Mesh[] = [];
   readonly history: Vector3[] = [];
+  /** R5-5：地面預警圈（球正下方） */
+  warn: Mesh | null = null;
   constructor(
     readonly core: Mesh,
     readonly shell: Mesh,
@@ -54,6 +57,12 @@ export class BossEnergyOrbs {
   private readonly shellMat: ShaderMaterial;
   private readonly haloMat: ShaderMaterial;
   private readonly trailMat: ShaderMaterial;
+  /** R5-5：地面預警圈（平放圓環，加色橙光） */
+  private readonly warnGeo = new RingGeometry(0.62, 1, 48).rotateX(-Math.PI / 2);
+  private readonly warnMat = new MeshBasicMaterial({
+    color: '#ff7a22', transparent: true, opacity: 1.0, blending: AdditiveBlending,
+    depthWrite: false, side: DoubleSide, toneMapped: false,
+  });
   private readonly tmpDesired = new Vector3();
   private readonly tmpNow = new Vector3();
   private time = 0;
@@ -80,6 +89,9 @@ export class BossEnergyOrbs {
         orb.history.push(new Vector3());
         this.group.add(t);
       }
+      orb.warn = new Mesh(this.warnGeo, this.warnMat);
+      orb.warn.name = 'boss-orb-warn';
+      this.group.add(orb.warn);
       this.orbs.push(orb);
       this.group.add(orb.group);
       this.hide(orb);
@@ -131,15 +143,22 @@ export class BossEnergyOrbs {
       const pulse = 1 + 0.08 * Math.sin(orb.age * 18);
       orb.shell.scale.setScalar(ORB_RADIUS * pulse);
       orb.halo.scale.setScalar(ORB_RADIUS * (1.6 + 0.15 * Math.sin(orb.age * 9)));
-      // 拖尾：每 0.05 s 推一格歷史位置，越後越細
-      if (Math.floor(orb.age / 0.05) !== Math.floor((orb.age - dt) / 0.05)) {
+      // 拖尾：每 0.035 s 推一格歷史位置，越後越細（12 粒 ≈ 3.4 m 長尾焰）
+      if (Math.floor(orb.age / 0.035) !== Math.floor((orb.age - dt) / 0.035)) {
         for (let k = TRAIL - 1; k > 0; k--) orb.history[k]!.copy(orb.history[k - 1]!);
         orb.history[0]!.copy(orb.position);
       }
       for (let k = 0; k < TRAIL; k++) {
         const t = orb.trail[k]!;
         t.position.copy(orb.history[k]!);
-        t.scale.setScalar(ORB_RADIUS * (0.85 - k * 0.12));
+        t.scale.setScalar(ORB_RADIUS * (0.85 - k * 0.062));
+      }
+      // 地面預警圈：貼地跟住球，脈動；球越低圈越大越亮
+      if (orb.warn) {
+        const gy = groundAt(orb.position.x, orb.position.z);
+        const h = Math.max(0, orb.position.y - gy);
+        orb.warn.position.set(orb.position.x, gy + 0.1, orb.position.z);
+        orb.warn.scale.setScalar(ORB_RADIUS * (1.25 + 0.12 * Math.sin(orb.age * 10)) * (1 + 0.6 / (1 + h * 0.3)));
       }
       if (playerAlive && orb.position.distanceTo(playerChest) < ORB_RADIUS + 0.55) {
         cb.onHitPlayer(this.tmpNow.copy(orb.position));
@@ -168,5 +187,6 @@ export class BossEnergyOrbs {
   private hide(orb: Orb): void {
     orb.group.scale.setScalar(0.0001);
     for (const t of orb.trail) t.scale.setScalar(0.0001);
+    orb.warn?.scale.setScalar(0.0001);
   }
 }
