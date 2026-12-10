@@ -469,6 +469,7 @@ export class SkillManager {
       this.openNextBarrageCircle();
     }
     this.basicChargeLevelF = (3 * this.barrageOpened) / BARRAGE_MAX_CIRCLES;
+    this.camera.setBarrageFraming(this.barrageOpened / BARRAGE_MAX_CIRCLES);
     const el = this.basicChargeElement;
     gameAudio.onCastPhase(elementIndex(el), 'charge', Math.max(0.01, Math.min(1, this.basicChargeLevelF / 3)));
   }
@@ -480,6 +481,7 @@ export class SkillManager {
     this.basicCharging = false;
     this.basicHoldSec = 0;
     this.basicChargeLevelF = 0;
+    this.camera.setBarrageFraming(0);
     if (n <= 0) {
       this.avatar.releaseChargeHold(1.0);
       return;
@@ -492,6 +494,8 @@ export class SkillManager {
     this.avatar.releaseChargeHold(1.3);
     gameAudio.onCastPhase(elementIndex(el), 'release', 1);
     this.camera.addTrauma(0.08 + 0.012 * n);
+    // 齊射後坐：鏡頭向後彈（法陣愈多彈愈遠，12 個 0.22 m）
+    this.camera.addBackKick(0.04 + 0.015 * n, 0.32);
     this.emitCastPhase('basic', 'release', 1);
   }
 
@@ -536,6 +540,7 @@ export class SkillManager {
     this.basicHoldSec = 0;
     this.basicChargeLevelF = 0;
     this.barrageOpened = 0;
+    this.camera.setBarrageFraming(0);
     this.barrage.cancelAll();
     this.avatar.releaseChargeHold(1.0);
   }

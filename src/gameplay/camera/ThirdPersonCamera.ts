@@ -35,6 +35,9 @@ export class ThirdPersonCamera {
   /** T13b 地面閃避 FOV 微擴（+4°）權重 */
   private dodgeWeight = 0;
   private dodgeTargetWeight = 0;
+  /** 普攻法陣齊射蓄力 FOV 擴闊（最多 +5°）權重：法陣愈多愈闊，等兩側法陣入鏡 */
+  private barrageWeight = 0;
+  private barrageTargetWeight = 0;
   /** T13b 受擊鏡頭後彈：0.06 秒向後彈出，再 ease 返原位（只會喺碰撞安全距離內後退） */
   private kickAmp = 0;
   private kickAge = 0;
@@ -115,6 +118,11 @@ export class ThirdPersonCamera {
     this.dodgeTargetWeight = active ? 1 : 0;
   }
 
+  /** 普攻法陣齊射蓄力運鏡權重（0..1）；放手設 0 會較快收返 */
+  setBarrageFraming(weight: number): void {
+    this.barrageTargetWeight = clamp(weight, 0, 1);
+  }
+
   /** 受擊鏡頭後彈（米，上限 0.6）：取兩者較大值，唔會疊加到飛走 */
   addBackKick(meters: number, durationSec = 0.34): void {
     const amp = clamp(meters, 0, 0.6);
@@ -163,6 +171,8 @@ export class ThirdPersonCamera {
     this.boostTargetWeight = 0;
     this.dodgeWeight = 0;
     this.dodgeTargetWeight = 0;
+    this.barrageWeight = 0;
+    this.barrageTargetWeight = 0;
     this.kickAmp = 0;
     this.kickAge = 0;
     this.punchDeg = 0;
@@ -253,8 +263,11 @@ export class ThirdPersonCamera {
     this.boostWeight += (this.boostTargetWeight - this.boostWeight) * damp(7.5, realDt);
     const dodgeRate = this.dodgeTargetWeight > this.dodgeWeight ? 16 : 5;
     this.dodgeWeight += (this.dodgeTargetWeight - this.dodgeWeight) * damp(dodgeRate, realDt);
+    // 齊射：慢慢拉闊（跟法陣數量）、放手快啲收返（同後彈一齊）
+    const barrageRate = this.barrageTargetWeight > this.barrageWeight ? 3.5 : 9;
+    this.barrageWeight += (this.barrageTargetWeight - this.barrageWeight) * damp(barrageRate, realDt);
     this.punchAge += realDt;
-    const targetFov = this.baseFov + this.boostWeight * 8.0 + this.dodgeWeight * 4.0 - this.currentPunch();
+    const targetFov = this.baseFov + this.boostWeight * 8.0 + this.dodgeWeight * 4.0 + this.barrageWeight * 5.0 - this.currentPunch();
     if (Math.abs(cam.fov - targetFov) > 0.02) {
       cam.fov = targetFov;
       cam.updateProjectionMatrix();
