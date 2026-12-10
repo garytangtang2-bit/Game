@@ -832,10 +832,15 @@ export class Game {
     if (now - this.lastHitStopAt < 0.2) return;
     // 普攻：普通 45 ms；蓄力彈按傷害 60／80／100 ms
     let sec = ev.isBasic ? (dmg >= 300 ? 0.1 : dmg >= 200 ? 0.08 : dmg >= 120 ? 0.06 : 0.045)
-      : ev.kind === 'ultimate' ? 0.12
-      : ev.kind === 'earth' || ev.kind === 'lightning' ? 0.09 : 0.07;
-    if (weak) sec = Math.min(0.14, sec * 1.3);
+      // GA1（Gary：打擊感好重要）：技能停頓 70 → 100 ms、雷土 90 → 120 ms、大招級 120 → 160 ms
+      : ev.kind === 'ultimate' || dmg >= 2000 ? 0.16
+      : ev.kind === 'earth' || ev.kind === 'lightning' ? 0.12
+      // 實測風刃三段連斬每下 150、每下 0.1 s 停頓會連埋 531 ms 一頓一頓 → 細傷害多段招 60 ms
+      : dmg >= 300 ? 0.1 : 0.06;
+    if (weak) sec = Math.min(0.18, sec * 1.3);
     this.time.hitstop(sec);
+    // GA1：技能重擊（≥ 600）加一下鏡頭衝擊震（世界位移 0.18–0.35 m、0.22 s），停頓完即刻感到撞擊
+    if (!ev.isBasic && dmg >= 600) this.camera.addImpulseShake(Math.min(0.35, 0.12 + dmg / 4000), 0.22);
     this.lastHitStopAt = now;
   }
 

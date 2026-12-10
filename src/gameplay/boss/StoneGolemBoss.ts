@@ -88,6 +88,8 @@ export class StoneGolemBoss implements BossEvents {
   private minorHitTimer = 0;
   private weakPointFlashTimer = 0;
   private weakPointRecoilTimer = 0;
+  /** GA1（Gary：打擊感好重要）：退半步幅度（弱點 1；技能重擊按傷害 0.55–1） */
+  private recoilAmp = 1;
   /** 命中方向後仰＋被打岩塊凹入（手感 T13a） */
   private readonly hitReaction = new BossHitReaction();
   /** 元素命中狀態（火焦痕、冰霜、雷紋、風紋、土塵、大招金光） */
@@ -352,7 +354,7 @@ export class StoneGolemBoss implements BossEvents {
         turnDelta: this.lastDecision?.turnDelta ?? 0,
         hitIntensity: this.hitIntensity,
         minorHitWeight: Math.min(1, this.minorHitTimer / 0.16),
-        weakPointRecoil: Math.sin(Math.min(1, this.weakPointRecoilTimer / 0.34) * Math.PI),
+        weakPointRecoil: Math.sin(Math.min(1, this.weakPointRecoilTimer / 0.34) * Math.PI) * this.recoilAmp,
         flinchPitch: this.hitReaction.flinchPitch,
         flinchRoll: this.hitReaction.flinchRoll,
         punchPiece: this.hitReaction.punchPiece,
@@ -476,6 +478,12 @@ export class StoneGolemBoss implements BossEvents {
     if (isWeakPoint) {
       this.weakPointFlashTimer = 0.24;
       this.weakPointRecoilTimer = 0.34;
+      this.recoilAmp = 1;
+    } else if (finalDamage >= 300) {
+      // GA1：以前得弱點先會退半步屈膝，技能重擊 Boss 只係彈簧後仰少少、似冇食到力
+      // → 300 以上都退，幅度跟傷害（300 ≈ 0.55、900 ≈ 0.85、≥ 1350 = 1）
+      this.weakPointRecoilTimer = 0.34;
+      this.recoilAmp = Math.min(1, 0.4 + finalDamage / 2200);
     }
     if (slowSec > 0) this.slowTimer = Math.max(this.slowTimer, slowSec * 0.65);
     // 手感：按命中方向推開上身、被打岩塊凹入；命中點噴碎石（重擊加塵環同大碎塊）
