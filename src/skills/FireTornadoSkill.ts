@@ -1,3 +1,4 @@
+import { SKILL_VFX_SCALE } from './SkillScale';
 import { Group, Quaternion, Vector3 } from 'three';
 import { EXPLOSION_PRESETS } from '../arena/destruction/types';
 import { sampleIslandHeight } from '../arena/islandGeo';
@@ -83,7 +84,7 @@ export class FireTornadoSkill implements SkillEffect {
       position: inst.pos,
       quaternion: this.tmpQuat,
       color: '#ff6a1a',
-      size: 1.05,
+      size: 1.05 * SKILL_VFX_SCALE,
       speed: 1.35,
       isOpponent: ctx.casterId === 'opponent',
     });
@@ -176,7 +177,7 @@ export class FireTornadoSkill implements SkillEffect {
     this.vfx.spawn('presets/fire-explosion', {
       position: hitPos,
       color: '#ff5c26',
-      size: 1.2,
+      size: 1.2 * SKILL_VFX_SCALE,
       isOpponent,
     });
     // R2-2（第 2 次面試官評審：火系似平面圓環、冇自己形狀）：命中位沖起一條直立獄炎火柱，
@@ -184,7 +185,7 @@ export class FireTornadoSkill implements SkillEffect {
     this.tmpGround.set(hitPos.x, sampleIslandHeight(hitPos.x, hitPos.z), hitPos.z);
     this.vfx.spawn('standalone/hellfire-pillar', {
       position: this.tmpGround,
-      size: 0.75,
+      size: 0.75 * SKILL_VFX_SCALE,
       speed: 1.3,
       // R3-1（第 3 次評審：火柱遲過傷害 1.5 s 先出）：螺旋火柱喺特效第 4 段（3.1–4.2 s），
       // 直接由 2.8 s 開播，命中嗰刻已經沖起，約 1.1 s 收

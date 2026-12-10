@@ -45,11 +45,13 @@ export const COMBAT_CONST = {
   maxHp: 4200,
   fireTickDamage: 60,
   fireTickInterval: 0.2,
-  fireHitRadius: 2.35,
+  // G10：技能整體放大 ×1.35（2.35 → 3.2），同特效尺寸一齊
+  fireHitRadius: 3.2,
   fireKnockbackXZ: 7.5,
   fireKnockbackY: 8.2,
   iceSpikeDamage: 350,
-  iceHitRadius: 2.1,
+  // G10：技能整體放大 ×1.35（2.1 → 2.85），同特效尺寸一齊
+  iceHitRadius: 2.85,
   /** 同一目標受冰川突刺傷害間隔（秒），一招最多約 700 傷害 */
   iceHitCooldown: 0.3,
   iceKnockbackXZ: 5.5,
@@ -59,14 +61,17 @@ export const COMBAT_CONST = {
   lightningImpactDamage: 900,
   lightningChainDamage: 250,
   // 雷龍俯衝範圍 4 → 6 m（Gary：範圍大多 50% 以內）
-  lightningImpactRadius: 6.0,
-  lightningChainRadius: 6.0,
+  // G10：技能整體放大 ×1.35（6.0 → 8.1），同特效尺寸一齊
+  lightningImpactRadius: 8.1,
+  // G10：技能整體放大 ×1.35（6.0 → 8.1），同特效尺寸一齊
+  lightningChainRadius: 8.1,
   lightningMaxChains: 3,
   lightningKnockbackXZ: 9.2,
   lightningKnockbackY: 6.5,
   meteorCenterDamage: 1200,
   meteorEdgeDamage: 300,
-  meteorBlastRadius: 7.0,
+  // G10：技能整體放大 ×1.35（7.0 → 9.45），同特效尺寸一齊
+  meteorBlastRadius: 9.45,
   meteorKnockbackXZ: 12.0,
   meteorKnockbackY: 9.2,
   /** 風刃旋風：3 段連擊每段 150、擊飛約 4 m */
@@ -74,7 +79,8 @@ export const COMBAT_CONST = {
   windHitCount: 3,
   windHitInterval: 0.12,
   // 旋風加大 40%，命中半徑跟住 2.3 → 3.3 m
-  windHitRadius: 3.3,
+  // G10：技能整體放大 ×1.35（3.3 → 4.45），同特效尺寸一齊
+  windHitRadius: 4.45,
   windKnockbackXZ: 11.5,
   windKnockbackY: 5.8,
   /** 大招「天降光柱」：持續 2 秒每 0.25 秒一次傷害（8 段 × 225 = 1800） */

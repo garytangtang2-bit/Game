@@ -1,3 +1,4 @@
+import { SKILL_VFX_SCALE } from './SkillScale';
 import { Euler, Group, Vector3 } from 'three';
 import { EXPLOSION_PRESETS } from '../arena/destruction/types';
 import { sampleIslandHeight } from '../arena/islandGeo';
@@ -130,7 +131,7 @@ export class WindCycloneSkill implements SkillEffect {
     inst.vortexVfx = this.vfx.spawn('presets/wind-vortex', {
       position: inst.pos,
       // 展示級：旋風體積加大 ~40%
-      size: 1.9,
+      size: 1.9 * SKILL_VFX_SCALE,
       speed: 1.3,
       // V3（面試官評審：風系似白煙，睇唔出係風）：預設淡青灰 → 飽和青綠，一眼分到同其他元素
       color: '#3fe6c0',
@@ -138,7 +139,7 @@ export class WindCycloneSkill implements SkillEffect {
     });
     inst.dustVfx = this.vfx.spawn('presets/dust-devil', {
       position: this.tmpHitCenter.set(inst.pos.x, ground0, inst.pos.z),
-      size: 1.35,
+      size: 1.35 * SKILL_VFX_SCALE,
       speed: 1.25,
       // 地面塵捲由沙色改青綠灰，同旋風同一色系
       color: '#8fd9c4',
@@ -204,7 +205,7 @@ export class WindCycloneSkill implements SkillEffect {
           if (broken > 0) {
             this.vfx.spawn('presets/shockwave', {
               position: this.tmpHitCenter,
-              size: 0.75,
+              size: 0.75 * SKILL_VFX_SCALE,
               color: '#d8e8dc',
             });
             inst.ctx.onWorldHit?.(this.tmpHitCenter, true);
@@ -279,14 +280,14 @@ export class WindCycloneSkill implements SkillEffect {
       position: target.position.clone().setY(target.position.y + 2.6),
       rotation: this.tmpSlashRot,
       // 2.6／#7ff7dd 時刀光偏淡 → 加大、偏白青，同灰石對比拉開
-      size: firstHit ? 3.4 : 2.8,
+      size: (firstHit ? 3.4 : 2.8) * SKILL_VFX_SCALE,
       color: '#c4fff0',
     });
     if (firstHit) {
       this.vfx.spawn('presets/shockwave', {
         position: target.position.clone().setY(target.position.y + 0.5),
         // V3：首擊風環加大、飽和青綠，命中一刻睇得到「風炸開」
-        size: 0.95,
+        size: 0.95 * SKILL_VFX_SCALE,
         color: '#46e8c4',
       });
     }

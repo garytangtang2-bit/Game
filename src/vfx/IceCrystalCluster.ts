@@ -1,3 +1,4 @@
+import { SKILL_VFX_SCALE } from '../skills/SkillScale';
 import {
   CircleGeometry,
   ConeGeometry,
@@ -114,7 +115,8 @@ export class IceCrystalCluster {
     slot.active = true;
     slot.age = 0;
     slot.root.position.copy(groundPos);
-    slot.root.scale.setScalar(1);
+    // G10／R4-5：冰晶簇跟技能一齊放大 ×1.35（中央主刺約 13–14 m）
+    slot.root.scale.setScalar(SKILL_VFX_SCALE);
     const baseYaw = Math.random() * Math.PI * 2;
     for (let i = 0; i < SPIKES; i++) {
       const sp = slot.spikes[i]!;

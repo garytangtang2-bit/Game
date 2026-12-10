@@ -1,3 +1,4 @@
+import { SKILL_VFX_SCALE } from './SkillScale';
 import { Group, Vector3 } from 'three';
 import { gameAudio } from '../audio';
 import { sampleIslandHeight } from '../arena/islandGeo';
@@ -117,7 +118,7 @@ export class GlacierSpikeSkill implements SkillEffect {
       travelSpeed: SPEAR_SPEED,
       color: '#4fd8ff',
       // 面試官評審：冰系 0.7 s 時喺 Boss 身上得一點，睇唔到 → 冰錐、冰柱、碎冰都放大約 1.5 倍
-      size: 1.4,
+      size: 1.4 * SKILL_VFX_SCALE,
       isOpponent: ctx.casterId === 'opponent',
     });
     gameAudio.play('iceCast', sp.pos, 1, shotIndex);
@@ -213,7 +214,7 @@ export class GlacierSpikeSkill implements SkillEffect {
       position: hitPos,
       normal,
       color: '#b8e5ff',
-      size: 0.8,
+      size: 0.8 * SKILL_VFX_SCALE,
       isOpponent,
     });
     // R2-2（第 2 次面試官評審：冰冇冰柱、只係 Boss 變白藍）：命中位正下方地面再由地底刺出一組大尖冰，

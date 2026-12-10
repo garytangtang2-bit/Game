@@ -1,3 +1,4 @@
+import { SKILL_VFX_SCALE } from './SkillScale';
 import { Group, Vector3 } from 'three';
 import { EXPLOSION_PRESETS } from '../arena/destruction/types';
 import { sampleIslandHeight } from '../arena/islandGeo';
@@ -76,7 +77,7 @@ export class MeteorFallSkill implements SkillEffect {
       // 1.45 時地面煙環擴到 30 m、每團煙 7 m，玩家喺正常距離（約 28 m）都會被煙牆填滿畫面；
       // 0.95 時煙環約 19 m，仍然遠大過 7 m 傷害範圍，但鏡頭睇到完整爆炸形狀（A5）
       // 0.75（I1）：再細一級，撞地煙環唔好蓋過畫面；傷害範圍 7 m 仍然對得上火球大細
-      size: 0.75,
+      size: 0.75 * SKILL_VFX_SCALE,
       speed: 1.0,
       isOpponent: ctx.casterId === 'opponent',
     });
@@ -115,19 +116,19 @@ export class MeteorFallSkill implements SkillEffect {
     const broken = ctx.destruction.explode(hit, preset.radius, 13.0, 0.45);
     gameAudio.play('meteorImpact', hit);
     // V4（面試官評審：隕石撞擊反饋同傷害唔成比例）：撞地一刻地面一圈橙金衝擊環，大細對齊 7 m 傷害半徑
-    this.vfx.spawn('presets/shockwave', { position: hit, size: 1.4, color: '#ffb24a' });
+    this.vfx.spawn('presets/shockwave', { position: hit, size: 1.4 * SKILL_VFX_SCALE, color: '#ffb24a' });
     // R2-6：落地加地面熔岩裂痕（同 Boss 砸地同一個預熱過嘅特效），交代「撞落地」
-    this.vfx.spawn('presets/magma-fissure', { position: hit, size: 0.9, color: '#ff8a2a' });
+    this.vfx.spawn('presets/magma-fissure', { position: hit, size: 0.9 * SKILL_VFX_SCALE, color: '#ff8a2a' });
     // R3-7（第 3 次評審：命中格睇唔到隕石撞擊）：落點喺 Boss 腳下，由玩家鏡頭望過去俾 Boss 身體遮住；
     // 喺落點朝玩家方向 3.2 m、離地 1.6 m 加白熱撞擊閃光＋火爆，再喺地面加一圈揚塵，命中格一眼見到「撞落地」
     const fdx = ctx.casterPos.x - hit.x;
     const fdz = ctx.casterPos.z - hit.z;
     const fLen = Math.hypot(fdx, fdz) || 1;
     this.tmpFront.set(hit.x + (fdx / fLen) * 3.2, hit.y + 1.6, hit.z + (fdz / fLen) * 3.2);
-    this.vfx.spawn('presets/energy-burst', { position: this.tmpFront, size: 1.5, color: '#fff2c0' });
-    this.vfx.spawn('presets/fire-explosion', { position: this.tmpFront, size: 1.0, color: '#ff7a1a' });
+    this.vfx.spawn('presets/energy-burst', { position: this.tmpFront, size: 1.5 * SKILL_VFX_SCALE, color: '#fff2c0' });
+    this.vfx.spawn('presets/fire-explosion', { position: this.tmpFront, size: 1.0 * SKILL_VFX_SCALE, color: '#ff7a1a' });
     this.tmpFront.y = hit.y;
-    this.vfx.spawn('presets/smoke-puff', { position: this.tmpFront, size: 1.6, color: '#b8a48c' });
+    this.vfx.spawn('presets/smoke-puff', { position: this.tmpFront, size: 1.6 * SKILL_VFX_SCALE, color: '#b8a48c' });
 
     const blastR = COMBAT_CONST.meteorBlastRadius;
     for (const t of ctx.targets) {

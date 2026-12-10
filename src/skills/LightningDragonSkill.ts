@@ -1,3 +1,4 @@
+import { SKILL_VFX_SCALE } from './SkillScale';
 import { Group, Vector3 } from 'three';
 import { sampleIslandHeight } from '../arena/islandGeo';
 import { gameAudio } from '../audio';
@@ -117,11 +118,11 @@ export class LightningDragonSkill implements SkillEffect {
     const gy = sampleIslandHeight(hit.x, hit.z);
     this.tmpGround.set(hit.x, gy, hit.z);
     // R3-6（第 3 次評審：命中格偏弱）：thunder-strike 頭 0.26 s 係上方聚電，由 0.28 s 開播 → 命中嗰格雷柱已經劈到地
-    this.vfx.spawn('presets/thunder-strike', { position: this.tmpGround, size: 2.8, startTime: 0.28, isOpponent });
-    this.vfx.spawn('presets/shockwave', { position: this.tmpGround, size: 1.1, color: '#c48bff', isOpponent });
+    this.vfx.spawn('presets/thunder-strike', { position: this.tmpGround, size: 2.8 * SKILL_VFX_SCALE, startTime: 0.28, isOpponent });
+    this.vfx.spawn('presets/shockwave', { position: this.tmpGround, size: 1.1 * SKILL_VFX_SCALE, color: '#c48bff', isOpponent });
     gameAudio.play('thunder', hit);
     // R4-2（第 4 次評審：Boss 身上白紫電網太朦、洗白 Boss）：1.2 → 0.6，主雷柱做主角
-    this.vfx.spawn('presets/energy-burst', { position: hit, size: 0.6, isOpponent });
+    this.vfx.spawn('presets/energy-burst', { position: hit, size: 0.6 * SKILL_VFX_SCALE, isOpponent });
 
     let totalBroken = ctx.destruction.explode(hit, COMBAT_CONST.lightningImpactRadius, 10.8, 0.40);
     // R3-6：命中格閃白加強（0.40 → 0.65）做高峰
@@ -164,7 +165,7 @@ export class LightningDragonSkill implements SkillEffect {
       chainsUsed++;
       this.vfx.spawn('presets/energy-burst', {
         position: t.position.clone().setY(t.position.y + 1.1),
-        size: 0.72,
+        size: 0.72 * SKILL_VFX_SCALE,
       });
       const dist = Math.max(0.01, Math.hypot(dx, dz));
       ctx.onDamage({
@@ -179,7 +180,7 @@ export class LightningDragonSkill implements SkillEffect {
       const brickTargets = ctx.destruction.findNearbyBricks(hit, chainR, brickSlots);
       for (const bPos of brickTargets) {
         totalBroken += ctx.destruction.explode(bPos, 1.5, 7.6, 0.36);
-        this.vfx.spawn('presets/energy-burst', { position: bPos, size: 0.65 });
+        this.vfx.spawn('presets/energy-burst', { position: bPos, size: 0.65 * SKILL_VFX_SCALE });
       }
     }
 
