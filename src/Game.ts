@@ -226,6 +226,7 @@ export class Game {
   private readonly director: MatchDirector;
   private pendingStats: MatchStats | null = null;
   private readonly tmpFinisherCenter = new Vector3();
+  private readonly tmpGuardFwd = new Vector3();
   private pendingVictory = false;
   private readonly screenFlashEl: HTMLDivElement;
   /** S2 展示模式角落操作提示與目前 HUD 顯示階段 */
@@ -868,6 +869,17 @@ export class Game {
       // 大招前搖期間主角無敵（Boss 攻擊喺慢動作中照樣進行，但唔會扣血或者擊退）
       if (this.ultCinematic.blocksPlayerDamage) return;
       if (this.playerHp <= 0) return;
+      // G12：撳住右鍵符文盾格擋——攻擊嚟自主角正面（擊退方向反過嚟同面向夾角 < 約 84°）就完全擋走
+      if (this.skills.isGuarding) {
+        const fwd = this.skills.getSwordForward(this.tmpGuardFwd);
+        const kb = ev.knockback;
+        const kl = Math.hypot(kb.x, kb.z);
+        const fromFront = kl < 1e-3 || (-(kb.x * fwd.x + kb.z * fwd.z) / kl) > 0.1;
+        if (fromFront) {
+          this.skills.onGuardBlock(ev.hitPos);
+          return;
+        }
+      }
       // T13b：受擊後 0.6 秒／閃避頭 0.25 秒無敵（閃避中被打中＝完美閃避演出）
       if (this.playerFeel.absorbHit(ev)) return;
       this.director.recordTaken(Math.min(this.playerHp, ev.amount));

@@ -114,7 +114,7 @@ export class Hud {
 
     const topLeft = this.buildHpBlock('player', this.playerHpFill, this.playerHpText);
     this.leftOrb = this.buildOrb('left', '普攻', 'fire');
-    this.rightOrb = this.buildOrb('right', '技能', 'fire');
+    this.rightOrb = this.buildOrb('right', '劍', 'fire'); // G12：右鍵改能量刃
 
     const skillCards = ELEMENT_ORDER.map((id, idx) => {
       const m = ELEMENT_META[id];
@@ -177,7 +177,7 @@ export class Hud {
         h('div', { class: 'hud-energy-frame' }, segWrap),
       ),
       h('div', { class: 'hud-bottom-right' }, this.ultRing),
-      h('div', { class: 'hud-hint-bar' }, '左鍵 普攻 ｜ 1–5 放技能 ｜ Space 跳／飛 ｜ Shift 加速 ｜ F 大招 ｜ P 展示模式 ｜ H 按鍵表 ｜ Esc 暫停'),
+      h('div', { class: 'hud-hint-bar' }, '左鍵 普攻 ｜ 右鍵 劍／撳住擋 ｜ 1–5 放技能 ｜ Space 跳／飛 ｜ Shift 加速 ｜ F 大招 ｜ P 展示模式 ｜ H 按鍵表 ｜ Esc 暫停'),
     );
     parent.append(this.el);
   }

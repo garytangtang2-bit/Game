@@ -1,4 +1,4 @@
-import { Group, Vector3, type Camera, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'three';
+import { Euler, Group, Vector3, type Camera, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'three';
 import { elementIndex, gameAudio } from '../audio';
 import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
 import { sampleIslandHeight } from '../arena/islandGeo';
@@ -26,6 +26,7 @@ import { createChargeTuning, getChargeDuration, type ChargeTuning } from './Char
 import { SkyStrikeSkill, type SkyStrikeConfig } from './SkyStrikeSkill';
 import { FireTornadoSkill } from './FireTornadoSkill';
 import { skillCallout } from '../ui/SkillCallout';
+import { EnergyBladeVisuals } from './EnergyBladeVisuals';
 import { deflectables } from '../gameplay/combat/Deflectables';
 import { handArcsPolicy } from './HandLightningArcs';
 import { GlacierSpikeSkill } from './GlacierSpikeSkill';
@@ -133,6 +134,19 @@ export class SkillManager {
   private readonly rockBreakTo = new Vector3();
   private readonly rockBreakT = { t: 0 };
   private readonly tmpRockBreakPos = new Vector3();
+  /** G12 右鍵能量刃：揮劍時間、冷卻、今刀已切中、撳住格擋 */
+  private readonly blade = new EnergyBladeVisuals();
+  private swingAge = 99;
+  private swingCd = 0;
+  private swingCount = 0;
+  private swingCut = false;
+  private swingHitBoss = false;
+  private guardHold = 0;
+  private guarding = false;
+  private readonly swordFwd = new Vector3();
+  private readonly swordFront = new Vector3();
+  private readonly swordRot = new Euler();
+  private readonly tmpSwordPos = new Vector3();
   /** 玩家大招：火神劍（H4） */
   readonly ultSword: SkyStrikeSkill;
   readonly castCharge = new CastCharge();
@@ -219,6 +233,9 @@ export class SkillManager {
       this.basicAttack.group,
       fire.group, ice.group, lightning.group, wind.group, earth.group, this.ultimate.group, this.ultSword.group,
     );
+    // G12：右鍵能量刃（掛法杖頂）同符文盾（世界空間）
+    avatar.attachToStaffTip(this.blade.blade);
+    this.group.add(this.blade.shield);
     this.syncHandColors();
   }
 
@@ -317,10 +334,12 @@ export class SkillManager {
       }
       holdingBasic = lightDown || this.basicCharging;
 
-      // 右鍵施放所選技能
-      if (input.consumePress('heavy', 0.16)) {
-        this.tryCastElement(this.selectedElement, false);
-      }
+      // G12（Gary 12-10）：右鍵變能量刃——撳一下揮劍（切開 Boss 能量球／擲石、近身斬 Boss），
+      // 撳住 0.22 s 以上身前展開符文盾格擋正面攻擊；技能改由 1–5 直接施放
+      if (input.consumePress('heavy', 0.16)) this.startSwordSwing();
+      const heavyDown = input.isDown('heavy');
+      this.guardHold = heavyDown ? this.guardHold + realDt : 0;
+      this.guarding = heavyDown && this.guardHold >= 0.22 && !this.isCharging;
     }
 
     this.stepCastCharge(realDt);
@@ -345,6 +364,7 @@ export class SkillManager {
     this.ultSword.update(gameDt);
     this.updateDodgeSlash();
     this.updateSkillRockBreak(realDt);
+    this.updateSword(realDt);
     // R2-3：手部紫色電弧只喺放雷時全開；放其他元素後 1.5 s 內完全唔出，平時（飛行／衝刺）細細地
     this.arcSuppressSec = Math.max(0, this.arcSuppressSec - realDt);
     const castingLightning = this.activeCharge?.kind === 'lightning';
@@ -922,6 +942,86 @@ export class SkillManager {
     this.vfx.spawn('presets/shockwave', { position: at, size: 1.2, color });
     this.juice.triggerImpact(0, 0.45, 0.6);
     this.juice.triggerSlowMo(0.12, 0.35);
+  }
+
+  /** G12：是否正在用符文盾格擋（Game.ts 受擊時查詢） */
+  get isGuarding(): boolean {
+    return this.guarding;
+  }
+
+  /** G12：主角面向（鏡頭水平前方） */
+  getSwordForward(out: Vector3): Vector3 {
+    return this.camera.getLookDirection(out).setY(0).normalize();
+  }
+
+  /** G12：格擋成功（Game.ts 喺正面攻擊被盾擋住時呼叫） */
+  onGuardBlock(at: Vector3): void {
+    this.blade.flashShield();
+    this.vfx.spawn('presets/energy-burst', { position: at, size: 1.3, color: '#8ff0ff' });
+    this.juice.triggerCast(0.3, 0.7);
+    gameAudio.play('windSlash', at, 0.9);
+  }
+
+  /** G12：揮一刀——播揮杖動作、身前一道青白月牙刀光；判定喺 updateSword 頭 0.28 s */
+  private startSwordSwing(): void {
+    if (this.swingCd > 0 || this.isCharging) return;
+    this.swingCd = 0.3;
+    this.swingAge = 0;
+    this.swingCut = false;
+    this.swingHitBoss = false;
+    this.swingCount++;
+    void this.avatar.cast('basic1', 0.09);
+    this.getSwordForward(this.swordFwd);
+    const yaw = Math.atan2(this.swordFwd.x, this.swordFwd.z);
+    // 月牙要企直面向鏡頭（YXZ：先側斜、再企直、最後轉向面向），平放會因鏡頭近水平變成一條線
+    this.swordRot.set(Math.PI / 2, yaw, this.swingCount % 2 ? 0.35 : -0.35, 'YXZ');
+    this.tmpSwordPos.copy(this.player.position).addScaledVector(this.swordFwd, 1.8);
+    this.tmpSwordPos.y += 1.3;
+    this.vfx.spawn('presets/azure-sweep', { position: this.tmpSwordPos, rotation: this.swordRot, size: 1.9, color: '#8eeaff' });
+    gameAudio.play('windSlash', this.tmpSwordPos, 0.75);
+  }
+
+  /** G12：每幀——刀光判定（切開能量球／擲石、近身斬 Boss）、能量刃同符文盾顯示 */
+  private updateSword(realDt: number): void {
+    this.swingCd = Math.max(0, this.swingCd - realDt);
+    this.swingAge += realDt;
+    this.getSwordForward(this.swordFwd);
+    if (this.swingAge < 0.28) {
+      this.swordFront.copy(this.player.position).addScaledVector(this.swordFwd, 2.2);
+      this.swordFront.y += 1.3;
+      if (!this.swingCut) {
+        // 刀光範圍：身前 2.2 m 為中心 4 m 內嘅可破壞飛行物
+        const target = deflectables.nearest(this.swordFront, 4.0);
+        if (target) {
+          this.swingCut = true;
+          const at = this.tmpSwordPos.copy(target.position);
+          target.deflect();
+          this.swordRot.set(Math.PI / 2, Math.atan2(this.swordFwd.x, this.swordFwd.z), this.swingCount % 2 ? -0.9 : 0.9, 'YXZ');
+          this.vfx.spawn('presets/azure-sweep', { position: at, rotation: this.swordRot, size: 2.4, color: '#ffffff' });
+          this.vfx.spawn('presets/energy-burst', { position: at, size: 1.5, color: '#8ff0ff' });
+          this.juice.triggerSlowMo(0.14, 0.3);
+          this.juice.triggerCast(0.34, 0.9);
+          skillCallout.showText('斬落！', '#d8faff');
+        }
+      }
+      if (!this.swingHitBoss) {
+        for (const t of this.targets) {
+          if (t.id === 'player' || !t.alive) continue;
+          const dx = t.position.x - this.swordFront.x;
+          const dz = t.position.z - this.swordFront.z;
+          if (Math.hypot(dx, dz) <= t.radius + 2.2) {
+            this.swingHitBoss = true;
+            this.damageHandler({
+              targetId: t.id, attackerId: 'player', amount: 120, kind: 'lightning',
+              hitPos: this.swordFront.clone(), knockback: new Vector3(), slowSec: 0,
+            });
+          }
+        }
+      }
+    }
+    this.blade.setBladeOut(this.swingAge < 0.55 || this.guarding);
+    this.blade.setGuard(this.guarding);
+    this.blade.update(realDt, this.player.position, this.swordFwd);
   }
 
   private updateDodgeSlash(): void {

@@ -240,6 +240,11 @@ export class MageAvatar {
   }
 
   /** 取得指定手部世界座標（模型未載入時回退至 1.75 m 胸口高度） */
+  /** G12：將物件（能量刃）掛喺法杖頂錨點，跟住揮杖動作一齊郁 */
+  attachToStaffTip(obj: Object3D): void {
+    this.staffTipAnchor.add(obj);
+  }
+
   getHandWorldPosition(hand: 'left' | 'right', out: Vector3): Vector3 {
     const node = hand === 'left' ? this.leftHandAnchor : this.rightHandAnchor;
     if (node.parent) {
