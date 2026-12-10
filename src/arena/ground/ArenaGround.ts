@@ -74,9 +74,10 @@ export class ArenaGround {
     this.group.add(this.flagstones.group, this.meadow.group, this.grass.group, this.details.group);
   }
 
-  /** 隱藏 IslandProps 建立的舊平面石板與過大舊版花／草叢，由新地面系統完全取代 */
+  /** 隱藏 IslandProps 建立的舊平面石板與舊版草叢，由新地面系統完全取代
+   * GR3：lib-flower-clump（00GameDevs 花叢）唔再隱藏——已縮細改做草地／石罅點綴花（GroundDetailsField 嘅幼莖花埋喺草入面睇唔到） */
   private hideLegacySlabs(terrainGroup: Group): void {
-    for (const legacyName of ['plazaSlabs', 'lib-flower-clump', 'lib-grass-clump']) {
+    for (const legacyName of ['plazaSlabs', 'lib-grass-clump']) {
       const legacy = terrainGroup.getObjectByName(legacyName);
       if (legacy) legacy.visible = false;
     }

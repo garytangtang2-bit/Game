@@ -22,7 +22,10 @@ interface MeadowQuad {
   readonly maxCount: number;
 }
 
-const QUALITY_FRAC: Readonly<Record<QualityLevel, number>> = { low: 0.28, medium: 0.72, high: 1.0 };
+/** GR1（Gary 12-10：草地太少草）：中畫質 0.72 → 0.85；截斷時近鏡（主戰區）草叢排先，遠處先減 */
+const QUALITY_FRAC: Readonly<Record<QualityLevel, number>> = { low: 0.28, medium: 0.85, high: 1.0 };
+/** 主戰區（以 (0, 4) 為中心）半徑：此範圍內每格加多一叢細草，草與草之間唔再見光地 */
+const DENSE_FOCUS_RADIUS = 24;
 const FADE_RANGE_BY_QUALITY: Readonly<Record<QualityLevel, readonly [number, number]>> = {
   low: [26, 38],
   medium: [38, 52],
@@ -111,6 +114,18 @@ export class GroundMeadowField {
         const sx = (0.88 + rand() * 0.38) * (isPathEdge ? 1.05 : 1.0);
         const hex = MEADOW_PALETTE[Math.floor(rand() * MEADOW_PALETTE.length)] ?? '#8cb242';
         pushTuft(x, z, sx, sy, sx, hex);
+
+        // GR1：主戰區喺半格錯開位置加多一叢較矮細草（分兩層高低），鏡頭常見範圍草量約加倍
+        if (nearFocus < DENSE_FOCUS_RADIUS) {
+          const x2 = x + step * 0.5 + (rand() - 0.5) * 0.18;
+          const z2 = z + step * 0.5 + (rand() - 0.5) * 0.18;
+          if (curvedStonePathFactor(x2, z2) < 0.30 && !isInsideBuildingFootprint(x2, z2, 0.2)) {
+            const sx2 = 0.72 + rand() * 0.30;
+            const sy2 = sy * (0.70 + rand() * 0.18);
+            const hex2 = MEADOW_PALETTE[Math.floor(rand() * MEADOW_PALETTE.length)] ?? '#7ba43c';
+            pushTuft(x2, z2, sx2, sy2, sx2, hex2);
+          }
+        }
       }
     }
 
@@ -129,6 +144,18 @@ export class GroundMeadowField {
         const tmp = order[i]!;
         order[i] = order[j]!;
         order[j] = tmp;
+      }
+      // GR1：穩定分區——主戰區草叢排前，畫質截斷（mesh.count）時先減遠處，近鏡密度唔受影響
+      {
+        const near: number[] = [];
+        const far: number[] = [];
+        for (let i = 0; i < count; i++) {
+          const src = order[i]! * RAW_STRIDE;
+          const d = Math.hypot(raw[src]!, raw[src + 2]! - 4);
+          (d < DENSE_FOCUS_RADIUS ? near : far).push(order[i]!);
+        }
+        order.set(near, 0);
+        order.set(far, near.length);
       }
 
       const mesh = new InstancedMesh(this.geo, this.matBundle.material, count);

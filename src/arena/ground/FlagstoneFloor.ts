@@ -129,8 +129,9 @@ export class FlagstoneFloor {
       const gz = row * step;
       const shift = (row & 1) * (step * 0.46);
       for (let colIdx = -maxGrid; colIdx <= maxGrid; colIdx++) {
-        const x = colIdx * step + shift + (rand() - 0.5) * 0.13;
-        const z = gz + (rand() - 0.5) * 0.13;
+        // GR2（Gary 12-10：石路要似真路）：位置抖動 0.13 → 0.06 m，石縫闊窄一致似人手鋪
+        const x = colIdx * step + shift + (rand() - 0.5) * 0.06;
+        const z = gz + (rand() - 0.5) * 0.06;
         if (Math.hypot(x, z) > 35.0) continue;
         if (isInsideBuildingFootprint(x, z, -0.4)) continue;
 
@@ -157,7 +158,8 @@ export class FlagstoneFloor {
 
         // 最外圈（pf ∈ [0.15, 0.31]）布置厚重磨損路緣殘石（curb stones）與碎石青苔
         if (pf < 0.31) {
-          if (rand() < 0.32) {
+          // GR2：路緣石 32% → 78%，令條路有清楚邊界（原本全島得 23 塊）
+          if (rand() < 0.78) {
             const y = sampleIslandHeight(x, z);
             const sx = 0.36 + rand() * 0.38;
             const sy = 0.15 + rand() * 0.12;
@@ -175,18 +177,20 @@ export class FlagstoneFloor {
         }
 
         const isOuter = pf < 0.50;
-        if (isOuter && rand() < 0.48) {
+        // GR2：外圈留空 48% → 12%、路中 9% → 1.5%（原本石與石之間大片泥地，睇唔出係條路）
+        if (isOuter && rand() < 0.12) {
           if (rand() < 0.54) mossSpots.push(x, z, 1);
           continue;
         }
-        if (!isOuter && rand() < 0.09) {
+        if (!isOuter && rand() < 0.015) {
           mossSpots.push(x, z, 0);
           continue;
         }
 
         const kind = FLAGSTONE_KINDS[Math.floor(rand() * FLAGSTONE_KINDS.length)]!;
-        const sx = kind[0] * (0.80 + rand() * 0.30);
-        const sz = kind[1] * (0.80 + rand() * 0.30);
+        // GR2：石板放大 0.80–1.10 → 1.02–1.16 倍（格距 0.58 m），石縫收窄到約 3–8 cm
+        const sx = kind[0] * (1.02 + rand() * 0.14);
+        const sz = kind[1] * (1.02 + rand() * 0.14);
         const sy = isOuter ? 0.14 + rand() * 0.08 : 0.10 + rand() * 0.055;
         const y = sampleIslandHeight(x, z);
         const yaw = Math.floor(rand() * 4) * (Math.PI * 0.5) + (rand() - 0.5) * 0.32;

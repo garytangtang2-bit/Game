@@ -124,7 +124,8 @@ export function generateIslandPropLayout(exclusions: readonly PropExclusion[]): 
   }
 
   // 4) 點綴草叢與花叢（各 22 叢）
-  const flowerTints = [new Color('#fff4da'), new Color('#ffd980'), new Color('#ffc4d8'), new Color('#e3c8ff')];
+  // GR3：花色加飽和（原本淡粉色溶入草地睇唔到）：白、金黃、桃紅、紫
+  const flowerTints = [new Color('#ffffff'), new Color('#ffd23c'), new Color('#ff7eb0'), new Color('#c48cff')];
   for (let t = 0; t < 420 && grass.length < 22; t++) {
     const a = rand() * Math.PI * 2;
     const r = (0.30 + rand() * 0.60) * islandEdgeRadius(a);
@@ -141,7 +142,9 @@ export function generateIslandPropLayout(exclusions: readonly PropExclusion[]): 
     const r = (0.24 + rand() * 0.56) * islandEdgeRadius(a);
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (stonePathFactor(x, z) > 0.20 || nearAny(x, z, 1.6, exclusions)) continue;
-    const s = 0.85 + rand() * 0.55;
+    // GR3（Gary 12-10：間中一兩朵花點綴）：00GameDevs flower-clump 原尺寸 1.1 m 闊太大，縮到約 0.6 倍
+    // （約 0.6–1.0 m 闊、0.45–0.75 m 高，冒出草面）；保留同一 rand 消耗，唔影響之後木箱等擺位
+    const s = (0.85 + rand() * 0.55) * 0.6;
     flowers.push({
       matrix: composeAt(x, sampleIslandHeight(x, z) - 0.03, z, rand() * Math.PI * 2, s, s, s),
       tint: flowerTints[flowers.length % flowerTints.length]!.clone(),
@@ -190,6 +193,38 @@ export function generateIslandPropLayout(exclusions: readonly PropExclusion[]): 
       banners.push({ matrix: composeAt(x, sampleIslandHeight(x, z) - 0.05, z, Math.atan2(-x, -z), 1.05, 1.05, 1.05) });
       bannerPts.push([x, z]);
     }
+  }
+
+  // GR3：另用獨立種子加點綴花（唔改動上面所有道具嘅隨機序列）
+  //  ① 主戰區（(0,4) 半徑 24 m）草地內稀疏單叢，同其他花最少相隔 2.2 m
+  //  ② 石罅：石路外圈（石板邊）細叢，似由石縫長出嚟
+  const frand = createRng(20261210);
+  const flowerPts: [number, number][] = [];
+  for (let t = 0; t < 900 && flowers.length < 52; t++) {
+    const a = frand() * Math.PI * 2;
+    const r = 3 + Math.sqrt(frand()) * 24;
+    const x = Math.cos(a) * r, z = 4 + Math.sin(a) * r;
+    if (Math.hypot(x, z) > islandEdgeRadius(Math.atan2(z, x)) - 2.5) continue;
+    if (stonePathFactor(x, z) > 0.20 || nearAny(x, z, 1.4, exclusions) || nearPlaced(x, z, 2.2, flowerPts)) continue;
+    const s = 0.62 + frand() * 0.2; // 約 0.55–0.7 m 高，高過草（0.27–0.47 m）
+    flowerPts.push([x, z]);
+    flowers.push({
+      matrix: composeAt(x, sampleIslandHeight(x, z) - 0.03, z, frand() * Math.PI * 2, s, s, s),
+      tint: flowerTints[flowers.length % flowerTints.length]!.clone(),
+    });
+  }
+  for (let t = 0; t < 1600 && flowers.length < 70; t++) {
+    const a = frand() * Math.PI * 2;
+    const r = Math.sqrt(frand()) * 28;
+    const x = Math.cos(a) * r, z = 4 + Math.sin(a) * r;
+    const pf = stonePathFactor(x, z);
+    if (pf < 0.46 || pf > 0.62 || nearAny(x, z, 1.0, exclusions) || nearPlaced(x, z, 3.0, flowerPts)) continue;
+    const s = 0.32 + frand() * 0.08;
+    flowerPts.push([x, z]);
+    flowers.push({
+      matrix: composeAt(x, sampleIslandHeight(x, z) + 0.02, z, frand() * Math.PI * 2, s, s * 0.9, s),
+      tint: flowerTints[flowers.length % flowerTints.length]!.clone(),
+    });
   }
 
   return { rocks, trees, bushes, grass, flowers, crates, barrels, fences, lanterns, banners };
