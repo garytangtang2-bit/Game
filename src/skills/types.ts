@@ -78,6 +78,8 @@ export interface SkillCastContext {
   readonly onSkyDarken?: (durationSec: number) => void;
   readonly onScreenFlash?: (intensity: number, kind: 'lightning' | 'earth' | 'ultimate') => void;
   readonly onSlowMo?: (durationSec: number, scale?: number) => void;
+  /** R5-6：喺地面噴實體碎石（借 Boss 碎石池），count 粒、水平速度 speed m/s */
+  readonly onGroundRubble?: (pos: Vector3, count: number, speed: number) => void;
   /** 觸發 00GameDevs 全畫面衝擊幀（大招終結命中瞬間） */
   readonly onImpactFrame?: (hitPos: Vector3) => void;
 }

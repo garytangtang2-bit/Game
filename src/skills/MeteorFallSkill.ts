@@ -119,6 +119,9 @@ export class MeteorFallSkill implements SkillEffect {
     this.vfx.spawn('presets/shockwave', { position: hit, size: 1.4 * SKILL_VFX_SCALE, color: '#ffb24a' });
     // R2-6：落地加地面熔岩裂痕（同 Boss 砸地同一個預熱過嘅特效），交代「撞落地」
     this.vfx.spawn('presets/magma-fissure', { position: hit, size: 0.9 * SKILL_VFX_SCALE, color: '#ff8a2a' });
+    // R5-6（第 5 次評審：隕石命中偏平，得扇形光）：外圈再加一層大裂紋，加 18 嚿實體碎石向四周飛濺
+    this.vfx.spawn('presets/magma-fissure', { position: hit, size: 1.6 * SKILL_VFX_SCALE, color: '#ff6a1a' });
+    ctx.onGroundRubble?.(hit, 18, 10.5);
     // R3-7（第 3 次評審：命中格睇唔到隕石撞擊）：落點喺 Boss 腳下，由玩家鏡頭望過去俾 Boss 身體遮住；
     // 喺落點朝玩家方向 3.2 m、離地 1.6 m 加白熱撞擊閃光＋火爆，再喺地面加一圈揚塵，命中格一眼見到「撞落地」
     const fdx = ctx.casterPos.x - hit.x;

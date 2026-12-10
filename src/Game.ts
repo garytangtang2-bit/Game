@@ -786,6 +786,8 @@ export class Game {
       radius: self.opponent.radius,
       height: self.opponent.height,
     };
+    // R5-6：隕石等落地技能噴實體碎石，借用 Boss 碎石池
+    this.skills.setRubbleHandler((pos, count, speed) => this.opponent.spawnRubble(pos, count, speed));
     this.skills.setCombatCallbacks(
       [playerTarget, oppTarget],
       (ev) => this.handleDamage(ev),

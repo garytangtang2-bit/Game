@@ -566,6 +566,11 @@ export class StoneGolemBoss implements BossEvents {
     this.onImpact?.('death', this.tmpImpactPos, 12.0);
   }
 
+  /** R5-6：主角技能落地噴實體碎石（共用 Boss 碎石池，唔會多編 shader） */
+  spawnRubble(pos: Vector3, count: number, speed: number): void {
+    this.debris.spawnBurst(pos, count, speed, 0.6, 1.4);
+  }
+
   /** R5-3：主角開大招時中斷 Boss 招式（飛緊嘅石半空爆碎），Boss 回待機；能量球由 deflectables 一齊打碎 */
   interruptForUlt(): void {
     if (!this.alive) return;

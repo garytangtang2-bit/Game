@@ -680,8 +680,13 @@ export class SkillManager {
       onSkyDarken: (dur) => this.juice.triggerSkyDarken(dur),
       onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt, kind),
       onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
+      onGroundRubble: (pos, count, speed) => this.rubbleHandler(pos, count, speed),
     });
   }
+
+  /** R5-6：隕石等落地技能噴實體碎石（Game 接去 Boss 碎石池） */
+  private rubbleHandler: (pos: Vector3, count: number, speed: number) => void = () => {};
+  setRubbleHandler(fn: (pos: Vector3, count: number, speed: number) => void): void { this.rubbleHandler = fn; }
 
   setCombatCallbacks(
     targets: readonly CombatTarget[],
@@ -741,6 +746,7 @@ export class SkillManager {
       onSkyDarken: (dur) => this.juice.triggerSkyDarken(dur),
       onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt * 0.55, kind),
       onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
+      onGroundRubble: (pos, count, speed) => this.rubbleHandler(pos, count, speed),
     });
   }
 
@@ -790,6 +796,7 @@ export class SkillManager {
       onSkyDarken: (dur) => this.juice.triggerSkyDarken(dur),
       onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt, kind),
       onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
+      onGroundRubble: (pos, count, speed) => this.rubbleHandler(pos, count, speed),
     });
   }
 
@@ -903,6 +910,7 @@ export class SkillManager {
           onSkyDarken: (dur) => this.juice.triggerSkyDarken(dur),
           onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt, kind),
           onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
+      onGroundRubble: (pos, count, speed) => this.rubbleHandler(pos, count, speed),
         });
       }, i * 180);
     }
