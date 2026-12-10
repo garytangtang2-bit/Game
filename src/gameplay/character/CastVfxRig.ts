@@ -144,6 +144,8 @@ export interface CastVfxUpdateParams {
   readonly rightGlow: number;
   /** 掌心符文環強度（施法／蓄力／大招時展開，0..1） */
   readonly runeLevel: number;
+  /** R6-4：掌心符文環額外放大倍數（大招時 1＝兩倍大），預設 0 */
+  readonly runeScaleBoost?: number;
   /** 粒子釋放爆發混合（0 = 蓄力內吸，1 = 出招外迸） */
   readonly releaseBurst: number;
   /** 腳底懸浮／大招魔法陣強度（0..1） */
@@ -274,8 +276,10 @@ export class CastVfxRig {
     // 2,3) 施法掌心旋轉符文環（僅施法／蓄力或高魔光時展開）
     const runeL = Math.max(p.runeLevel, Math.max(0, p.leftGlow - 0.65) * 0.85);
     const runeR = Math.max(p.runeLevel, Math.max(0, p.rightGlow - 0.65) * 0.85);
-    this.setSlot(2, p.leftHandLocal, this.quatPalmL, 1, Math.min(1.2, runeL), 0.38 + runeL * 0.16);
-    this.setSlot(3, p.rightHandLocal, this.quatPalmR, 1, Math.min(1.2, runeR), 0.38 + runeR * 0.16);
+    // R6-4（第 6 次評審：大招時掌心符文細到似金幣）：大招期間放大兩倍
+    const runeMul = 1 + Math.max(0, p.runeScaleBoost ?? 0);
+    this.setSlot(2, p.leftHandLocal, this.quatPalmL, 1, Math.min(1.2, runeL), (0.38 + runeL * 0.16) * runeMul);
+    this.setSlot(3, p.rightHandLocal, this.quatPalmR, 1, Math.min(1.2, runeR), (0.38 + runeR * 0.16) * runeMul);
 
     // 4) 腳底懸浮／飛行／大招魔法陣（配合 1.75 m 身高加大半徑）
     this.tmpFoot.set(0, p.hoverY, 0);

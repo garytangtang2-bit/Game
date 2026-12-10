@@ -530,6 +530,7 @@ export class MageAvatar {
       staffTipLocal: this.tmpStaffTip,
       staffGlow: this.dead ? 0 : this.glowSmooth * 0.85 + this.handBoostR + runeLevel * staffBoost,
       runeLevel,
+      runeScaleBoost: this.ultRaising || activeCast === 'ultimate' ? 1 : 0,
       releaseBurst: castInfo?.releaseBurst ?? 0,
       hoverLevel: this.dead ? 0 : this.hoverSmooth,
       hoverY: Math.max(0.05, this.modelHolder.position.y + 0.05),

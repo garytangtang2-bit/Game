@@ -1015,7 +1015,7 @@
   /* C2（面試官評審：大招時「覺醒」大字遮住畫面上半）：移到血條下面、縮細、1.6 秒收 */
   position: absolute;
   left: 50%;
-  top: 13%;
+  top: 21%; /* R6-4：13% 會壓住 Boss 頂部左右臂血條 → 下移約 60 px */
   transform: translate(-50%, -50%);
   display: grid;
   justify-items: center;

@@ -736,12 +736,17 @@ three = __toESM(three, 1);
             float runeMask = smoothstep(0.84, 0.96, runeWave) * smoothstep(0.55, 0.85, nHi) * (1.0 - edgeBlade) * 0.85;
             vec3 innerBase = mix(vec3(0.18, 0.012, 0.025), uDeepColor * (0.50 + 0.52 * facetShade), 1.0 - troughDark * 0.70);
             vec3 col = mix(innerBase, uFlameColor * 0.98, magma * 0.70 + ${tintShift});
-            col = mix(col, uCoreColor * 1.06, clamp(tipHeat * 0.92 + edgeBlade * 0.90 + centerSpine * 0.82 + runeMask * 0.72 + fresnel * 0.38, 0.0, 0.98));
+            // R6-4（第 6 次面試官評審：大招落地係一條平白長方形）：刀尖段原本 tipHeat 0.92 成片變奶白 →
+            // 刀尖熱度減半、刀刃兩邊改橙色熔邊、刀身加向下捲動嘅高熱紋，近睇係一把燒紅嘅劍而唔係白板
+            col = mix(col, uCoreColor * 1.06, clamp(tipHeat * 0.42 + centerSpine * 0.82 + runeMask * 0.72 + fresnel * 0.22, 0.0, 0.92));
+            col = mix(col, vec3(1.0, 0.52, 0.10) * 1.25, clamp(edgeBlade * 0.95 + fresnel * 0.30, 0.0, 0.95));
+            float heatBand = smoothstep(0.55, 1.0, sin(vLocalPos.y * 0.55 + uTime * 9.0 + n * 3.0)) * (1.0 - edgeBlade) * (1.0 - centerSpine);
+            col = mix(col, vec3(1.0, 0.80, 0.36) * 1.15, heatBand * 0.38);
 
             if (uOverload > 0.01) {
               float crack = texture2D(uNoise, vLocalPos.xy * 0.25 + vec2(0.0, uTime * 0.15)).b;
               float cracks = smoothstep(0.76 - uOverload * 0.10, 0.94, crack);
-              col = mix(col, vec3(1.0, 0.98, 0.90) * (1.2 + uGlow * 0.25), cracks * uOverload * 0.72);
+              col = mix(col, vec3(1.0, 0.86, 0.55) * (1.2 + uGlow * 0.25), cracks * uOverload * 0.5);
             }
 
             // Forging ignition glow: newly emerged blade transitions from blinding celestial plasma -> faceted molten steel!
