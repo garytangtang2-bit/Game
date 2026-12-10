@@ -17,7 +17,9 @@ const TRAIL = 12;
 const SPEED = 8;
 const TURN_RATE = 0.9;
 const MAX_LIFE = 7;
-export const ORB_RADIUS = 1.95;
+// R7-4（第 7 次評審：迎面睇約畫面 4%、似一粒橙色光點）：1.95 → 2.6 m（評審建議 ×1.6，
+// 判定跟住變大會難閃，先放大 ×1.33；火舌、火尾、煙全部跟半徑縮放）
+export const ORB_RADIUS = 2.6;
 /**
  * Gary 12-10「熔岩球冇特效？」：加四層火——
  * - 火舌 8 條：由球心向後／向外噴，深度測試令石殼遮住入面嗰截，只見由石縫伸出嘅火（唔再係圓形光暈）
@@ -27,7 +29,8 @@ export const ORB_RADIUS = 1.95;
  */
 const TONGUES = 8;
 const EMBERS = 14;
-const SMOKES = 6;
+// R7-5（第 7 次評審：黑煙似幾塊硬邊大圓盤貼紙）：6 團大 → 10 團細一半、啡灰色、更淡
+const SMOKES = 10;
 
 export interface OrbCallbacks {
   /** 打中玩家：位置 */
@@ -94,7 +97,7 @@ export class BossEnergyOrbs {
   private readonly emberMat: ShaderMaterial;
   /** 黑煙：同預警圈同一種 MeshBasicMaterial 設定（只改顏色／混合），唔會多編 program */
   private readonly smokeMat = new MeshBasicMaterial({
-    color: '#1c1410', transparent: true, opacity: 0.38,
+    color: '#4a3e34', transparent: true, opacity: 0.3,
     depthWrite: false, side: DoubleSide, toneMapped: false,
   });
   private time = 0;
@@ -319,7 +322,7 @@ export class BossEnergyOrbs {
       s.position.y += R * 0.9 + ph * 3.2;
       s.position.x += Math.sin(k * 4.1) * 0.6;
       s.position.z += Math.cos(k * 2.7) * 0.6;
-      const grow = R * (0.45 + ph * 0.75);
+      const grow = R * (0.22 + ph * 0.42);
       s.scale.setScalar(grow * (ph < 0.75 ? 1 : (1 - ph) / 0.25));
     }
   }
