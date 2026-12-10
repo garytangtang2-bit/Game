@@ -23,6 +23,8 @@ export type BossDebugAction = BossAttackKind | 'idle';
 
 /** 供動畫／鏡頭／音效系統訂閱的撞擊事件類型 */
 export type BossImpactKind =
+  /** R7-4：熔岩球迎面飛近玩家（8 m 內，每粒一次）輕微震屏 */
+  | 'orbNear'
   | 'smash'
   | 'sweep'
   | 'throw'

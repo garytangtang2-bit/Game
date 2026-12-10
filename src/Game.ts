@@ -330,6 +330,12 @@ export class Game {
       }
     };
     this.opponent.onImpact = (kind, pos, radius) => {
+      if (kind === 'orbNear') {
+        // R7-4（第 7 次評審）：熔岩球迎面飛近一下輕震（位移 0.12 m、0.15 s），提示「嚟緊喇」
+        this.camera.addImpulseShake(0.12, 0.15);
+        this.camera.addTrauma(0.12);
+        return;
+      }
       const dist = pos.distanceTo(this.player.position);
       const scale = Math.max(0.22, 1 - dist / Math.max(22, radius * 4.5));
       const base = kind === 'smash' || kind === 'death' ? 0.62 : kind === 'enrage' ? 0.48 : 0.34;

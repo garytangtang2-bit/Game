@@ -7,6 +7,7 @@ import type { DamageEvent } from '../combat/types';
 import { deflectables, type Deflectable } from '../combat/Deflectables';
 import { type BossVfx } from '../../vfx/BossVfx';
 import type { VfxHandle } from '../../vfx/types';
+import { ORB_RADIUS } from '../../vfx/BossEnergyOrbs';
 import type { BossDebrisPool } from './BossDebrisPool';
 import type { BossRig } from './BossRig';
 import { BOSS_CONST, type BossArmSide, type BossAttackKind, type BossImpactKind } from './types';
@@ -147,6 +148,7 @@ export class BossAttacks {
         this.destruction.explode(pos, 3.0, 9, 0.35);
         gameAudio.play('bossThrowImpact', pos, 0.6);
       },
+      onNear: (pos) => ctx.onImpact('orbNear', pos, ORB_RADIUS),
       onCut: (pos) => {
         // 被切開：冇傷害；R5-4 球斷兩半——中間一下爆閃，左右各一團火星向兩邊散
         this.bossVfx.impactBurst(pos, 1.5);

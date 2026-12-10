@@ -20,6 +20,8 @@ const MAX_LIFE = 7;
 // R7-4（第 7 次評審：迎面睇似一粒橙色光點）：1.95 → 2.6 m
 // Gary 12-10「好醜」：GL1 加嘅錐體火舌、彗星火尾、火星同黑煙已經拆走（手砌錐體似角、似紙筒），只保留石殼同滴落熔岩
 export const ORB_RADIUS = 2.6;
+/** R7-4：熔岩球飛入玩家胸口呢個距離內就震一下（約 0.4 s 後撞到／擦過） */
+const NEAR_DIST = 9;
 
 export interface OrbCallbacks {
   /** 打中玩家：位置 */
@@ -28,6 +30,8 @@ export interface OrbCallbacks {
   onExpire(pos: Vector3): void;
   /** 被玩家切開：位置 */
   onCut(pos: Vector3): void;
+  /** R7-4（第 7 次評審：熔岩球迎面要 0.15 s 輕微震屏）：第一次飛入玩家 NEAR_DIST 內，每粒一次 */
+  onNear?(pos: Vector3): void;
 }
 
 class Orb implements Deflectable {
@@ -37,6 +41,8 @@ class Orb implements Deflectable {
   active = false;
   age = 0;
   cutRequested = false;
+  /** R7-4：已經觸發過迎面震屏 */
+  nearFired = false;
   readonly trail: Mesh[] = [];
   readonly history: Vector3[] = [];
   /** R5-5：地面預警圈（球正下方） */
@@ -112,6 +118,7 @@ export class BossEnergyOrbs {
     orb.active = true;
     orb.age = 0;
     orb.cutRequested = false;
+    orb.nearFired = false;
     orb.position.copy(from);
     orb.vel.subVectors(target, from).normalize().multiplyScalar(SPEED);
     for (const h of orb.history) h.copy(from);
@@ -175,7 +182,12 @@ export class BossEnergyOrbs {
         orb.warn.position.set(orb.position.x, gy + 0.1, orb.position.z);
         orb.warn.scale.setScalar(ORB_RADIUS * (1.25 + 0.12 * Math.sin(orb.age * 10)) * (1 + 0.6 / (1 + h * 0.3)));
       }
-      if (playerAlive && orb.position.distanceTo(playerChest) < ORB_RADIUS + 0.55) {
+      const distToPlayer = orb.position.distanceTo(playerChest);
+      if (playerAlive && !orb.nearFired && distToPlayer < NEAR_DIST) {
+        orb.nearFired = true;
+        cb.onNear?.(this.tmpNow.copy(orb.position));
+      }
+      if (playerAlive && distToPlayer < ORB_RADIUS + 0.55) {
         cb.onHitPlayer(this.tmpNow.copy(orb.position));
         this.retire(orb);
         continue;
