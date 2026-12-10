@@ -193,13 +193,17 @@ function createUltDustPlumesMesh(u: CataclysmUniforms, count = 34): Mesh {
         vLife = t;
         vHeat = clamp((1.0 - t * 2.4) * (0.4 + 0.6 * aSeed.z), 0.0, 1.0);
         float ang = aSeed.y * 6.2831853 + t * (0.45 - aSeed.z * 0.9);
-        float rad = mix(1.4 + aSeed.z * 4.5, 6.8 + aSeed.z * 7.8, pow(t, 0.65));
+        // R5-3（第 5 次評審：大招命中後 Boss 被蓋住、睇唔到受擊）：煙團由 Boss 半徑外（3.2 m）先開始，唔再喺 Boss 身前堆成一團
+        float rad = mix(3.2 + aSeed.z * 4.0, 7.5 + aSeed.z * 7.0, pow(t, 0.65));
         float rise = pow(t, 0.72) * (5.2 + aSeed.w * 8.5);
-        float puff = (1.1 + aSeed.w * 1.35) * mix(0.45, 2.45, pow(t, 0.55));
+        float puff = (1.1 + aSeed.w * 1.35) * mix(0.45, 2.45, pow(t, 0.55)) * 0.75;
         vec3 p = position * puff;
         vLocal = position;
         vNorm = normalize(normal);
-        vec3 wp = p + vec3(cos(ang) * rad, rise + 0.4, sin(ang) * rad);
+        vec3 center = vec3(cos(ang) * rad, rise + 0.4, sin(ang) * rad);
+        // 🐞 12-10：大招落點近主角時，實心煙團貼住鏡頭變成大團黑白色 → 煙團中心離鏡頭 7 m 內逐步縮細、2 m 內縮到冇
+        float nearK = smoothstep(2.0, 7.0, distance((modelMatrix * vec4(center, 1.0)).xyz, cameraPosition));
+        vec3 wp = p * nearK + center;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(wp, 1.0);
       }
     `,

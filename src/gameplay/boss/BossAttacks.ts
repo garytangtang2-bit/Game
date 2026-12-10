@@ -349,6 +349,20 @@ export class BossAttacks {
   }
 
   /** 結束或強制中斷目前招式（死亡、狂暴或重開用） */
+  /**
+   * R5-3：主角開大招——中斷進行中招式；已擲出未落地嘅石喺半空爆碎（唔會慢動作拖住、遮住大招命中畫面）。
+   * 回傳有冇中斷到招式
+   */
+  interruptForUlt(): boolean {
+    if (!this.kind) return false;
+    if (this.rockReleased && !this.impactFired) {
+      this.debris.spawnBurst(this.tmpRockPos, 22, 9.5, 0.65, 1.45);
+      this.bossVfx.impactBurst(this.tmpRockPos, 2.0);
+    }
+    this.cancel();
+    return true;
+  }
+
   cancel(): void {
     this.kind = null;
     this.telegraphProgress = 0;

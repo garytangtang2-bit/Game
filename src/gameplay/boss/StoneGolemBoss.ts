@@ -566,6 +566,16 @@ export class StoneGolemBoss implements BossEvents {
     this.onImpact?.('death', this.tmpImpactPos, 12.0);
   }
 
+  /** R5-3：主角開大招時中斷 Boss 招式（飛緊嘅石半空爆碎），Boss 回待機；能量球由 deflectables 一齊打碎 */
+  interruptForUlt(): void {
+    if (!this.alive) return;
+    if (this.attacks.interruptForUlt()) {
+      const prev = this.ai.state;
+      this.ai.forceAction('idle', this.leftArmBroken, this.rightArmBroken, this.phase);
+      if (this.ai.state !== prev) this.onStateChange?.(prev, this.ai.state);
+    }
+  }
+
   /** 除錯觸發指定 Boss 招式（供 window.__game.debugBoss 使用） */
   forceDebugAction(
     action: BossDebugAction,

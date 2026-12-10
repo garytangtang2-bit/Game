@@ -17,6 +17,12 @@ class DeflectableRegistry {
 
   add(item: Deflectable): void { this.items.add(item); }
   remove(item: Deflectable): void { this.items.delete(item); }
+  /** R5-3：大招釋放一刻打碎場上所有 Boss 飛行攻擊（擲石、能量球），回傳打碎數量 */
+  deflectAll(): number {
+    const list = [...this.items];
+    for (const it of list) it.deflect();
+    return list.length;
+  }
 
   /** G11：揾離線段 a→b radius 內最近一個；outT 寫入佢喺線段上嘅比例（0 = a，1 = b） */
   nearestToSegment(a: Vector3, b: Vector3, radius: number, outT: { t: number }): Deflectable | null {

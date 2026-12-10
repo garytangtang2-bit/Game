@@ -1,3 +1,4 @@
+import { deflectables } from '../gameplay/combat/Deflectables';
 import type { PerspectiveCamera, Vector3 } from 'three';
 import type { Input } from '../core/Input';
 import type { Time } from '../core/Time';
@@ -77,9 +78,12 @@ export class UltCinematicDirector {
     return this.t;
   }
 
-  /** 前搖期間 Boss 唔可以傷害主角 */
+  /**
+   * 前搖同光束階段 Boss 唔可以傷害主角。12-10 實測：開大招前已經擲出嘅石俾前搖慢動作拖慢，
+   * 喺光束打中 Boss（t 3.97）之後 t 4.44 先落地，玩家仲喺睇運鏡、避唔到（中 360）→ 成段光束階段都無敵
+   */
   get blocksPlayerDamage(): boolean {
-    return this.phaseVal === 'windup';
+    return this.phaseVal === 'windup' || this.phaseVal === 'beam';
   }
 
   /** 而家 HUD 是否被演出隱藏 */
@@ -133,6 +137,8 @@ export class UltCinematicDirector {
       this.phaseVal = 'beam';
       d.chargeShow.setProgress(1);
       d.chargeShow.stop();
+      // R5-3：大招釋放一刻打碎場上所有 Boss 飛行攻擊——慢動作拖住嘅擲石唔會再喺 Boss 身前遮住命中畫面
+      deflectables.deflectAll();
     }
     if (this.phaseVal === 'beam' && t >= finaleAt) this.phaseVal = 'skyFade';
 

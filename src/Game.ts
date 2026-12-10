@@ -1,3 +1,4 @@
+import { deflectables } from './gameplay/combat/Deflectables';
 import { bootMark, bootReport } from './core/BootTiming';
 import { HalfFloatType, InstancedMesh, Matrix4, Scene, Vector3, WebGLRenderTarget } from 'three';
 import { ArenaLevel } from './arena/ArenaLevel';
@@ -1187,6 +1188,9 @@ export class Game {
    */
   private beginUltCinematic(): void {
     this.ultCharge = 0;
+    // R5-3：開大招即刻中斷 Boss 招式、打碎飛行攻擊——慢動作拖住嘅擲石唔會喺 Boss 身前遮住命中畫面，亦唔會喺運鏡中打中主角
+    this.opponent.interruptForUlt();
+    deflectables.deflectAll();
     // 前搖期間物理世界慢動作，唔清走水平速度會見到主角慢鏡滑行
     this.player.velocity.x = 0;
     this.player.velocity.z = 0;
