@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>浮嶼契印 商業化企劃匯報</title>
+<style>
+@page{size:A4;margin:0}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;color:#1d1a2b;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{width:210mm;height:297mm;position:relative;overflow:hidden;page-break-after:always;padding:18mm 17mm 16mm;background:#fbf9f5}
+.page:last-child{page-break-after:auto}
+.cover{padding:0;background:#120b22;color:#fff}
+.cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:38% 50%}
+.cover .shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(14,8,30,.15) 0%,rgba(14,8,30,.05) 40%,rgba(14,8,30,.85) 72%,#0e081e 100%)}
+.cover .txt{position:absolute;left:17mm;right:17mm;bottom:22mm}
+.cover .kicker{font-size:11pt;letter-spacing:.35em;color:#f3c46b}
+.cover h1{font-size:46pt;font-weight:900;letter-spacing:.08em;margin:4mm 0 3mm;text-shadow:0 2px 18px rgba(255,140,40,.45)}
+.cover .sub{font-size:15pt;color:#e9e2ff}
+.cover .meta{margin-top:10mm;font-size:10pt;color:#bdb3dc;border-top:1px solid rgba(243,196,107,.5);padding-top:4mm;display:flex;justify-content:space-between}
+.sec{font-size:9pt;letter-spacing:.3em;color:#b0742a;font-weight:700}
+h2{font-size:25pt;font-weight:900;margin:2mm 0 6mm;color:#241845}
+h3{font-size:14pt;margin:7mm 0 3mm;color:#3a2670}
+p,li{font-size:11pt;line-height:1.85}
+li{margin-bottom:1.2mm}
+ul{padding-left:5mm}
+.lead{font-size:12.5pt;line-height:1.75;background:#241845;color:#f5efff;padding:5mm 6mm;border-radius:3mm;border-left:2mm solid #f3a43b}
+.hero{width:100%;border-radius:3mm;display:block;margin:2mm 0 4mm;box-shadow:0 2mm 6mm rgba(36,24,69,.25)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:5mm}
+.bar{display:flex;height:13mm;border-radius:2.5mm;overflow:hidden;margin:3mm 0 1.5mm;font-size:10.5pt;color:#fff;font-weight:700}
+.bar div{display:flex;align-items:center;padding-left:4mm}
+.legend{font-size:9.5pt;color:#5a5170}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4mm}
+.grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:2.5mm}
+.card{background:#fff;border:1px solid #e6dfd2;border-radius:2.5mm;padding:4.5mm 5mm;box-shadow:0 .6mm 2mm rgba(36,24,69,.06)}
+.card b{color:#241845}
+.card p{font-size:10.2pt;line-height:1.7;margin-top:1mm}
+.card b{font-size:11.5pt}
+.el{border-radius:2.5mm;padding:4.5mm 3mm;color:#fff;text-align:center}
+.el b{font-size:17pt;display:block}
+.el span{font-size:8.5pt;opacity:.92}
+.shot{width:100%;aspect-ratio:480/220;object-fit:cover;object-position:50% 68%;border-radius:2.5mm;display:block}
+.cap{font-size:9.5pt;color:#6b6280;margin-top:1.5mm}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:3mm;margin:4mm 0}
+.stat{background:#fff;border:1px solid #e6dfd2;border-radius:2.5mm;padding:7mm 3mm;text-align:center}
+.stat b{display:block;font-size:19pt;color:#c4621c;font-weight:900}
+.stat span{font-size:9.5pt;color:#5a5170}
+table{width:100%;border-collapse:collapse;font-size:10.2pt;margin:2mm 0}
+th{background:#241845;color:#fff;text-align:left;padding:2mm 2.5mm;font-weight:700}
+td{padding:2.6mm 3mm;border-bottom:1px solid #e6dfd2;vertical-align:top;line-height:1.5}
+tr:nth-child(even) td{background:#f3eee6}
+.loop{display:flex;gap:2mm;align-items:stretch;margin:2mm 0}
+.loop .card{flex:1}
+.foot{position:absolute;bottom:8mm;left:17mm;right:17mm;font-size:7.5pt;color:#9a92ad;display:flex;justify-content:space-between;border-top:1px solid #e6dfd2;padding-top:2mm}
+.talk{counter-reset:t}
+.talk .card{margin-bottom:5mm;position:relative;padding-left:16mm}
+.talk .card::before{counter-increment:t;content:counter(t);position:absolute;left:4mm;top:3.5mm;width:8mm;height:8mm;border-radius:50%;background:#f3a43b;color:#fff;font-weight:900;text-align:center;line-height:8mm}
+.note{font-size:9pt;color:#8a8199;margin-top:3mm}
+</style></head><body>
+
+<section class="page cover">
+<img src="img/cover.jpg" alt="">
+<div class="shade"></div>
+<div class="txt">
+<div class="kicker">GAME PROPOSAL · 商業化企劃匯報</div>
+<h1>浮嶼契印</h1>
+<div class="sub">第三人稱元素魔法動作 RPG ── 由可玩 Demo 延伸到可以上線營運嘅完整產品</div>
+<div class="meta"><span>Gary Tang · 技術美術／遊戲開發</span><span>2026 年 12 月</span></div>
+</div>
+</section>
+
+<section class="page">
+<div class="sec">01 · OVERVIEW</div>
+<h2>一句講晒：呢隻遊戲係咩</h2>
+<p class="lead">玩家係「契印法師」，喺碎裂成浮空島嘅世界，用火、冰、雷、風、土五種元素契約連招、飛行、斬開 Boss 攻擊，同朋友合力擊倒守護遠古符文核心嘅巨像。</p>
+<div class="grid2" style="margin-top:5mm">
+<div class="card"><b>平台</b><p>PC（Steam）＋網頁試玩（three.js，即開即玩，做獲客漏斗），之後主機。</p></div>
+<div class="card"><b>商業模式</b><p>買斷本體（約 US$24.99）＋外觀內購＋季度通行證。<b>絕不賣數值、唔做抽卡。</b></p></div>
+<div class="card"><b>目標玩家</b><p>16–35 歲、鍾意爽快動作、睇得清嘅華麗特效、同朋友打 Boss 嘅玩家。</p></div>
+<div class="card"><b>差異化</b><p>網頁即玩門檻低；電影式大招運鏡；元素組合技令組隊有意義。</p></div>
+</div>
+<h3>已完成：可玩垂直切片（Demo）</h3>
+<div class="grid2">
+<div><img class="shot" src="img/demo-ult-1.jpg" alt=""><div class="cap">大招「星劍焚界」：主角浮喺多層魔法陣上，火神劍由天劈落</div></div>
+<div><img class="shot" src="img/demo-ult-2.jpg" alt=""><div class="cap">命中一刻鏡頭打側，主角同 Boss 同框，2600 傷害</div></div>
+</div>
+<div class="stats" style="margin-top:7mm">
+<div class="stat"><b>5 系</b><span>元素技能＋大招</span></div>
+<div class="stat"><b>0 次</b><span>戰鬥中即場編譯 shader</span></div>
+<div class="stat"><b>6 輪</b><span>模擬面試官評審迭代</span></div>
+<div class="stat"><b>5/4/4/6→7/7/7/7</b><span>評審四項分數走勢</span></div>
+</div>
+<p class="note">試玩：garytangtang2-bit.github.io/Game（瀏覽器直接開）</p>
+<div class="foot"><span>浮嶼契印 · 商業化企劃</span><span>2</span></div>
+</section>
+
+<section class="page">
+<div class="sec">02 · WORLD</div>
+<h2>世界觀：浮嶼界</h2>
+<img class="hero" src="img/world.jpg" alt="" style="height:112mm;object-fit:cover">
+<p>千年前「星隕之戰」，一把墜落嘅星劍劈開大地，世界碎成幾百座浮空島。島與島之間靠古代<b>符文核心</b>維持浮力，每個核心由一隻<b>守護巨像</b>看守；Demo 入面嘅「古岩守衛」就係第一隻。而家核心逐漸熄滅，島嶼開始墜落，各方勢力爭奪核心。</p>
+<h3>五元素契約：設定直接解釋技能成長同劇情代價</h3>
+<div class="grid5">
+<div class="el" style="background:#d2502a"><b>火</b><span>破壞</span></div>
+<div class="el" style="background:#3a8fc4"><b>冰</b><span>凝固</span></div>
+<div class="el" style="background:#7b4bd6"><b>雷</b><span>瞬發</span></div>
+<div class="el" style="background:#2f9e7a"><b>風</b><span>機動</span></div>
+<div class="el" style="background:#9a7140"><b>土</b><span>守護</span></div>
+</div>
+<p style="margin-top:2mm">法師同元素靈立約，契約越深越強，但會被元素侵蝕。主角大招就係當年劈開世界嗰把星劍嘅殘響。</p>
+<h3>三大勢力（玩家揀立場，影響支線同結局）</h3>
+<div class="grid3">
+<div class="card"><b>縫天會</b><p>想將浮島合返做大地；守舊、重秩序。</p></div>
+<div class="card"><b>浮帆商盟</b><p>靠島際貿易發達，想維持現狀。</p></div>
+<div class="card"><b>焚契者</b><p>視契約為枷鎖，想毀滅所有核心。</p></div>
+</div>
+<div class="foot"><span>浮嶼契印 · 商業化企劃</span><span>3</span></div>
+</section>
+
+<section class="page">
+<div class="sec">03 · STORY &amp; LOOP</div>
+<h2>劇情結構同核心循環</h2>
+<img class="hero" src="img/cover.jpg" alt="" style="height:62mm;object-fit:cover;object-position:80% 45%">
+<ul>
+<li><b>主線 6 章，每章一隻守護巨像</b>：岩 → 冰 → 雷 → 風 → 熔岩 → 星劍本體；每章 3–4 小時，全主線約 20 小時。</li>
+<li><b>雙結局</b>：重鑄星劍將世界合返埋，定係毀劍令浮嶼永遠自由；三大勢力好感度改變結局細節。</li>
+<li><b>夥伴</b>：4 個可招募 NPC 法師，各有個人任務，完成後解鎖合體技。</li>
+<li><b>平價敘事</b>：過場用 Demo 已有嘅運鏡系統（大招運鏡、Boss 轉階段演出）做，唔使拍昂貴 CG。</li>
+<li><b>季度劇情</b>：每季開一座新浮島、一隻新巨像、一段新故事，令玩家持續返嚟。</li>
+</ul>
+<h3>三層循環</h3>
+<div class="loop">
+<div class="card"><b>短 · 一場 3–8 分鐘</b><p>探索浮島 → 遇敵／Boss → 元素連招、閃避、斬開攻擊 → 掉落</p></div>
+<div class="card"><b>中 · 一晚</b><p>完成任務 → 升級契約 → 換符文配置 → 挑戰更高難度 Boss</p></div>
+<div class="card"><b>長 · 一季</b><p>解鎖新島 → 季度巨像 → 排行榜／公會成就 → 收集外觀</p></div>
+</div>
+<h3>成長系統</h3>
+<table>
+<tr><th style="width:24%">系統</th><th>內容</th><th style="width:22%">可否付費加速</th></tr>
+<tr><td>契約等級</td><td>解鎖技能分支，每系 3 條，例如火系「持續燃燒」定「爆發」</td><td>否</td></tr>
+<tr><td>符文</td><td>裝備詞條，可重鑄</td><td>否</td></tr>
+<tr><td>法器外觀</td><td>純裝飾，唔影響數值</td><td>可以（外觀商店）</td></tr>
+<tr><td>難度</td><td>普通／英雄／深淵；深淵 Boss 加新招，唔係單純加血</td><td>否</td></tr>
+</table>
+<div class="foot"><span>浮嶼契印 · 商業化企劃</span><span>4</span></div>
+</section>
+
+<section class="page">
+<div class="sec">04 · ECONOMY &amp; STORE</div>
+<h2>金錢、經濟同商店</h2>
+<table>
+<tr><th style="width:18%">貨幣</th><th>點樣攞</th><th>用嚟做咩</th><th style="width:15%">真錢買</th></tr>
+<tr><td><b>浮晶</b>（遊戲幣）</td><td>任務、Boss、賣素材</td><td>升級契約、重鑄符文、修理</td><td>否</td></tr>
+<tr><td><b>星塵</b>（高級幣）</td><td>真錢購買；通行證免費線少量派</td><td>外觀、表情、通行證</td><td>可以</td></tr>
+<tr><td><b>契印石</b>（進度材料）</td><td>只可以打 Boss</td><td>突破契約上限</td><td>否（防 pay-to-win）</td></tr>
+</table>
+<div class="grid2" style="margin-top:3mm">
+<div class="card"><b>防通脹消耗口</b><p>重鑄符文、傳送費、公會建設、外觀染色；拍賣行收 5% 手續費。</p></div>
+<div class="card"><b>防工作室刷金</b><p>玩家交易只開放素材，裝備綁定；監控人均每日浮晶淨流入同拍賣行物價指數，超出範圍就調掉落率。</p></div>
+</div>
+<h3>營收來源</h3>
+<ul>
+<li><b>買斷本體</b>：完整主線、全部技能，冇任何戰鬥內容鎖喺付費後面。</li>
+<li><b>外觀商店</b>：法袍、技能特效換色（例如藍色火焰）、飛行軌跡、大招運鏡款式。特效係我嘅強項，所以「賣特效外觀」係最自然嘅收入來源。</li>
+<li><b>季度通行證</b>（約 US$9.99）：免費線＋付費線，全部係外觀；約 60 小時可完成，唔迫玩家每日上線。</li>
+<li><b>年度資料片</b>：例如新元素「暗」。</li>
+</ul>
+<div class="stats" style="grid-template-columns:repeat(3,1fr)">
+<div class="stat"><b>15 萬套</b><span>首年銷量（保守假設）</span></div>
+<div class="stat"><b>≈ US$375 萬</b><span>本體收入</span></div>
+<div class="stat"><b>≈ 30%</b><span>外觀＋通行證佔總收入</span></div>
+</div>
+<h3>收入組成（首年估算）</h3>
+<div class="bar"><div style="width:70%;background:#3a2670">買斷本體 70%</div><div style="width:18%;background:#c4621c">外觀 18%</div><div style="width:12%;background:#f3a43b">通行證 12%</div></div>
+<div class="legend">外觀同通行證合共約 30%：全部係裝飾，唔影響戰鬥數值；年度資料片收入另計。</div>
+<p class="note">＊營收、預算、時程為示範用估算，用嚟展示思考框架，未經市場調查。原則：公平係口碑，口碑係獨立遊戲最平嘅宣傳。</p>
+<div class="foot"><span>浮嶼契印 · 商業化企劃</span><span>5</span></div>
+</section>
+
+<section class="page">
+<div class="sec">05 · SOCIAL</div>
+<h2>交友同社交：同朋友一齊打巨像</h2>
+<img class="hero" src="img/coop.jpg" alt="" style="height:138mm;object-fit:cover">
+<div class="grid2">
+<div class="card"><b>2–4 人組隊打 Boss</b><p>Boss 招式按人數調整，例如多目標熔岩球、分攤傷害。</p></div>
+<div class="card"><b>元素組合技</b><p>風＋火＝火龍捲、冰＋雷＝導電冰牢，鼓勵唔同元素組隊。</p></div>
+<div class="card"><b>公會「浮帆」</b><p>公會島一齊建設（消耗浮晶），週常公會 Boss 同排行榜。</p></div>
+<div class="card"><b>非同步協力</b><p>留低「法師殘影」幫其他玩家打 Boss，照顧唔鍾意即時組隊嘅玩家。</p></div>
+<div class="card"><b>PvP（後期）</b><p>1v1、3v3 元素對決，獨立平衡，唔影響 PvE 數值。</p></div>
+<div class="card"><b>一鍵分享</b><p>錄低大招運鏡片段分享到社交平台；華麗畫面本身就係廣告。</p></div>
+</div>
+<div class="foot"><span>浮嶼契印 · 商業化企劃</span><span>6</span></div>
+</section>
+
+<section class="page">
+<div class="sec">06 · PRODUCTION</div>
+<h2>技術營運、團隊同時程</h2>
+<div class="grid2">
+<div class="card"><b>引擎路線</b><p>three.js 網頁版做試玩同獲客；正式版用 Electron／Tauri 上 Steam，或核心邏輯移植 Unity／Unreal。Demo 已做 shader 預熱、效能分級、自動畫質。</p></div>
+<div class="card"><b>伺服器與數據</b><p>合作模式用權威伺服器防作弊、配對服務、雲端存檔；埋點睇 D1／D7／D30 留存、技能使用率、Boss 死亡熱圖。</p></div>
+</div>
+<h3>時程</h3>
+<table>
+<tr><th>階段</th><th style="width:15%">時間</th><th style="width:13%">人手</th><th>產出</th></tr>
+<tr><td><b>垂直切片（而家 Demo）</b></td><td>已完成</td><td>1</td><td>核心戰鬥＋1 Boss＋大招演出</td></tr>
+<tr><td>前期製作</td><td>3 個月</td><td>6</td><td>3 座島、2 Boss、合作原型、經濟模型</td></tr>
+<tr><td>正式製作</td><td>12 個月</td><td>15–20</td><td>全主線、6 Boss、社交、商店</td></tr>
+<tr><td>Steam 搶先體驗</td><td>第 16 個月</td><td>同上</td><td>收集回饋、測試經濟</td></tr>
+<tr><td>正式上線＋季度營運</td><td>第 20 個月起</td><td>12</td><td>每季新島＋新 Boss</td></tr>
+</table>
+<p style="margin-top:2mm"><b>核心團隊</b>：製作人、技術美術（我）、2 程式、2 美術、1 動畫、1 關卡、1 企劃（數值／經濟）、1 音效、QA 外判、社群經理。<b>預算</b>約 US$150–250 萬，EA 收入回補正式製作。</p>
+<h3>風險與對策</h3>
+<table>
+<tr><th style="width:32%">風險</th><th>對策</th></tr>
+<tr><td>特效多，低階電腦跑唔郁</td><td>已做自動畫質分級、shader 預熱；目標 GTX 1060 跑 60 fps</td></tr>
+<tr><td>內容消耗太快</td><td>多階段 Boss、深淵難度、季度新島、合作重玩價值</td></tr>
+<tr><td>經濟崩壞</td><td>雙貨幣分離、只開放素材交易、監控物價</td></tr>
+<tr><td>被指 pay-to-win</td><td>公開承諾唔賣數值，商店全部係外觀</td></tr>
+<tr><td>一人 Demo 擴展到團隊</td><td>已有文件化流程：評審紀錄、驗收數字、自動化測試指令</td></tr>
+</table>
+<div class="foot"><span>浮嶼契印 · 商業化企劃</span><span>7</span></div>
+</section>
+
+<section class="page">
+<div class="sec">07 · PITCH</div>
+<h2>見工 3 分鐘講法</h2>
+<div class="talk">
+<div class="card"><b>30 秒 · 睇 Demo</b><p>「呢個係核心戰鬥垂直切片：五元素技能、斬開 Boss 攻擊、大招運鏡。全部特效預熱 shader，第一次放都唔會卡。」</p></div>
+<div class="card"><b>60 秒 · 點樣變成產品</b><p>「世界觀係浮空島同守護巨像，Demo 嘅石巨像就係第一章 Boss。每一季開一座新島加一隻新巨像，令玩家長期返嚟。」</p></div>
+<div class="card"><b>60 秒 · 賺錢同公平</b><p>「買斷制加外觀商店。我嘅強項係特效，所以賣技能換色、大招運鏡款式最自然，而且絕對唔賣數值。」</p></div>
+<div class="card"><b>30 秒 · 團隊同數據</b><p>「我用數字驗收每個改動：命中傷害、新增 shader 數、幀率；仲用模擬面試官評審迭代咗 6 輪，分數由 5/4/4/6 升到 7/7/7/7。呢套方法可以直接用喺團隊。」</p></div>
+</div>
+<img class="hero" src="img/cover.jpg" alt="" style="height:90mm;object-fit:cover;object-position:50% 30%;margin-top:4mm">
+<p class="note">插圖：封面、世界觀、組隊三張由 Google Gemini 圖像生成（Antigravity 內置生圖工具）製作，設計全部原創；Demo 截圖為實機畫面。</p>
+<div class="foot"><span>浮嶼契印 · 商業化企劃</span><span>8</span></div>
+</section>
+</body></html>
