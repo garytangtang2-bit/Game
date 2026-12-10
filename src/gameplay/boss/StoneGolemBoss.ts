@@ -480,10 +480,11 @@ export class StoneGolemBoss implements BossEvents {
     if (isWeakPoint) this.materials.uniforms.uWeakPointFlash.value = 1;
     const heavy = finalDamage >= 150 || isWeakPoint;
     const crushing = finalDamage >= 600;
-    this.effects.spawnPebbles(hitPos, crushing ? 16 : heavy ? 9 : 4, crushing ? 7.0 : heavy ? 5.5 : 3.6, heavy ? 1.1 : 0.75);
+    // R5-8（第 5 次評審：Boss 受擊冇肉眼反應）：石屑數量同大細加倍、大石塊 2 → 5／8，截圖都睇到噴石
+    this.effects.spawnPebbles(hitPos, crushing ? 30 : heavy ? 18 : 8, crushing ? 8.5 : heavy ? 6.5 : 4.2, heavy ? 1.6 : 1.1);
     if (heavy) {
       this.effects.spawnDustRing(hitPos, 5, 0.4, 2.4, 0.8);
-      this.debris.spawnBurst(hitPos, 2, 5.0, 0.5, 0.9);
+      this.debris.spawnBurst(hitPos, crushing ? 8 : 5, crushing ? 7.5 : 6.0, 0.7, crushing ? 1.5 : 1.2);
     }
     // 受擊石頭碎裂（弱點核心加符文共鳴鐘聲）
     gameAudio.play('bossHit', hitPos, Math.min(1, finalDamage / 300), isWeakPoint ? 1 : 0);
