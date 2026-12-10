@@ -148,6 +148,8 @@ export interface CastVfxUpdateParams {
   readonly runeScaleBoost?: number;
   /** 粒子釋放爆發混合（0 = 蓄力內吸，1 = 出招外迸） */
   readonly releaseBurst: number;
+  /** R8-2 出手閃光 0..1（1 = 啱啱出手）：掌心核心放大到直徑 ≥ 0.5 m 再 0.15 s 縮返 */
+  readonly releaseFlash?: number;
   /** 腳底懸浮／大招魔法陣強度（0..1） */
   readonly hoverLevel: number;
   readonly hoverY: number;
@@ -269,9 +271,13 @@ export class CastVfxRig {
     this.mesh.visible = anyVisible;
     if (!anyVisible) return;
 
-    // 0,1) 雙手掌心輝光核心
-    this.setSlot(0, p.leftHandLocal, this.quatId, 0, Math.min(1.5, p.leftGlow), 0.16 + Math.min(0.26, p.leftGlow * 0.13));
-    this.setSlot(1, p.rightHandLocal, this.quatId, 0, Math.min(1.5, p.rightGlow), 0.16 + Math.min(0.26, p.rightGlow * 0.13));
+    // 0,1) 雙手掌心輝光核心（出手閃光：發緊光嗰隻手額外放大 0.42 m、全亮，ease-out 縮返）
+    const flash = Math.max(0, Math.min(1, p.releaseFlash ?? 0));
+    const flashK = flash * flash * (3 - 2 * flash);
+    const flashL = flashK * (p.leftGlow > 0.5 ? 1 : 0.35);
+    const flashR = flashK * (p.rightGlow > 0.5 ? 1 : 0.35);
+    this.setSlot(0, p.leftHandLocal, this.quatId, 0, Math.min(1.5, Math.max(p.leftGlow, flashL * 1.5)), 0.16 + Math.min(0.26, p.leftGlow * 0.13) + flashL * 0.42);
+    this.setSlot(1, p.rightHandLocal, this.quatId, 0, Math.min(1.5, Math.max(p.rightGlow, flashR * 1.5)), 0.16 + Math.min(0.26, p.rightGlow * 0.13) + flashR * 0.42);
 
     // 2,3) 施法掌心旋轉符文環（僅施法／蓄力或高魔光時展開）
     const runeL = Math.max(p.runeLevel, Math.max(0, p.leftGlow - 0.65) * 0.85);

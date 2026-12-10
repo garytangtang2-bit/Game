@@ -86,6 +86,9 @@ export class MageAvatar {
   private dead = false;
   private hitToggle = false;
   private handBoostL = 0;
+  /** R8-2 出手閃光剩餘秒數（入 release 階段嗰格設 0.15 s）同上一格施法階段 */
+  private releaseFlashT = 0;
+  private lastCastStage = 'idle';
   private handBoostR = 0;
   private arcHoldTimer = 0;
   private forcedArcLevel = 0;
@@ -481,6 +484,11 @@ export class MageAvatar {
 
     // 4) 依施法分階段（meteor-strike.js getStageInfo 風格）驅動手光、掌心符文環、蓄力粒子與布料氣浪
     const castInfo = this.anim?.getCastStageInfo();
+    // R8-2：施法由蓄力轉入出手嗰格，掌心爆一下 0.15 s 大閃光
+    const castStage = castInfo?.stage ?? 'idle';
+    if (castStage === 'release' && this.lastCastStage !== 'release') this.releaseFlashT = 0.15;
+    this.lastCastStage = castStage;
+    this.releaseFlashT = Math.max(0, this.releaseFlashT - dt);
     const glowTarget = this.dead ? 0
       : this.ultRaising ? 2.1
       : castInfo && castInfo.stage !== 'idle' ? 0.85 + castInfo.runeLevel * 0.85
@@ -532,6 +540,7 @@ export class MageAvatar {
       runeLevel,
       runeScaleBoost: this.ultRaising || activeCast === 'ultimate' ? 1 : 0,
       releaseBurst: castInfo?.releaseBurst ?? 0,
+      releaseFlash: this.dead ? 0 : this.releaseFlashT / 0.15,
       hoverLevel: this.dead ? 0 : this.hoverSmooth,
       hoverY: Math.max(0.05, this.modelHolder.position.y + 0.05),
     });
