@@ -7,6 +7,10 @@ import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 import type { BossMaterialSet } from './BossMaterials';
 import { buildAngularRockGeo } from './BossRockBuilder';
 
+/** 鏡頭近距離縮細範圍（米）：巨石半徑約 1.9 m，鏡頭喺主角後 5–6 m */
+const NEAR_FAR = 5.5;
+const NEAR_IN = 1.8;
+
 const MAX_DEBRIS = 44;
 const HIDE_Y = -999;
 
@@ -35,6 +39,12 @@ export class BossDebrisPool {
 
   private readonly tmpMat = new Matrix4();
   private readonly tmpPos = new Vector3();
+  /**
+   * 第 9 次評審（Boss 擲石第 2 格：大石同碎石貼住鏡頭遮晒畫面，睇唔到 Boss 做緊乜）：
+   * 由 Game 指向鏡頭位置；碎石／巨石離鏡頭 < NEAR_FAR m 開始縮細，< NEAR_IN m 縮到冇，
+   * 唔會再有一嚿石成個鏡頭咁大（離遠嘅碎石完全唔受影響）
+   */
+  cameraPos: Readonly<Vector3> | null = null;
   private readonly tmpQuat = new Quaternion();
   private readonly tmpScale = new Vector3();
 
@@ -141,11 +151,20 @@ export class BossDebrisPool {
     if (visible && pos) {
       this.thrownRock.position.copy(pos);
       this.thrownRock.rotation.set(spinAngle * 1.1, spinAngle * 0.8, spinAngle * 0.6);
-      this.thrownRock.scale.setScalar(scale);
+      this.thrownRock.scale.setScalar(scale * this.nearCameraScale(pos));
       // 光邊脈動：每次更新推進相位，0.4–0.7 之間呼吸
       this.rockGlowPhase += 0.25;
       this.rockGlowMat.opacity = 0.8 + 0.2 * Math.sin(this.rockGlowPhase);
     }
+  }
+
+  /** 離鏡頭近嘅石頭縮放係數：≥ NEAR_FAR m 為 1，≤ NEAR_IN m 為 0，中間 smoothstep */
+  private nearCameraScale(p: Vector3): number {
+    if (!this.cameraPos) return 1;
+    const d = p.distanceTo(this.cameraPos);
+    if (d >= NEAR_FAR) return 1;
+    const k = Math.max(0, (d - NEAR_IN) / (NEAR_FAR - NEAR_IN));
+    return k * k * (3 - 2 * k);
   }
 
   /** 在指定世界座標爆出多塊動態岩石碎片（斷臂、死亡或巨岩砸地時呼叫） */
@@ -204,7 +223,7 @@ export class BossDebrisPool {
       const r = s.body.rotation();
       this.tmpPos.set(t.x, t.y, t.z);
       this.tmpQuat.set(r.x, r.y, r.z, r.w);
-      this.tmpScale.setScalar(s.baseScale * fade);
+      this.tmpScale.setScalar(s.baseScale * fade * this.nearCameraScale(this.tmpPos));
       this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
       this.instMesh.setMatrixAt(i, this.tmpMat);
     }

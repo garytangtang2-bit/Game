@@ -341,6 +341,8 @@ export class Game {
       this.bossStartPos, this.level.playerStart,
     );
     this.scene.add(this.opponent.root, this.opponent.worldDebrisGroup);
+    // 擲石／碎石貼近鏡頭時縮細，唔遮畫面（第 9 次評審）
+    this.opponent.debris.cameraPos = this.camera.camera.position;
     this.opponent.onStomp = (footPos) => {
       const dist = footPos.distanceTo(this.player.position);
       if (dist < 34) {
