@@ -59,7 +59,7 @@ void main() {
   gl_FragColor = vec4(uColor * a, a);
 }`;
 
-function makeBeamMat(color: string, sharp: number, flow: number): ShaderMaterial {
+export function makeBeamMat(color: string, sharp: number, flow: number): ShaderMaterial {
   return new ShaderMaterial({
     uniforms: {
       uColor: { value: new Color(color) },

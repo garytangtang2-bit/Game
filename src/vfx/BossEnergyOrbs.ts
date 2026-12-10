@@ -1,0 +1,172 @@
+import { Group, Mesh, SphereGeometry, Vector3, type ShaderMaterial } from 'three';
+import { deflectables, type Deflectable } from '../gameplay/combat/Deflectables';
+import { makeBeamMat } from './SimpleBossBeam';
+
+/**
+ * G14（Gary 2026-12-10：Boss 將光束改能量球應該好切啲，令佢飛慢啲，用戶容易啲切）：
+ * Boss 胸口射出嘅熔岩能量球。
+ * - 飛行：每秒 8 m，輕微追蹤（每秒最多轉 0.9 rad），最長 7 s
+ * - 外觀：白熱芯＋橙紅流動熔岩殼＋外層光暈＋6 粒拖尾，半徑 1.4 m（睇到幾大就打到幾大，大啲易切）
+ * - 可被破壞：飛行期間登記入 deflectables，閃避斬、技能（G11）、右鍵能量刃（G12）都可以切開
+ * - 材質沿用 SimpleBossBeam 嘅同一個 shader（唔會多編 program）；閒置時縮到 0.0001 照樣參與預熱
+ */
+const POOL = 3;
+const TRAIL = 6;
+const SPEED = 8;
+const TURN_RATE = 0.9;
+const MAX_LIFE = 7;
+export const ORB_RADIUS = 1.4;
+
+export interface OrbCallbacks {
+  /** 打中玩家：位置 */
+  onHitPlayer(pos: Vector3): void;
+  /** 撞地／超時爆開：位置 */
+  onExpire(pos: Vector3): void;
+  /** 被玩家切開：位置 */
+  onCut(pos: Vector3): void;
+}
+
+class Orb implements Deflectable {
+  readonly group = new Group();
+  readonly position = new Vector3();
+  readonly vel = new Vector3();
+  active = false;
+  age = 0;
+  cutRequested = false;
+  readonly trail: Mesh[] = [];
+  readonly history: Vector3[] = [];
+  constructor(
+    readonly core: Mesh,
+    readonly shell: Mesh,
+    readonly halo: Mesh,
+  ) {
+    this.group.add(core, shell, halo);
+  }
+  deflect(): void {
+    this.cutRequested = true;
+  }
+}
+
+export class BossEnergyOrbs {
+  readonly group = new Group();
+  private readonly orbs: Orb[] = [];
+  private readonly coreMat: ShaderMaterial;
+  private readonly shellMat: ShaderMaterial;
+  private readonly haloMat: ShaderMaterial;
+  private readonly trailMat: ShaderMaterial;
+  private readonly tmpDesired = new Vector3();
+  private readonly tmpNow = new Vector3();
+  private time = 0;
+
+  constructor() {
+    this.group.name = 'bossEnergyOrbs';
+    const geo = new SphereGeometry(1, 22, 16);
+    this.coreMat = makeBeamMat('#fff3d0', 1.6, 0.0);
+    this.shellMat = makeBeamMat('#ff3a0c', 0.55, 0.9);
+    this.haloMat = makeBeamMat('#ff7a1a', 2.8, 0.0);
+    this.trailMat = makeBeamMat('#ff5a14', 1.2, 0.0);
+    this.coreMat.uniforms.uOpacity!.value = 1.0;
+    this.shellMat.uniforms.uOpacity!.value = 1.0;
+    this.haloMat.uniforms.uOpacity!.value = 0.55;
+    this.trailMat.uniforms.uOpacity!.value = 0.5;
+    for (let i = 0; i < POOL; i++) {
+      const orb = new Orb(new Mesh(geo, this.coreMat), new Mesh(geo, this.shellMat), new Mesh(geo, this.haloMat));
+      orb.core.scale.setScalar(ORB_RADIUS * 0.55);
+      orb.shell.scale.setScalar(ORB_RADIUS);
+      orb.halo.scale.setScalar(ORB_RADIUS * 1.7);
+      for (let k = 0; k < TRAIL; k++) {
+        const t = new Mesh(geo, this.trailMat);
+        orb.trail.push(t);
+        orb.history.push(new Vector3());
+        this.group.add(t);
+      }
+      this.orbs.push(orb);
+      this.group.add(orb.group);
+      this.hide(orb);
+    }
+  }
+
+  /** 由 from 射向 target（世界座標）；回傳 false＝池滿 */
+  launch(from: Vector3, target: Vector3): boolean {
+    const orb = this.orbs.find((o) => !o.active);
+    if (!orb) return false;
+    orb.active = true;
+    orb.age = 0;
+    orb.cutRequested = false;
+    orb.position.copy(from);
+    orb.vel.subVectors(target, from).normalize().multiplyScalar(SPEED);
+    for (const h of orb.history) h.copy(from);
+    orb.group.position.copy(from);
+    orb.group.scale.setScalar(1);
+    deflectables.add(orb);
+    return true;
+  }
+
+  /** 每幀推進：追蹤玩家胸口、拖尾、碰撞（groundAt 回傳地面高度） */
+  update(dt: number, playerChest: Vector3, playerAlive: boolean, groundAt: (x: number, z: number) => number, cb: OrbCallbacks): void {
+    this.time += dt;
+    for (const m of [this.coreMat, this.shellMat]) m.uniforms.uTime!.value = this.time;
+    for (const orb of this.orbs) {
+      if (!orb.active) continue;
+      orb.age += dt;
+      if (orb.cutRequested) {
+        cb.onCut(this.tmpNow.copy(orb.position));
+        this.retire(orb);
+        continue;
+      }
+      // 輕微追蹤：速度方向每秒最多轉 TURN_RATE 弧度，玩家側跑／飛行可以避開
+      if (playerAlive) {
+        this.tmpDesired.subVectors(playerChest, orb.position).normalize();
+        this.tmpNow.copy(orb.vel).normalize();
+        const ang = this.tmpNow.angleTo(this.tmpDesired);
+        if (ang > 1e-4) {
+          const k = Math.min(1, (TURN_RATE * dt) / ang);
+          this.tmpNow.lerp(this.tmpDesired, k).normalize();
+          orb.vel.copy(this.tmpNow).multiplyScalar(SPEED);
+        }
+      }
+      orb.position.addScaledVector(orb.vel, dt);
+      orb.group.position.copy(orb.position);
+      // 熔岩殼脈動
+      const pulse = 1 + 0.08 * Math.sin(orb.age * 18);
+      orb.shell.scale.setScalar(ORB_RADIUS * pulse);
+      orb.halo.scale.setScalar(ORB_RADIUS * (1.6 + 0.15 * Math.sin(orb.age * 9)));
+      // 拖尾：每 0.05 s 推一格歷史位置，越後越細
+      if (Math.floor(orb.age / 0.05) !== Math.floor((orb.age - dt) / 0.05)) {
+        for (let k = TRAIL - 1; k > 0; k--) orb.history[k]!.copy(orb.history[k - 1]!);
+        orb.history[0]!.copy(orb.position);
+      }
+      for (let k = 0; k < TRAIL; k++) {
+        const t = orb.trail[k]!;
+        t.position.copy(orb.history[k]!);
+        t.scale.setScalar(ORB_RADIUS * (0.85 - k * 0.12));
+      }
+      if (playerAlive && orb.position.distanceTo(playerChest) < ORB_RADIUS + 0.55) {
+        cb.onHitPlayer(this.tmpNow.copy(orb.position));
+        this.retire(orb);
+        continue;
+      }
+      if (orb.position.y < groundAt(orb.position.x, orb.position.z) + 0.3 || orb.age > MAX_LIFE) {
+        cb.onExpire(this.tmpNow.copy(orb.position));
+        this.retire(orb);
+      }
+    }
+  }
+
+  /** 全部收起（重開、Boss 死亡） */
+  clear(): void {
+    for (const orb of this.orbs) if (orb.active) this.retire(orb);
+  }
+
+  private retire(orb: Orb): void {
+    orb.active = false;
+    deflectables.remove(orb);
+    this.hide(orb);
+  }
+
+  /** 閒置唔用 visible=false：縮到 0.0001，開場預熱照樣編譯 shader */
+  private hide(orb: Orb): void {
+    orb.group.scale.setScalar(0.0001);
+    for (const t of orb.trail) t.scale.setScalar(0.0001);
+  }
+}

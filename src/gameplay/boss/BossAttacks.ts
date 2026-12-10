@@ -36,15 +36,12 @@ export class BossAttacks {
   private speedMul = 1;
   private impactFired = false;
   private beamStarted = false;
-  private beamTickTimer = 0;
-  private beamExplodeTimer = 0;
   private telegraphHandle: VfxHandle | null = null;
   /** 飛岩已經擲出（I3：唔再生成粉紅暗黑重力球，只用真石頭＋落地衝擊波） */
   private rockReleased = false;
   /** 前搖音效與光束循環音效 token（0 = 冇；招式中斷時收聲） */
   private windupSfx = 0;
   private beamSfx = 0;
-  private readonly tmpBeamMid = new Vector3();
 
   /** 當前預警進度（0..1，供 UiState.bossTelegraphProgress 與著色器蓄力強度讀取） */
   telegraphProgress = 0;
@@ -64,6 +61,7 @@ export class BossAttacks {
     deflect: () => this.shatterRockMidAir(),
   };
   private readonly tmpKb = new Vector3();
+  private readonly tmpChest = new Vector3();
   private readonly tmpSweepMid = new Vector3();
 
   constructor(
@@ -82,8 +80,6 @@ export class BossAttacks {
     this.speedMul = ctx.speedMul;
     this.impactFired = false;
     this.beamStarted = false;
-    this.beamTickTimer = 0;
-    this.beamExplodeTimer = 0;
     this.telegraphProgress = 0;
     this.fistChargeBoost = 0;
     this.coreChargeBoost = 0;
@@ -112,13 +108,7 @@ export class BossAttacks {
     } else if (kind === 'beam') {
       this.beamAim.copy(ctx.playerPos);
       this.beamAim.y = Math.max(sampleIslandHeight(ctx.playerPos.x, ctx.playerPos.z) + 0.25, ctx.playerPos.y);
-      const dir = this.beamAim.clone().sub(ctx.bossPos).setY(0);
-      if (dir.lengthSq() < 0.01) dir.copy(this.lockedForward);
-      else dir.normalize();
-      const len = Math.min(BOSS_CONST.beamMaxRange, Math.max(18, ctx.bossPos.distanceTo(this.beamAim) + 8));
-      const rectCenter = ctx.bossPos.clone().addScaledVector(dir, len * 0.5);
-      rectCenter.y = sampleIslandHeight(rectCenter.x, rectCenter.z) + 0.08;
-      this.telegraphHandle = this.bossVfx.telegraphRectangle(rectCenter, dir, len, BOSS_CONST.beamWidth, 'forward');
+      // G14：光束改能量球 → 唔再畫地面長方形預警（瞄準線＋胸口聚能球已經話畀玩家知會射去邊）
 
       // dark-annihilation-beam 蓄力段自動對齊 1.5 s（除以 speedMul）
       this.rig.root.updateMatrixWorld(true);
@@ -126,7 +116,7 @@ export class BossAttacks {
       // I3：改用自製簡單光束（實心光柱＋落點光環），寬度＝傷害判定寬度
       this.bossVfx.beam.start(
         this.tmpCore, this.beamAim,
-        BOSS_CONST.beamWindup / this.speedMul, BOSS_CONST.beamSustain / this.speedMul,
+        BOSS_CONST.beamWindup / this.speedMul, 0,
         BOSS_CONST.beamWidth * 0.72,
       );
       this.windupSfx = gameAudio.startLoop('bossBeamCharge', this.tmpCore, 1, BOSS_CONST.beamWindup / this.speedMul);
@@ -137,6 +127,30 @@ export class BossAttacks {
   update(dt: number, ctx: BossAttackRuntimeContext): void {
     // 簡化光束自己有收招淡出，攻擊結束後都要繼續推進
     this.bossVfx.beam.update(dt);
+    // G14：能量球擲出後獨立飛行，招式完咗都要繼續推進
+    this.tmpChest.copy(ctx.playerPos).setY(ctx.playerPos.y + 1.2);
+    this.bossVfx.orbs.update(dt, this.tmpChest, ctx.playerAlive, sampleIslandHeight, {
+      onHitPlayer: (pos) => {
+        this.tmpKb.subVectors(ctx.playerPos, ctx.bossPos).setY(0).normalize().multiplyScalar(6.5).setY(3.2);
+        ctx.onDamage({
+          targetId: 'player', attackerId: 'opponent',
+          amount: BOSS_CONST.orbDamage, kind: 'ultimate',
+          hitPos: pos.clone(), knockback: this.tmpKb.clone(), slowSec: 0,
+        });
+        this.bossVfx.impactBurst(pos, 2.6);
+        gameAudio.play('bossThrowImpact', pos, 0.8);
+      },
+      onExpire: (pos) => {
+        this.bossVfx.impactBurst(pos, 2.4);
+        this.destruction.explode(pos, 3.0, 9, 0.35);
+        gameAudio.play('bossThrowImpact', pos, 0.6);
+      },
+      onCut: (pos) => {
+        // 被切開：細爆散、冇傷害
+        this.bossVfx.impactBurst(pos, 1.8);
+        gameAudio.play('bossThrowImpact', pos, 0.5);
+      },
+    });
     if (!this.kind) {
       this.telegraphProgress = 0;
       this.fistChargeBoost = Math.max(0, this.fistChargeBoost - dt * 3);
@@ -292,7 +306,6 @@ export class BossAttacks {
 
   private updateBeam(dt: number, ctx: BossAttackRuntimeContext): void {
     const windup = BOSS_CONST.beamWindup / this.speedMul;
-    const sustainEnd = windup + BOSS_CONST.beamSustain / this.speedMul;
 
     this.rig.root.updateMatrixWorld(true);
     this.rig.getCoreWorldPos(this.tmpCore);
@@ -312,52 +325,18 @@ export class BossAttacks {
     }
 
     if (!this.beamStarted) {
+      // G14：蓄力完 → 胸口射出一粒慢速熔岩能量球（每秒 8 m、輕微追蹤），可以俾玩家切開
       this.beamStarted = true;
       this.telegraphProgress = 0;
       this.telegraphHandle = null;
-      ctx.onImpact('beam', this.beamAim, 3.0);
-      this.tmpBeamMid.lerpVectors(this.tmpCore, this.beamAim, 0.5);
-      this.beamSfx = gameAudio.startLoop('bossBeamLoop', this.tmpBeamMid);
+      this.bossVfx.beam.stop();
+      this.tmpChest.copy(ctx.playerPos).setY(ctx.playerPos.y + 1.2);
+      this.bossVfx.orbs.launch(this.tmpCore, this.tmpChest);
+      this.bossVfx.impactBurst(this.tmpCore, 1.6);
+      ctx.onImpact('beam', this.tmpCore, 1.5);
+      gameAudio.play('bossThrowImpact', this.tmpCore, 0.45);
     }
-
-    if (this.elapsed <= sustainEnd) {
-      this.coreChargeBoost = 1.0;
-      // 慢慢追蹤玩家 2 秒，讓玩家可透過側跑或飛行脫離
-      const step = Math.min(1, (BOSS_CONST.beamTrackSpeed * dt) / Math.max(0.25, this.beamAim.distanceTo(ctx.playerPos)));
-      this.beamAim.lerp(ctx.playerPos, step);
-      this.bossVfx.beam.setAim(this.beamAim);
-      // 光束轟鳴聲源放喺核心同落點中間，跟住光束追蹤
-      this.tmpBeamMid.lerpVectors(this.tmpCore, this.beamAim, 0.5);
-      gameAudio.moveLoop(this.beamSfx, this.tmpBeamMid);
-
-      // 掃過嘅建築會持續碎裂
-      this.beamExplodeTimer -= dt;
-      if (this.beamExplodeTimer <= 0) {
-        this.beamExplodeTimer = 0.18;
-        this.destruction.explode(this.beamAim, 3.4, 10.5, 0.35);
-      }
-
-      // 每 0.25 s 判定光束線段對玩家傷害
-      this.beamTickTimer -= dt;
-      if (this.beamTickTimer <= 0 && ctx.playerAlive) {
-        this.beamTickTimer = BOSS_CONST.beamTickInterval;
-        const dSeg = pointToSegmentDist(ctx.playerPos, this.tmpCore, this.beamAim);
-        if (dSeg <= BOSS_CONST.beamWidth * 0.72) {
-          this.tmpKb.subVectors(ctx.playerPos, this.tmpCore).setY(0).normalize().multiplyScalar(6.5).setY(3.2);
-          ctx.onDamage({
-            targetId: 'player', attackerId: 'opponent',
-            amount: BOSS_CONST.beamTickDamage, kind: 'ultimate',
-            hitPos: ctx.playerPos.clone(), knockback: this.tmpKb.clone(), slowSec: 0,
-          });
-        }
-      }
-    } else {
-      this.coreChargeBoost = Math.max(0, this.coreChargeBoost - dt * 3.0);
-      if (this.beamSfx !== 0) {
-        gameAudio.stopLoop(this.beamSfx, 0.45);
-        this.beamSfx = 0;
-      }
-    }
+    this.coreChargeBoost = Math.max(0, this.coreChargeBoost - dt * 3.0);
   }
 
   /** 結束或強制中斷目前招式（死亡、狂暴或重開用） */
@@ -400,13 +379,4 @@ export class BossAttacks {
     this.bossVfx.impactBurst(this.tmpRockPos, 4.0);
     gameAudio.play('bossThrowImpact', this.tmpRockPos, 0.7);
   }
-}
-
-/** 計算點 P 到線段 AB 的最短三維距離（供核心光束傷害判定） */
-function pointToSegmentDist(p: Vector3, a: Vector3, b: Vector3): number {
-  const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
-  const apx = p.x - a.x, apy = p.y - a.y, apz = p.z - a.z;
-  const lenSq = abx * abx + aby * aby + abz * abz;
-  const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, (apx * abx + apy * aby + apz * abz) / lenSq)) : 0;
-  return Math.hypot(p.x - (a.x + abx * t), p.y - (a.y + aby * t), p.z - (a.z + abz * t));
 }

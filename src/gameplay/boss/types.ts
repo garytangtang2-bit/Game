@@ -156,7 +156,10 @@ export const BOSS_CONST = {
   throwDamage: 360,
   beamWindup: 1.5,
   beamSustain: 2.0,
-  beamDuration: 3.95,
+  // G14：光束改能量球，蓄力 1.5 s 射出後 Boss 收招（球自己飛），招式總長 3.95 → 2.3 s
+  beamDuration: 2.3,
+  /** G14 熔岩能量球打中玩家傷害 */
+  orbDamage: 140,
   beamTickInterval: 0.25,
   beamTickDamage: 110,
   beamWidth: 2.4,

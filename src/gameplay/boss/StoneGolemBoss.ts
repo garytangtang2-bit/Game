@@ -143,6 +143,8 @@ export class StoneGolemBoss implements BossEvents {
   /** 重置 Boss 狀態；playRise=true 時於原地播放 2.6 秒破土組裝登場演出 */
   reset(startPos: Vector3, facePos: Vector3, playRise = true): void {
     this.attacks.cancel();
+    // G14：重開時收起仲喺半空嘅熔岩能量球
+    this.bossVfx.orbs.clear();
     this.debris.reset();
     this.effects.reset();
     this.hp = this.maxHp;

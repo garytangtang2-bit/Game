@@ -2,6 +2,7 @@ import { Vector3, type Camera, type Scene, type WebGLRenderer } from 'three';
 import type { VfxHandle, VfxId } from './types';
 import type { PrewarmBatch, VfxManager } from './VfxManager';
 import { SimpleBossBeam } from './SimpleBossBeam';
+import { BossEnergyOrbs } from './BossEnergyOrbs';
 
 /** 全部 Boss 專用特效 ID（預警＋攻擊＋狂暴＋登場＋死亡） */
 export const BOSS_VFX_IDS: readonly VfxId[] = [
@@ -77,9 +78,11 @@ function flatDir(direction: Vector3): Vector3 {
 export class BossVfx {
   /** 自製簡單核心光束（I3，取代 dark-annihilation-beam） */
   readonly beam = new SimpleBossBeam();
+  /** G14：胸口射出嘅慢速熔岩能量球（取代光束發射段，蓄力瞄準線保留） */
+  readonly orbs = new BossEnergyOrbs();
 
   constructor(private readonly vfx: VfxManager) {
-    this.vfx.group.add(this.beam.group);
+    this.vfx.group.add(this.beam.group, this.orbs.group);
   }
 
   /**
