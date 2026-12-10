@@ -8,6 +8,8 @@ interface SavedEmissive {
 
 const WHITE = new Color('#ffffff');
 const FROST = new Color('#62d4ff');
+/** R6-2：無敵閃爍用嘅冷白色微光（唔再隱藏模型） */
+const BLINK = new Color('#bfe6ff');
 
 /**
  * 角色受擊閃白（0.1 秒）與凍結冰藍著色控制（零額外 draw call）。
@@ -42,6 +44,12 @@ export class HitFlashController {
     this.apply();
   }
 
+  /** R6-2：無敵閃爍強度 0–1（0＝關）；模型保持可見，只係一格格冷白微光 */
+  setBlink(level: number): void {
+    this.blinkLevel = Math.max(0, Math.min(1, level));
+  }
+  private blinkLevel = 0;
+
   /** 設定冰凍減速剩餘秒數（閃白結束後顯示淡淡冰藍） */
   setSlowRemaining(sec: number): void {
     this.slowTimer = Math.max(0, sec);
@@ -61,6 +69,7 @@ export class HitFlashController {
   reset(): void {
     this.flashTimer = 0;
     this.slowTimer = 0;
+    this.blinkLevel = 0;
     this.apply();
   }
 
@@ -69,6 +78,9 @@ export class HitFlashController {
       if (this.flashTimer > 0) {
         e.mat.emissive.copy(WHITE);
         e.mat.emissiveIntensity = 1.65;
+      } else if (this.blinkLevel > 0) {
+        e.mat.emissive.copy(BLINK);
+        e.mat.emissiveIntensity = 0.42 * this.blinkLevel;
       } else if (this.slowTimer > 0) {
         e.mat.emissive.copy(FROST);
         e.mat.emissiveIntensity = 0.55;

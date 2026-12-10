@@ -239,6 +239,15 @@ export class WindCycloneSkill implements SkillEffect {
         hitsLeft: COMBAT_CONST.windHitCount - 1,
         timer: COMBAT_CONST.windHitInterval,
       });
+      // R6-1（第 6 次評審：風系命中 Boss 成隻變青色半透明、風刃睇唔到）：旋風原本會穿過 Boss、
+      // 半透明青綠漩渦包住成隻石像 → 撞到目標一刻旋風就「爆開」收結（下一幀 update 停特效同呼嘯聲），
+      // 之後只留連環月牙風刃喺 Boss 正面斬，Boss 本身唔會再被染色
+      inst.age = inst.duration;
+      // stop() 係慢慢淡出，撞到嗰幾幀仲係包住 Boss；特效 runtime 每幀會重設 visible，
+      // 所以直接將旋風同塵捲移去地底 500 m 喺嗰度淡出（下次施放 spawn 會重新定位）
+      if (inst.vortexVfx) inst.vortexVfx.group.position.y -= 500;
+      if (inst.dustVfx) inst.dustVfx.group.position.y -= 500;
+      break;
     }
   }
 
@@ -285,8 +294,10 @@ export class WindCycloneSkill implements SkillEffect {
       position: target.position.clone().addScaledVector(dir, -(target.radius + 0.6)).setY(target.position.y + 2.8),
       rotation: this.tmpSlashRot,
       // 2.6／#7ff7dd 時刀光偏淡 → 加大、偏白青，同灰石對比拉開
-      size: (firstHit ? 3.4 : 2.8) * SKILL_VFX_SCALE,
-      color: '#c4fff0',
+      // R6-1：旋風撞到即散，風刃要頂起成個命中畫面 → 再加大約 1.25 倍
+      size: (firstHit ? 4.3 : 3.5) * SKILL_VFX_SCALE,
+      // R6-1：近白 #c4fff0 喺淺灰石同粉紅天空前面差唔多睇唔到 → 改飽和青綠（刀光 shader 芯會自動偏白）
+      color: '#3ce0a0',
     });
     // R5-1：每下連擊地面捲起一圈白色風塵環（約 0.4 s），首擊再加大青綠風環
     this.vfx.spawn('presets/shockwave', {

@@ -94,6 +94,9 @@ export class StoneGolemBoss implements BossEvents {
   private readonly elementStatus: BossElementStatus;
   /** 今次命中閃光峰值（0..1） */
   private hitFlashPeak = 0.5;
+  /** R6-1：今次閃光總長（秒）同距離上一下命中幾耐（連擊判斷） */
+  private hitFlashDur = 0.22;
+  private sinceLastHit = 9;
   private sparkTimer = 0;
   /** 崩塌石雨：死亡期間由 Boss 上方不斷跌落碎石 */
   private rockRainTimer = 0;
@@ -323,6 +326,7 @@ export class StoneGolemBoss implements BossEvents {
     if (dt <= 0) return;
     this.elapsed += dt;
     this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
+    this.sinceLastHit += dt;
     this.elementStatus.update(dt, this.root);
     this.hitIntensity = Math.max(0, this.hitIntensity - dt * 2.5);
     this.minorHitTimer = Math.max(0, this.minorHitTimer - dt);
@@ -395,7 +399,7 @@ export class StoneGolemBoss implements BossEvents {
     u.uBossTime.value = this.elapsed;
     // 閃光強度按傷害（普攻約 0.36、重擊上限 0.65），避免每下都成隻變白剪影、睇唔到石面
     // R4-6（第 4 次評審：Boss 命中冇閃白）：閃光 0.14 → 0.22 s，命中後幾格都見到
-    u.uHitFlash.value = this.hitFlashPeak * Math.min(1, this.hitFlashTimer / 0.22);
+    u.uHitFlash.value = this.hitFlashPeak * Math.min(1, this.hitFlashTimer / this.hitFlashDur);
     u.uWeakPointFlash.value = Math.min(1, this.weakPointFlashTimer / 0.22);
     u.uFistBoost.value = this.attacks.fistChargeBoost;
     u.uCoreCharge.value = this.attacks.coreChargeBoost;
@@ -459,7 +463,12 @@ export class StoneGolemBoss implements BossEvents {
     const finalDamage = Math.round(rawAmount * (isWeakPoint ? BOSS_CONST.weakPointMultiplier : 1.0));
 
     this.hp = Math.max(0, this.hp - finalDamage);
-    this.hitFlashTimer = 0.22;
+    // R6-1（第 6 次評審：風系命中 Boss 成隻變青色半透明）：風刃 0.12 s 一下連斬，每下都重新閃 0.22 s、
+    // 加上命中慢鏡拉長，成段連擊 Boss 都係淡青白 → 普通命中閃 0.14 s，600 以上重擊先保留 0.22 s
+    const comboFollowUp = this.sinceLastHit < 0.35;
+    this.sinceLastHit = 0;
+    this.hitFlashDur = finalDamage >= 600 ? 0.22 : 0.14;
+    this.hitFlashTimer = this.hitFlashDur;
     this.hitIntensity = Math.min(1, finalDamage / 320);
     // 細傷害觸發局部岩石抖動；弱點命中觸發核心閃白與身體退半步
     this.minorHitTimer = 0.16;
@@ -476,6 +485,8 @@ export class StoneGolemBoss implements BossEvents {
     // V2：技能級重擊（≥ 600）全身閃白更亮（0.9），命中嗰下一眼睇到
     this.hitFlashPeak = finalDamage < 40 ? 0.12
       : finalDamage >= 600 ? 0.9 : MathUtils.clamp(0.22 + finalDamage / 420, 0.3, 0.65);
+    // R6-1：連擊跟手嗰幾下（距離上一下 < 0.35 s）只閃四成，第一下照樣睇到白閃
+    if (comboFollowUp && finalDamage < 600) this.hitFlashPeak *= 0.4;
     this.materials.uniforms.uHitFlash.value = this.hitFlashPeak;
     if (isWeakPoint) this.materials.uniforms.uWeakPointFlash.value = 1;
     const heavy = finalDamage >= 150 || isWeakPoint;

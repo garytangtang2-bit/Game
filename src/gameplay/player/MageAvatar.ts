@@ -607,11 +607,13 @@ export class MageAvatar {
 
     if (this.iframeBlink && !this.dead) {
       this.blinkClock += dt;
-      // 每 1/16 秒一格，三格入面隱一格 → 睇得出閃但主角唔會消失太耐
-      this.modelHolder.visible = Math.floor(this.blinkClock * 16) % 3 !== 2;
-      // 唔加光暈：實測就算強度 0.18–0.32 都會令成件紅袍洗成橙白色剪影，閃爍已經足夠表達無敵（Claude 驗收調整）
-    } else if (this.blinkClock !== 0 || !this.modelHolder.visible) {
+      // R6-2（第 6 次評審：主角中招後消失咗）：以前三格隱一格，截圖／慢鏡撞正就成個主角唔見。
+      // 改做模型一直可見，每 1/16 秒一格、三格入面一格加冷白微光（短脈衝，唔會好似長亮咁洗白紅袍）
+      this.hitFlash.setBlink(Math.floor(this.blinkClock * 16) % 3 === 2 ? 1 : 0);
+      this.modelHolder.visible = true;
+    } else if (this.blinkClock !== 0) {
       this.blinkClock = 0;
+      this.hitFlash.setBlink(0);
       this.modelHolder.visible = true;
     }
   }
