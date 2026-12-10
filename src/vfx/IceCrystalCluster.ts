@@ -19,15 +19,18 @@ import {
  * 半透明藍冰材質＋平面著色出切面高光，再加一圈結霜地印：
  * - 0–0.12 s 爆出（easeOutBack 微微過衝）
  * - 0.12–0.75 s 停留
- * - 0.75–1.05 s 沉返落地底＋地印淡出
+ * - 0.75–1.05 s 沉返落地底；結霜地印（R7-6 放大到 7.5 m）留到 2.0 s 先淡走
  * 閒置格保持 scale 0.0001 仍然可見，令預熱階段已經編譯好 shader，第一次施放唔會卡。
  */
 
 const POOL_SIZE = 4;
-const SPIKES = 7;
+// R7-6（第 7 次評審：冰刺要 8–10 條放射）：1 支主刺＋9 支外圈放射
+const SPIKES = 10;
 const GROW_SEC = 0.12;
 const HOLD_END_SEC = 0.75;
 const END_SEC = 1.05;
+/** R7-6：Boss 腳下結霜地印比冰刺留耐啲，冰刺沉落後再慢慢淡出 */
+const FROST_END_SEC = 2.0;
 /** 同一時間附近連續命中（3 連發冰矢）只出一簇，避免疊成一大嚿 */
 const MIN_GAP_SEC = 0.35;
 const HIDDEN_SCALE = 0.0001;
@@ -147,16 +150,17 @@ export class IceCrystalCluster {
         sp.height = 9.5 + Math.random() * 1.2;
         sp.radius = 1.4;
       } else {
-        // 外圈：向外斜放射，高矮唔一
-        sp.yaw = baseYaw + (i / (SPIKES - 1)) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
-        sp.tilt = 0.32 + Math.random() * 0.38;
-        sp.height = 4.2 + Math.random() * 3.8;
-        sp.radius = 0.65 + Math.random() * 0.5;
+        // 外圈：9 支平均向外斜放射，高矮相間（單數高、雙數矮），剪影似爆開嘅冰花
+        const tall = i % 2 === 1;
+        sp.yaw = baseYaw + (i / (SPIKES - 1)) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+        sp.tilt = tall ? 0.42 + Math.random() * 0.2 : 0.7 + Math.random() * 0.25;
+        sp.height = tall ? 6.0 + Math.random() * 2.0 : 3.6 + Math.random() * 1.4;
+        sp.radius = tall ? 0.8 + Math.random() * 0.3 : 0.55 + Math.random() * 0.25;
       }
       // 繞 z 負轉：尖端向本地 +x（即向外）傾，同根部偏移方向一致
       sp.mesh.rotation.set(0, sp.yaw, -sp.tilt, 'YXZ');
       // 外圈根部稍為偏離中心，形成一簇
-      const off = i === 0 ? 0 : 0.7 + Math.random() * 0.6;
+      const off = i === 0 ? 0 : (i % 2 === 1 ? 0.9 : 1.6) + Math.random() * 0.5;
       sp.mesh.position.set(Math.cos(sp.yaw) * off, 0, -Math.sin(sp.yaw) * off);
     }
     this.applyPose(slot, 0);
@@ -168,7 +172,7 @@ export class IceCrystalCluster {
     for (const slot of this.slots) {
       if (!slot.active) continue;
       slot.age += dt;
-      if (slot.age >= END_SEC) {
+      if (slot.age >= FROST_END_SEC) {
         this.hide(slot);
         continue;
       }
@@ -191,6 +195,7 @@ export class IceCrystalCluster {
 
   private hide(slot: ClusterSlot): void {
     slot.active = false;
+    for (const sp of slot.spikes) sp.mesh.visible = true;
     slot.root.scale.setScalar(HIDDEN_SCALE);
   }
 
@@ -202,10 +207,14 @@ export class IceCrystalCluster {
     const grow = 1 + (c1 + 1) * Math.pow(g - 1, 3) + c1 * Math.pow(g - 1, 2);
     const sink = age > HOLD_END_SEC ? Math.min(1, (age - HOLD_END_SEC) / (END_SEC - HOLD_END_SEC)) : 0;
     const k = Math.max(0.001, grow * (1 - sink * sink));
+    const gone = age >= END_SEC;
     for (const sp of slot.spikes) {
+      sp.mesh.visible = !gone;
       sp.mesh.scale.set(sp.radius * (0.6 + 0.4 * k), sp.height * k, sp.radius * (0.6 + 0.4 * k));
     }
-    slot.frost.scale.setScalar(4.6 * Math.min(1, age / 0.18 + 0.4));
-    this.frostMat.opacity = 0.55 * (1 - sink);
+    // R7-6：結霜地印 4.6 → 7.5（蓋住 Boss 腳），0.18 s 擴散到全大；冰刺沉落後再用 1 s 淡出
+    slot.frost.scale.setScalar(7.5 * Math.min(1, age / 0.18 + 0.3));
+    const fade = age > END_SEC ? Math.min(1, (age - END_SEC) / (FROST_END_SEC - END_SEC)) : 0;
+    this.frostMat.opacity = 0.6 * (1 - fade);
   }
 }
