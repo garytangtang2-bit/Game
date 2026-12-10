@@ -39,6 +39,9 @@ export class ThirdPersonCamera {
   private kickAmp = 0;
   private kickAge = 0;
   private kickDur = 0.34;
+  /** 命中推近（FOV 收窄度數）同經過時間 */
+  private punchDeg = 0;
+  private punchAge = 99;
   /** 過肩鏡頭參數（可於 ?debug 調參面板即時修改） */
   shoulderOffset = data.shoulderOffset;
   pivotHeight = data.pivotHeight;
@@ -67,6 +70,24 @@ export class ThirdPersonCamera {
 
   addTrauma(amount: number): void {
     this.trauma = clamp(this.trauma + amount, 0, 1);
+    // G6 運鏡（參考片）：重擊命中嗰下鏡頭向前「推一推」（FOV 收窄），0.05 秒入、0.38 秒返
+    const hp = data.hitPunch;
+    if (amount >= hp.threshold) {
+      const deg = Math.min(hp.maxDeg, amount * hp.maxDeg * 1.6);
+      if (deg >= this.punchDeg * (1 - this.punchAge / (hp.rise + hp.fall))) {
+        this.punchDeg = deg;
+        this.punchAge = 0;
+      }
+    }
+  }
+
+  /** 命中推近包絡（度）：頭 rise 秒線性收窄，之後 ease-out 放返 */
+  private currentPunch(): number {
+    const hp = data.hitPunch;
+    if (this.punchDeg <= 0) return 0;
+    if (this.punchAge < hp.rise) return this.punchDeg * (this.punchAge / hp.rise);
+    const r = 1 - (this.punchAge - hp.rise) / hp.fall;
+    return r <= 0 ? 0 : this.punchDeg * r * r;
   }
 
   /** 觸發指定世界位移振幅與衰減時長的鏡頭震動（供 Boss 步踏與重擊使用） */
@@ -144,6 +165,8 @@ export class ThirdPersonCamera {
     this.dodgeTargetWeight = 0;
     this.kickAmp = 0;
     this.kickAge = 0;
+    this.punchDeg = 0;
+    this.punchAge = 99;
     if (this.camera.fov !== this.baseFov) {
       this.camera.fov = this.baseFov;
       this.camera.updateProjectionMatrix();
@@ -200,7 +223,7 @@ export class ThirdPersonCamera {
     this.ultWeight += (this.ultTargetWeight - this.ultWeight) * damp(5.5, realDt);
     const effPitch = clamp(this.pitch - this.ultWeight * 0.24, PITCH_MIN, PITCH_MAX);
     const cp = Math.cos(effPitch);
-    // 視線嚴格沿 (yaw, effPitch) 對齊螢幕正中準星，令角色自然落於畫面左下 1/3
+    // 視線嚴格沿 (yaw, effPitch) 對齊螢幕正中準星；G6 參考片運鏡：肩偏 0.7、樞軸 2.6 m，主角落喺畫面中下、Boss 全身入鏡
     this.dir.set(Math.sin(this.yaw) * cp, Math.sin(effPitch), Math.cos(this.yaw) * cp).normalize();
 
     const desired = this.distance + this.extraDistance + this.ultWeight * 4.2;
@@ -227,7 +250,8 @@ export class ThirdPersonCamera {
     this.boostWeight += (this.boostTargetWeight - this.boostWeight) * damp(7.5, realDt);
     const dodgeRate = this.dodgeTargetWeight > this.dodgeWeight ? 16 : 5;
     this.dodgeWeight += (this.dodgeTargetWeight - this.dodgeWeight) * damp(dodgeRate, realDt);
-    const targetFov = this.baseFov + this.boostWeight * 8.0 + this.dodgeWeight * 4.0;
+    this.punchAge += realDt;
+    const targetFov = this.baseFov + this.boostWeight * 8.0 + this.dodgeWeight * 4.0 - this.currentPunch();
     if (Math.abs(cam.fov - targetFov) > 0.02) {
       cam.fov = targetFov;
       cam.updateProjectionMatrix();
@@ -270,7 +294,8 @@ export class ThirdPersonCamera {
     const n2 = Math.sin(t * 1.3 + 4.1) * 0.6 + Math.sin(t * 2.9 + 0.7) * 0.4;
     const n3 = Math.sin(t * 0.9 + 2.2) * 0.6 + Math.sin(t * 2.1 + 5.1) * 0.4;
     if (this.trauma > 0) {
-      const amt = this.trauma * this.trauma * this.shakeScale;
+      // G15：trauma² 喺 0.1–0.4 只得 0.01–0.16，命中幾乎睇唔到震 → 改 trauma^1.5（同時 maxAngle 0.045 → 0.07、頻率 22 → 18）
+      const amt = this.trauma * Math.sqrt(this.trauma) * this.shakeScale;
       this.camera.rotateX(n1 * s.maxAngle * amt);
       this.camera.rotateY(n2 * s.maxAngle * amt);
       this.camera.rotateZ(n3 * s.maxAngle * amt * 0.6);

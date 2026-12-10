@@ -1,17 +1,28 @@
 {
-  "fov": 62,
-  "distance": 5.35,
+  "fov": 55,
+  "distance": 6.6,
   "minDistance": 0.65,
-  "pivotHeight": 2.02,
-  "shoulderOffset": 1.28,
+  "pivotHeight": 2.6,
+  "shoulderOffset": 0.7,
   "sensitivity": 0.0022,
   "pitchMin": -1.0472,
   "pitchMax": 1.2217,
-  "defaultPitch": 0.22,
+  "defaultPitch": 0.1,
   "followSharpnessXZ": 24,
   "followSharpnessY": 12,
   "collisionRadius": 0.26,
   "collisionPullIn": 30,
   "collisionEaseOut": 4,
-  "shake": { "maxAngle": 0.045, "maxOffset": 0.18, "decay": 1.7, "frequency": 22 }
+  "shake": {
+    "maxAngle": 0.07,
+    "maxOffset": 0.3,
+    "decay": 1.7,
+    "frequency": 18
+  },
+  "hitPunch": {
+    "maxDeg": 6,
+    "rise": 0.05,
+    "fall": 0.38,
+    "threshold": 0.2
+  }
 }
