@@ -98,7 +98,8 @@ export class DamageNumbers {
       worldPos: worldPos.clone(),
       age: 0,
       duration: isWeakPoint ? 1.15 : big ? 1.05 : 0.85,
-      offsetX: (Math.random() - 0.5) * 34,
+      // R7-3（第 7 次評審：雷系 -900 壓住 Boss 身體、遮住命中點）：雷系數字推去命中點右邊
+      offsetX: kind === 'lightning' ? 95 + Math.random() * 20 : (Math.random() - 0.5) * 34,
       sizeMul: sizeFor(rounded, isWeakPoint && !playerHit),
       kind,
       playerHit,

@@ -18,8 +18,9 @@ const MAIN_SEGS = 12;
 const BRANCHES = 4;
 const BRANCH_SEGS = 6;
 /** 主幹白芯／紫光半徑（米）：Gary 12-10 嫌幼 → 約加粗一倍 */
-const CORE_R = 0.66;
-const GLOW_R = 2.6;
+// R7-3（第 7 次評審：雷柱仍然似一條紫線）→ 再粗 50%
+const CORE_R = 1.0;
+const GLOW_R = 3.9;
 /** 第 2、3 下閃光換新路徑嘅時間比例 */
 const REJAG_AT = [0.3, 0.6] as const;
 
