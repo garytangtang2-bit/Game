@@ -307,7 +307,11 @@ export class CharacterAnimController {
       const act = this.castUpperOnly ? this.castOverlayAction : this.currentAction;
       if (act) {
         const eNext = this.castDuration - Math.max(0, this.castTimer - dt);
-        act.time = this.warpCastClipTime(eNext, act.getClip().duration, CAST_CLIP_SPECS[this.castKind].releaseRatio);
+        const clipDur = act.getClip().duration;
+        // 大招例外：出手後嘅「御劍 → 命中收劍訣」要同火神劍命中時刻（約 2.57 s）對齊，扭曲緩出會令收劍訣提早一秒出現 → 線性播放
+        act.time = this.castKind === 'ultimate'
+          ? Math.min(clipDur - 1e-4, eNext * clipDur / Math.max(0.01, this.castDuration))
+          : this.warpCastClipTime(eNext, clipDur, CAST_CLIP_SPECS[this.castKind].releaseRatio);
         act.setEffectiveTimeScale(0);
       }
     }
