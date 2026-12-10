@@ -1,6 +1,7 @@
 import { AdditiveBlending, DoubleSide, Group, Mesh, MeshBasicMaterial, RingGeometry, SphereGeometry, Vector3, type ShaderMaterial } from 'three';
 import { deflectables, type Deflectable } from '../gameplay/combat/Deflectables';
 import { makeBeamMat } from './SimpleBossBeam';
+import { makeLavaRockMat } from './LavaRockMaterial';
 
 /**
  * G14（Gary 2026-12-10：Boss 將光束改能量球應該好切啲，令佢飛慢啲，用戶容易啲切）：
@@ -70,16 +71,19 @@ export class BossEnergyOrbs {
   constructor() {
     this.group.name = 'bossEnergyOrbs';
     const geo = new SphereGeometry(1, 22, 16);
+    // Gary 12-10「好唔似熔岩，好似光球」：外殼改實心熔岩石（深色玄武岩＋發光裂縫，LavaRockMaterial），
+    // 光暈調暗調深、拖尾改暗紅火星，唔再係成粒加色發光
+    const shellGeo = new SphereGeometry(1, 48, 32);
     this.coreMat = makeBeamMat('#fff3d0', 1.6, 0.0);
-    this.shellMat = makeBeamMat('#ff3a0c', 0.55, 0.9);
-    this.haloMat = makeBeamMat('#ff7a1a', 2.8, 0.0);
-    this.trailMat = makeBeamMat('#ff5a14', 1.2, 0.0);
+    this.shellMat = makeLavaRockMat();
+    this.haloMat = makeBeamMat('#ff3a0c', 2.2, 0.0);
+    this.trailMat = makeBeamMat('#e8340a', 1.0, 0.0);
     this.coreMat.uniforms.uOpacity!.value = 1.0;
-    this.shellMat.uniforms.uOpacity!.value = 1.0;
-    this.haloMat.uniforms.uOpacity!.value = 0.55;
-    this.trailMat.uniforms.uOpacity!.value = 0.5;
+    // 光暈罩住成粒球會洗成橙色、睇唔到黑色石殼 → 0.12，淨係邊緣有少少熱氣
+    this.haloMat.uniforms.uOpacity!.value = 0.12;
+    this.trailMat.uniforms.uOpacity!.value = 0.42;
     for (let i = 0; i < POOL; i++) {
-      const orb = new Orb(new Mesh(geo, this.coreMat), new Mesh(geo, this.shellMat), new Mesh(geo, this.haloMat));
+      const orb = new Orb(new Mesh(geo, this.coreMat), new Mesh(shellGeo, this.shellMat), new Mesh(geo, this.haloMat));
       orb.core.scale.setScalar(ORB_RADIUS * 0.55);
       orb.shell.scale.setScalar(ORB_RADIUS);
       orb.halo.scale.setScalar(ORB_RADIUS * 1.7);
@@ -140,8 +144,11 @@ export class BossEnergyOrbs {
       orb.position.addScaledVector(orb.vel, dt);
       orb.group.position.copy(orb.position);
       // 熔岩殼脈動
-      const pulse = 1 + 0.08 * Math.sin(orb.age * 18);
+      const pulse = 1 + 0.025 * Math.sin(orb.age * 18);
       orb.shell.scale.setScalar(ORB_RADIUS * pulse);
+      // 熔岩石向前翻滾
+      orb.shell.rotation.x += dt * 2.4;
+      orb.shell.rotation.z += dt * 0.9;
       orb.halo.scale.setScalar(ORB_RADIUS * (1.6 + 0.15 * Math.sin(orb.age * 9)));
       // 拖尾：每 0.035 s 推一格歷史位置，越後越細（12 粒 ≈ 3.4 m 長尾焰）
       if (Math.floor(orb.age / 0.035) !== Math.floor((orb.age - dt) / 0.035)) {
@@ -151,7 +158,7 @@ export class BossEnergyOrbs {
       for (let k = 0; k < TRAIL; k++) {
         const t = orb.trail[k]!;
         t.position.copy(orb.history[k]!);
-        t.scale.setScalar(ORB_RADIUS * (0.85 - k * 0.062));
+        t.scale.setScalar(ORB_RADIUS * (0.62 - k * 0.045));
       }
       // 地面預警圈：貼地跟住球，脈動；球越低圈越大越亮
       if (orb.warn) {
