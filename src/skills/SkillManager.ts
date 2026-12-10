@@ -439,7 +439,8 @@ export class SkillManager {
     this.basicChargeLevelF = 0;
     this.basicPressQueued = 0;
     this.basicChargeElement = this.selectedElement;
-    this.avatar.beginChargeHold('basic3', 0.45);
+    // 齊射蓄力姿勢：用雷招起手定格（右手法杖高舉過頭、左手前指，似指揮身邊法陣；12-11 側面定格比較 8 款揀）
+    this.avatar.beginChargeHold('lightning', 0.4);
     this.barrage.setElement(this.basicChargeElement);
     this.updateBarrageFrame();
     this.barrageOpened = 0;
@@ -487,7 +488,8 @@ export class SkillManager {
     this.barrageFireIdx = 0;
     this.barrageFireTimer = 0;
     this.barrageFireElement = el;
-    this.avatar.releaseChargeHold(1.8);
+    // 放手接雷招出手段（剩約 0.42 s，啱啱夾住 12 發齊射 0.5 s）
+    this.avatar.releaseChargeHold(1.3);
     gameAudio.onCastPhase(elementIndex(el), 'release', 1);
     this.camera.addTrauma(0.08 + 0.012 * n);
     this.emitCastPhase('basic', 'release', 1);
