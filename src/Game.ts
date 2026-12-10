@@ -539,6 +539,11 @@ export class Game {
     this.pipeline.prewarmImpactFrame();
     bootMark('背景預熱：蓄力、大招、衝擊幀');
     this.vfx.reset();
+    // GL3：技能命中附加層會同技能本身同時用呢幾款，預留多幾個實例，第一次命中唔會卡
+    for (const [id, n] of [
+      ['presets/fire-explosion', 3], ['presets/shockwave', 4], ['presets/magma-fissure', 2], ['presets/smoke-puff', 3],
+      ['presets/energy-burst', 3], ['presets/ice-shatter', 3], ['presets/billowing-airburst', 3],
+    ] as const) this.vfx.reserve(id, n);
     this.skills.reset();
     this.lightMonitor.record(this.scene, cam, 0);
     this.warmupDone = true;

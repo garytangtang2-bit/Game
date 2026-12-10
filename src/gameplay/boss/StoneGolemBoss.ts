@@ -488,6 +488,13 @@ export class StoneGolemBoss implements BossEvents {
       : finalDamage >= 600 ? 0.6 : MathUtils.clamp(0.22 + finalDamage / 420, 0.3, 0.6);
     // R6-1：連擊跟手嗰幾下（距離上一下 < 0.35 s）只閃四成，第一下照樣睇到白閃
     if (comboFollowUp && finalDamage < 600) this.hitFlashPeak *= 0.4;
+    // R7-2（第 7 次評審：大招命中 Boss 睇唔到受傷）：大招級（≥ 2000）全身閃純白 0.2 s，唔用元素色
+    if (finalDamage >= 2000) {
+      this.hitFlashPeak = 1.0;
+      this.hitFlashDur = 0.2;
+      this.hitFlashTimer = this.hitFlashDur;
+      this.materials.uniforms.uHitTint.value.setRGB(1, 1, 1);
+    }
     this.materials.uniforms.uHitFlash.value = this.hitFlashPeak;
     if (isWeakPoint) this.materials.uniforms.uWeakPointFlash.value = 1;
     const heavy = finalDamage >= 150 || isWeakPoint;

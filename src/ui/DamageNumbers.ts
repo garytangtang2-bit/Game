@@ -160,6 +160,8 @@ export class DamageNumbers {
 
 /** 按傷害決定字體放大（弱點暴擊更大更耀眼） */
 function sizeFor(amount: number, weak: boolean): number {
+  // R7-2（第 7 次評審：大招 -2600 字細過火光）：大招級傷害字放大到普通重擊約 1.6 倍
+  if (amount >= 2000) return 2.5;
   const dmgScale = Math.min(1.55, 0.92 + Math.sqrt(Math.max(0, amount) / 120) * 0.28);
   return weak ? Math.max(1.48, dmgScale * 1.24) : dmgScale;
 }

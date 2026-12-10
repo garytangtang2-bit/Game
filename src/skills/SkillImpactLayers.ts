@@ -56,7 +56,8 @@ export class SkillImpactLayers {
   ) {}
 
   onHit(ev: DamageEvent): void {
-    if (ev.isBasic) return;
+    // 普攻唔疊；大招級（≥ 2000）由 SkyStrikeSkill.finisherBurst 自己做，避免同一刻重複開同款特效要即場建實例
+    if (ev.isBasic || ev.amount >= 2000) return;
     const look = LOOKS[ev.kind];
     if (!look) return;
     const last = this.lastAt.get(ev.kind) ?? -99;

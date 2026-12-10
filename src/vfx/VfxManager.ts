@@ -382,6 +382,18 @@ export class VfxManager {
     this.group.clear();
   }
 
+  /**
+   * GL3：預先多建幾個同款實例放入池（預熱只留一個）。命中附加層會同技能本身同一刻用同款特效，
+   * 第一次要即場 new 第二、三個實例，實測命中嗰幀多 20–30 ms；開場建好就冇呢個卡頓。
+   * 同一種特效共用 program，建立唔會多編譯。
+   */
+  reserve(id: VfxId, count: number): void {
+    const meta = VFX_LIBRARY[id];
+    const pool = this.pools.get(id)!;
+    const want = Math.min(count, meta.maxConcurrent);
+    while (pool.length < want) pool.push(this.createFreshHandle(meta));
+  }
+
   private createFreshHandle(meta: VfxRegistryEntry): VfxHandle {
     const handle = meta.factory({ ...meta.defaultOptions });
     handle.group.visible = false;

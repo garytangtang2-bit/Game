@@ -120,6 +120,7 @@ export const FIRE_GOD_SWORD: SkyStrikeConfig = {
   calm: true,
   blastRadius: 7.0, centerDamage: 2600, edgeDamage: 1000, breakRadius: 7.0, breakForce: 12.0,
   skyHeight: 34,
+  finisher: true,
 };
 /** Gary 12-10：大招放招後主角留喺半空嘅秒數（火神劍約 1.2 s 命中）同落地秒數 */
 const ULT_HOVER_HOLD_SEC = 1.6;

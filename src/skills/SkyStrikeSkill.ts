@@ -31,6 +31,8 @@ export interface SkyStrikeConfig {
   readonly breakForce: number;
   /** 展示鏡頭：特效喺落點上空幾高開始出現（雲層／劍身），鏡頭由呢個高度跟住落 */
   readonly skyHeight: number;
+  /** R7-2：大招終結命中（強白閃、慢鏡、外圈火爆，同普通天降技拉開層次） */
+  readonly finisher?: boolean;
   /** R3-3：true 時收起特效嘅遮天大半球同劍尖光暈，只留劍身、火柱、衝擊環 */
   readonly calm?: boolean;
 }
@@ -55,6 +57,7 @@ export class SkyStrikeSkill implements SkillEffect {
   readonly group = new Group();
   private readonly pool: StrikeInstance[] = [];
   private readonly tmpSky = new Vector3();
+  private readonly tmpRing = new Vector3();
   private cursor = 0;
 
   constructor(private readonly vfx: VfxManager, private readonly cfg: SkyStrikeConfig) {
@@ -145,10 +148,34 @@ export class SkyStrikeSkill implements SkillEffect {
       });
     }
     if (broken > 0) ctx.onWorldHit?.(hit, true);
+    if (c.finisher) {
+      this.finisherBurst(ctx, hit, broken);
+      return;
+    }
     // 白閃只得三種色：土用土色，其他天降技用大招金白
     ctx.onScreenFlash?.(0.42, c.element === 'earth' ? 'earth' : 'ultimate');
     ctx.onSlowMo?.(0.3, 0.35);
     ctx.onImpact(broken, 1.0, 0.45);
+  }
+
+  /**
+   * R7-2（第 7 次評審：大招命中爆點細、同普通技分唔開）：大招終結命中層次 ×3——
+   * 強白閃、0.25 s 慢鏡、中心大爆 ×1.5、火漩渦＋氣浪外擴、熔岩裂地、金色衝擊環、碎石。
+   * 全部係已預熱預設特效，唔會多編 program。
+   */
+  private finisherBurst(ctx: SkillCastContext, hit: Vector3, broken: number): void {
+    this.vfx.spawn('presets/fire-explosion', { position: hit, size: 2.4, color: '#ffb040' });
+    this.vfx.spawn('presets/shockwave', { position: hit, size: 2.7, color: '#fff0c0' });
+    this.vfx.spawn('presets/magma-fissure', { position: hit, size: 2.2, color: '#ff6a1a' });
+    // 外圈：實測一次過開 6 個 fire-explosion 要即場新建 5 個實例（池只預熱一個）→ 命中卡 200 ms；
+    // 改用池入面各有一個嘅火漩渦同氣浪，同樣向外擴，冇即場建立
+    this.tmpRing.set(hit.x, hit.y + 0.6, hit.z);
+    this.vfx.spawn('presets/fire-vortex', { position: this.tmpRing, size: 1.7, color: '#ff8a2a' });
+    this.vfx.spawn('presets/billowing-airburst', { position: this.tmpRing, size: 1.9, color: '#ff7a2a' });
+    ctx.onGroundRubble?.(hit, 16, 8);
+    ctx.onScreenFlash?.(0.9, 'ultimate');
+    ctx.onSlowMo?.(0.25, 0.25);
+    ctx.onImpact(broken, 1.0, 0.6);
   }
 
   collectHazards(out: SkillHazard[]): void {
