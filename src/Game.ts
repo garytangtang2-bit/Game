@@ -57,6 +57,8 @@ import { EnemyMarker } from './ui/EnemyMarker';
 import { HelpOverlay } from './ui/HelpOverlay';
 import { Hud } from './ui/Hud';
 import { MatchOverlay } from './ui/MatchOverlay';
+import { StoryDialogue } from './ui/StoryDialogue';
+import { ENDING_SCRIPT, INTRO_SCRIPT } from './story/storyScripts';
 import { PauseMenu } from './ui/PauseMenu';
 import { SpeedLines } from './ui/SpeedLines';
 import { TitleScreen } from './ui/TitleScreen';
@@ -212,6 +214,13 @@ export class Game {
   readonly uiState = new UiState();
   readonly damageNumbers: DamageNumbers;
   readonly matchOverlay: MatchOverlay;
+  /** 開場／結局劇情對白（Gary 2026-12-11）；網址加 ?nostory 可略過（除錯腳本用） */
+  readonly story: StoryDialogue;
+  private readonly skipStory = new URLSearchParams(location.search).has('nostory');
+  /** Boss 係咪已被喚醒：開局企定唔郁，主角第一下打中先開始行動（Gary 2026-12-11） */
+  private bossAwake = false;
+  /** 開場劇情播緊（防止重複觸發開始） */
+  private storyStarting = false;
   readonly debug: DebugPanel | null;
   readonly pause: PauseMenu;
   readonly title: TitleScreen;
@@ -391,6 +400,7 @@ export class Game {
       onHudHidden: (hidden) => this.applyCinematicHud(hidden),
     });
     this.matchOverlay = new MatchOverlay(ui);
+    this.story = new StoryDialogue(ui);
     this.debug = debugMode ? new DebugPanel(ui) : null;
     this.pause = new PauseMenu(ui, bus, settings);
     this.wireCombat();
@@ -562,9 +572,15 @@ export class Game {
   }
 
   async startFromTitle(): Promise<void> {
-    if (this.state !== 'title') return;
+    if (this.state !== 'title' || this.storyStarting) return;
     gameAudio.unlock();
     this.title.hide();
+    // 開場劇情：黑幕對白播完（最後一下點擊）先開始掃鏡倒數；Pointer Lock 喺最後一下點擊嘅使用者手勢內請求
+    if (!this.skipStory) {
+      this.storyStarting = true;
+      await this.story.play(INTRO_SCRIPT);
+      this.storyStarting = false;
+    }
     this.pipeline.setPixelRatioOverride(null);
     this.startMatchIntro();
     await this.tryLockPointer();
@@ -610,6 +626,7 @@ export class Game {
     this.bossStartPos.set(0, sampleIslandHeight(0, -25.0), -25.0);
     this.opponent.reset(this.bossStartPos, this.level.playerStart, true);
     this.opponent.aiEnabled = false;
+    this.bossAwake = false;
     this.camera.reset(this.level.playerStartYaw);
     this.intro.reset(
       this.level.playerStart,
@@ -639,7 +656,8 @@ export class Game {
     this.hud.setVisible(showHud);
     this.enemyMarker.setVisible(showHud);
     this.player.controlsEnabled = this.playerHp > 0;
-    this.opponent.aiEnabled = this.opponent.alive && this.playerHp > 0;
+    // Boss 未被打中之前保持靜止（開場劇情：「……先出手吧，人類。」）
+    this.opponent.aiEnabled = this.bossAwake && this.opponent.alive && this.playerHp > 0;
     this.syncHud();
     this.input.setEnabled(true);
     this.time.resetClock();
@@ -864,6 +882,14 @@ export class Game {
       if (!this.opponent.alive) return;
       const hitRes = this.opponent.takeHit(ev.amount, ev.hitPos, ev.slowSec, ev.kind);
       const dmg = hitRes.finalDamage;
+      // 第一下打中：喚醒 Boss（開始行動同反擊），橫幅提示＋鏡頭震
+      if (!this.bossAwake && ev.attackerId === 'player') {
+        this.bossAwake = true;
+        this.opponent.aiEnabled = this.opponent.alive && this.playerHp > 0;
+        this.matchOverlay.setCountdownText('古岩守衛 甦醒！');
+        this.goBannerTimer = 1.2;
+        this.camera.addTrauma(0.3);
+      }
       const hitKind = ev.isBasic ? 'basic' : 'skill';
       if (ev.attackerId === 'player') {
         this.uiState.emitHit(hitKind, dmg, true, this.projectToScreen(ev.hitPos), hitRes.isWeakPoint);
@@ -1062,6 +1088,7 @@ export class Game {
     // 主角時間：大招前搖世界慢動作期間照真實時間（施法動作、披風、手光唔會慢）
     const heroDt = this.time.heroDelta;
     const simulating = this.state === 'playing' || this.state === 'bench';
+    this.story.update(realDt);
 
     if (simulating) {
       // Boss 死咗之後都要繼續推進 AI 死亡狀態（崩塌進度由佢驅動）；以前結尾就停咗 think，
@@ -1151,7 +1178,15 @@ export class Game {
           this.input.exitPointerLock();
           this.hud.setVisible(false);
           this.enemyMarker.setVisible(false);
-          this.matchOverlay.showResult(this.pendingVictory, this.pendingStats);
+          // 打贏：先播結局劇情（守衛崩塌、神秘人現身），㩒完先出戰果
+          if (this.pendingVictory && !this.skipStory) {
+            const stats = this.pendingStats;
+            void this.story.play(ENDING_SCRIPT).then(() => {
+              if (this.state === 'ended') this.matchOverlay.showResult(true, stats);
+            });
+          } else {
+            this.matchOverlay.showResult(this.pendingVictory, this.pendingStats);
+          }
         }
       }
       this.input.consumeLook(this.look);

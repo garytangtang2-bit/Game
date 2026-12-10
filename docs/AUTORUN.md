@@ -447,3 +447,10 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
   - 改：islandGeo 路脊改跟 curvedStonePathFactor，高度 1.15 → 0.5 m（1.15 m 會變兩邊陡泥坡嘅堤道）；角色腳底墊高（CharacterPhysics.samplePathSlabLift）、碎片落地、地裂「係咪石板」判斷一齊改用新路線；道具擺位（樹／石／木箱）唔郁
   - 實測：土 830、火 900、0 新 program、0 錯誤；Boss AI 行路高度跟地形；建築底座冇浮冇陷；GPU 每格 3.0–3.3 ms；三角形 173.6 萬、draw call 483
 
+
+### 2026-12-10 19:00 — Gary 新指示：Boss 等打先郁＋開場／結局劇情（排喺 GR4 之前）
+- Boss：開局企定，主角第一下打中先開 AI（橫幅「古岩守衛 甦醒！」＋鏡頭震）。驗收：開局 4 秒位移 0、AI 關；火系命中 900 後 AI 開，3 秒行 2.76 m。
+- 劇情層 `src/ui/StoryDialogue.ts`＋`story.css`，劇本 `src/story/storyScripts.ts`：黑底、講者由左／右斜切衝入（斜光帶、速度線、回彈）、滑鼠視差傾側、冇講嘢嗰個壓暗、逐字打出、㩒一下補完／下一句、最後提示「點擊開始戰鬥」、右上「略過」。Space／Enter 都得，唔用 Ctrl／Cmd。
+- 開場 7 句（主角：「這次是石魔像嗎……」）→ 最後一下點擊開始掃鏡倒數；打贏 → 終結鏡頭 → 結局 7 句（神秘人現身）→ 戰果。輸咗同「再來一局」唔播劇情。`?nostory` 略過。
+- 立繪：Gary 揀「Claude 寫提示詞、Gary 喺 Gemini 用 Nano Banana 生成」。暫用遊戲內模型黑底截圖（hero、golem），神秘人用 CSS 剪影＋發光眼。提示詞見 docs/STORY_PORTRAITS.md。
+- 驗收：全流程（標題→開場→倒數→戰鬥→勝利→結局→戰果）通過，主控台 0 錯誤，tsc 通過。
