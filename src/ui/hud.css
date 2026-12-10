@@ -420,10 +420,13 @@
   position: absolute;
   left: 0;
   top: 0;
-  font-size: clamp(18px, 1.65vw, 28px);
-  font-weight: 800;
+  /* C3（面試官評審連續三次：傷害數字細、睇唔清）：18–28 px → 26–44 px，加深黑描邊 */
+  font-size: clamp(26px, 2.5vw, 44px);
+  font-weight: 900;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 10px rgba(0, 0, 0, 0.7);
+  -webkit-text-stroke: 1.5px rgba(10, 4, 0, 0.85);
+  paint-order: stroke fill;
+  text-shadow: 0 3px 8px rgba(0, 0, 0, 0.95), 0 0 12px rgba(0, 0, 0, 0.75);
   will-change: transform, opacity;
 }
 .dmg-num.fire { color: #ffba49; }
@@ -436,8 +439,8 @@
 /* 大傷害（≥ 220，或合併累計超過）：更厚描邊同外發光，同普通數字拉開層次 */
 .dmg-num.big {
   font-weight: 900;
-  -webkit-text-stroke: 1px rgba(40, 14, 0, 0.55);
-  filter: drop-shadow(0 0 6px currentColor);
+  -webkit-text-stroke: 2px rgba(30, 10, 0, 0.9);
+  filter: drop-shadow(0 0 8px currentColor);
 }
 
 /* 全畫面元素閃光（雷龍保持飽和紫色不泛白／隕石精簡暖橙邊暈不霧化畫面） */
@@ -1008,9 +1011,10 @@
 .boss-phase-tick.p3 { background: rgba(255, 120, 96, 0.95); box-shadow: 0 0 6px rgba(255, 60, 40, 0.95); }
 
 .phase-banner {
+  /* C2（面試官評審：大招時「覺醒」大字遮住畫面上半）：移到血條下面、縮細、1.6 秒收 */
   position: absolute;
   left: 50%;
-  top: 22%;
+  top: 13%;
   transform: translate(-50%, -50%);
   display: grid;
   justify-items: center;
@@ -1018,10 +1022,10 @@
   pointer-events: none;
   opacity: 0;
 }
-.phase-banner.show { animation: phaseBannerIn 2.4s var(--ease-out) forwards; }
+.phase-banner.show { animation: phaseBannerIn 1.6s var(--ease-out) forwards; }
 .phase-banner-title {
   font-family: 'Songti TC', 'Noto Serif TC', 'PMingLiU', 'Georgia', serif;
-  font-size: clamp(52px, 6.4vw, 104px);
+  font-size: clamp(28px, 3.2vw, 50px);
   font-weight: 900;
   letter-spacing: 0.4em;
   text-indent: 0.4em;
@@ -1033,7 +1037,7 @@
   text-shadow: 0 4px 20px rgba(0, 0, 0, 0.9), 0 0 36px rgba(255, 40, 24, 0.95);
 }
 .phase-banner-sub {
-  font-size: clamp(14px, 1.2vw, 20px);
+  font-size: clamp(11px, 0.9vw, 15px);
   letter-spacing: 0.3em;
   color: #f4e6d0;
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95);
