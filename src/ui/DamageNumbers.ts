@@ -185,7 +185,8 @@ function elementMotion(it: FloatingPopup, p: number): Motion {
         dxPx: t < 0.35 ? Math.sin(t * 95 + it.seed) * 4 * (1 - t / 0.35) : 0,
         dyPx: 0,
         squashY: 1,
-        alpha: t < 0.3 ? 0.75 + 0.25 * Math.sign(Math.sin(t * 70 + it.seed)) : 1,
+        // R6-3（第 6 次評審：-900 灰色半透明睇唔清）：閃爍以前會跌到半透明，截圖撞正就灰 → 保持全不透明，淨係靠抖動
+        alpha: 1,
       };
     case 'wind':
       // 風：向一邊飄走

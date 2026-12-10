@@ -431,7 +431,8 @@
 }
 .dmg-num.fire { color: #ffba49; }
 .dmg-num.ice { color: #8cf3ff; }
-.dmg-num.lightning { color: #dfb2ff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 12px rgba(176, 86, 255, 0.85); }
+/* R6-3：雷系淺紫字喺白紫電光前面睇唔清 → 白字＋深紫粗描邊＋紫外發光 */
+.dmg-num.lightning, .dmg-num.lightning.big { color: #ffffff; -webkit-text-stroke: 2.5px #4a1aa8; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 14px rgba(140, 60, 255, 0.95); }
 .dmg-num.wind { color: #b6fbff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 12px rgba(120, 245, 255, 0.85); }
 .dmg-num.earth { color: #ff9c42; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 12px rgba(255, 118, 28, 0.85); }
 .dmg-num.ultimate { color: #fff099; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 16px rgba(255, 208, 64, 0.95); }

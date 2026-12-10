@@ -467,7 +467,8 @@ export class StoneGolemBoss implements BossEvents {
     // 加上命中慢鏡拉長，成段連擊 Boss 都係淡青白 → 普通命中閃 0.14 s，600 以上重擊先保留 0.22 s
     const comboFollowUp = this.sinceLastHit < 0.35;
     this.sinceLastHit = 0;
-    this.hitFlashDur = finalDamage >= 600 ? 0.22 : 0.14;
+    // R6-3（雷系 900 命中 Boss 被洗成白色）：重擊閃光 0.22 → 0.16 s
+    this.hitFlashDur = finalDamage >= 600 ? 0.16 : 0.14;
     this.hitFlashTimer = this.hitFlashDur;
     this.hitIntensity = Math.min(1, finalDamage / 320);
     // 細傷害觸發局部岩石抖動；弱點命中觸發核心閃白與身體退半步
@@ -484,7 +485,7 @@ export class StoneGolemBoss implements BossEvents {
     // 持續技能每跳（< 40）只輕輕閃：以前每 0.15 秒一跳都閃 0.3，旋風期間成隻 Boss 一直白晒
     // V2：技能級重擊（≥ 600）全身閃白更亮（0.9），命中嗰下一眼睇到
     this.hitFlashPeak = finalDamage < 40 ? 0.12
-      : finalDamage >= 600 ? 0.9 : MathUtils.clamp(0.22 + finalDamage / 420, 0.3, 0.65);
+      : finalDamage >= 600 ? 0.6 : MathUtils.clamp(0.22 + finalDamage / 420, 0.3, 0.6);
     // R6-1：連擊跟手嗰幾下（距離上一下 < 0.35 s）只閃四成，第一下照樣睇到白閃
     if (comboFollowUp && finalDamage < 600) this.hitFlashPeak *= 0.4;
     this.materials.uniforms.uHitFlash.value = this.hitFlashPeak;

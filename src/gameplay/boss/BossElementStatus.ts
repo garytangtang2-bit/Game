@@ -16,7 +16,8 @@ interface ElementLook {
 const LOOKS: Record<CombatSkillKind, ElementLook> = {
   fire: { mode: 1, color: new Color(1.0, 0.38, 0.08), tint: new Color(1.0, 0.72, 0.45), duration: 1.6 },
   ice: { mode: 2, color: new Color(0.55, 0.85, 1.0), tint: new Color(0.78, 0.93, 1.0), duration: 2.6 },
-  lightning: { mode: 3, color: new Color(0.78, 0.52, 1.0), tint: new Color(0.88, 0.78, 1.0), duration: 0.75 },
+  // R6-3（雷系命中 Boss 被洗白）：閃光色由近白淡紫改飽和紫，閃起嚟似觸電而唔係成隻變白
+  lightning: { mode: 3, color: new Color(0.78, 0.52, 1.0), tint: new Color(0.62, 0.42, 1.0), duration: 0.75 },
   wind: { mode: 4, color: new Color(0.45, 1.0, 0.92), tint: new Color(0.82, 1.0, 0.96), duration: 0.6 },
   earth: { mode: 5, color: new Color(1.0, 0.6, 0.25), tint: new Color(1.0, 0.88, 0.7), duration: 1.5 },
   ultimate: { mode: 6, color: new Color(1.0, 0.82, 0.35), tint: new Color(1.0, 0.95, 0.7), duration: 1.2 },
