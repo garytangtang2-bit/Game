@@ -169,15 +169,17 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
           boundary=min(boundary,abs(angle)<=uHalfAngle?side:-side);
         }
         float filled=(1.0-smoothstep(uProgress-aa,uProgress+aa,radius))*step(.000001,uProgress);
-        float front=(1.0-smoothstep(.006,.020+aa,abs(radius-uProgress)))*step(.000001,uProgress)*(1.0-step(.99999,uProgress));
+        float front=(1.0-smoothstep(.010,.045+aa,abs(radius-uProgress)))*step(.000001,uProgress)*(1.0-step(.99999,uProgress));
         // Sparse moving bands live inside the shape. They never displace a border.
         float wave=pow(.5+.5*sin(radius*28.0-angle*2.0-uTime*2.6),8.0);
         #endif
         float coverage=smoothstep(-aa,aa,boundary);
-        float edge=1.0-smoothstep(.007,.014+aa,boundary);
+        float edge=1.0-smoothstep(.014,.028+aa,boundary);
         float halo=1.0-smoothstep(.014,.075,boundary);
         float flow=wave*(.35+.65*filled)*(.018*uDetail);
-        float alpha=(.115+.19*filled+.12*halo+flow+.20*front+.54*edge)*coverage*uOpacity;
+        // R6-5（第 6 次評審：預警區似實色油漆）：內圈填色淡到 0.05–0.13，外圈亮邊加 6 Hz 脈動，徑向倒數前緣加粗加亮
+        float pulse=.82+.18*sin(uTime*37.7);
+        float alpha=(.05+.08*filled+.10*halo+flow+.48*front+.95*edge*pulse)*coverage*uOpacity;
         vec3 color=uColor*(.65+.20*filled);
         color=mix(color,uEdgeColor,clamp(.30*halo+.75*edge+.44*front,0.0,1.0));
         color=mix(color,vec3(.055,.018,.023),.22*(1.0-edge)*halo);
