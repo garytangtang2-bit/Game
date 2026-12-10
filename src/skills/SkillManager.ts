@@ -48,8 +48,8 @@ export type { CastChargeKind, CastPhase };
 const BASIC_HOLD_START_SEC = 0.28;
 /**
  * 法陣齊射（Gary 12-11：長按唔再係一粒大普攻，而係身邊展開好多個法陣，放手齊射）：
- * 入蓄力即開第 1 個法陣，之後每 0.11 秒多開一個，最多 12 個（約 1.5 秒開滿）；
- * 放手後按出現次序每 0.045 秒射一發普攻（12 發約 0.5 秒射完）。
+ * 入蓄力即開第 1 個法陣，之後每 0.11 秒多開一個，最多 8 個（Gary 12-11 定上限；約 1.1 秒開滿）；
+ * 放手後按出現次序每 0.045 秒射一發普攻（8 發約 0.35 秒射完）。
  */
 const BARRAGE_SPAWN_SEC = 0.11;
 const BARRAGE_FIRE_SEC = 0.045;
@@ -112,7 +112,7 @@ export type WorldHitCallback = (kind: 'basic' | 'skill', hitPos: Vector3, isBuil
 /**
  * 技能與普攻總管：
  * - 1–5 數字鍵、滑鼠滾輪、Q／E 選擇 5 個元素技能（每招獨立冷卻）；
- * - 左鍵短按出普攻（3 段連招）；撳住身邊逐個展開法陣（最多 12 個），放手齊射；
+ * - 左鍵短按出普攻（3 段連招）；撳住身邊逐個展開法陣（最多 8 個），放手齊射；
  * - 右鍵施放所選元素技能（全部沿螢幕正中準星射線發出，無距離上限與無吸附）；
  * - F 鍵大招落於準星命中點。
  */
@@ -1016,11 +1016,35 @@ export class SkillManager {
     const at = this.tmpRockBreakPos.copy(rock.position);
     rock.deflect();
     this.rockBreakWindow = 0;
-    const color = ELEMENT_META[this.rockBreakElement].color;
-    this.vfx.spawn('presets/energy-burst', { position: at, size: 1.6, color });
-    this.vfx.spawn('presets/shockwave', { position: at, size: 1.2, color });
+    this.spawnElementBreak(at, this.rockBreakElement);
     this.juice.triggerImpact(0, 0.45, 0.6);
     this.juice.triggerSlowMo(0.12, 0.35);
+  }
+
+  /**
+   * 技能打碎 Boss 擲石／能量球嘅爆發：按元素揀特效（Gary 12-11：以前一律 energy-burst，
+   * 嗰個特效唔跟顏色、成日似雷電，火冰風土打碎都出雷電唔合理）
+   */
+  private spawnElementBreak(at: Vector3, element: ElementId): void {
+    const color = ELEMENT_META[element].color;
+    switch (element) {
+      case 'fire':
+        this.vfx.spawn('presets/fire-explosion', { position: at, size: 1.3, color: '#ff7a2a' });
+        break;
+      case 'ice':
+        this.vfx.spawn('presets/ice-shatter', { position: at, size: 1.4, color: '#9eeaff' });
+        break;
+      case 'lightning':
+        this.vfx.spawn('presets/energy-burst', { position: at, size: 1.6, color });
+        break;
+      case 'wind':
+        this.vfx.spawn('presets/billowing-airburst', { position: at, size: 1.3, color: '#a8f7ff' });
+        break;
+      case 'earth':
+        this.vfx.spawn('presets/smoke-puff', { position: at, size: 1.2, color: '#b89a74' });
+        break;
+    }
+    this.vfx.spawn('presets/shockwave', { position: at, size: 1.2, color });
   }
 
   /** G12：是否正在用符文盾格擋（Game.ts 受擊時查詢） */
@@ -1076,9 +1100,11 @@ export class SkillManager {
           this.swingCut = true;
           const at = this.tmpSwordPos.copy(target.position);
           target.deflect();
-          this.swordRot.set(Math.PI / 2, Math.atan2(this.swordFwd.x, this.swordFwd.z), this.swingCount % 2 ? -0.9 : 0.9, 'YXZ');
-          this.vfx.spawn('presets/azure-sweep', { position: at, rotation: this.swordRot, size: 3.6, color: '#ffffff' });
-          this.vfx.spawn('presets/energy-burst', { position: at, size: 2.2, color: '#8ff0ff' });
+          // Gary 12-11「右鍵劍破壞對方技能好醜」：舊版大白刀光＋energy-burst（似雷電火花團）→
+          // 改做 00gamedevs thousand-slashes 青色交叉劍弧（一眼睇到係「斬開」）＋白色碎片＋細白衝擊環
+          this.vfx.spawn('standalone/thousand-slashes', { position: at, size: 0.38, color: '#a8ecff' });
+          this.vfx.spawn('presets/prism-parry', { position: at, size: 0.9, color: '#e8fbff' });
+          this.vfx.spawn('presets/shockwave', { position: at, size: 0.9, color: '#dff6ff' });
           // R5-4：切中嗰下 100 ms 近乎定格（hit-stop），再接返正常
           this.juice.triggerSlowMo(0.1, 0.03);
           this.juice.triggerCast(0.34, 0.9);

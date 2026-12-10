@@ -7,7 +7,7 @@ import { TARGET_SIGIL_FRAG, TARGET_SIGIL_VERT } from './CastChargeSigilShader';
 
 /**
  * 普攻長按「法陣齊射」（Gary 12-11）：
- * 長按左鍵唔再係聚一粒大彈，而係喺主角身邊一個接一個展開細法陣（最多 12 個），
+ * 長按左鍵唔再係聚一粒大彈，而係喺主角身邊一個接一個展開細法陣（最多 8 個，Gary 12-11 定上限），
  * 放手時每個法陣按出現次序各自射出一發普攻。
  * 法陣用蓄力目標法陣同款著色器（雙鎖定環＋36 符文＋元素徽紋），面向準星方向。
  */
@@ -34,10 +34,6 @@ const SLOTS: readonly SlotSpec[] = [
   { r: 1.3, deg: -98, size: 0.4, fwd: 0.25 },
   { r: 2.25, deg: 80, size: 0.46, fwd: 0.45 },
   { r: 2.25, deg: -80, size: 0.46, fwd: 0.45 },
-  { r: 2.25, deg: 110, size: 0.46, fwd: 0.45 },
-  { r: 2.25, deg: -110, size: 0.46, fwd: 0.45 },
-  { r: 2.9, deg: 36, size: 0.42, fwd: 0.6 },
-  { r: 2.9, deg: -36, size: 0.42, fwd: 0.6 },
 ];
 
 export const BARRAGE_MAX_CIRCLES = SLOTS.length;

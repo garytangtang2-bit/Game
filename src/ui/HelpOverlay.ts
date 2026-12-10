@@ -3,7 +3,7 @@ import type { ReadonlyUiState } from './UiState';
 
 const KEYBIND_ROWS: readonly (readonly [string, string])[] = [
   ['滑鼠移動', '轉動鏡頭與瞄準'],
-  ['左鍵（撳住）', '身邊展開法陣，放手齊射（最多 12 發）'],
+  ['左鍵（撳住）', '身邊展開法陣，放手齊射（最多 8 發）'],
   ['右鍵', '揮能量刃：切開 Boss 能量球／擲石，近身斬 Boss'],
   ['撳住右鍵', '符文盾：擋住正面攻擊'],
   ['1–5', '直接施放對應技能（火／冰／雷／風／土）'],
