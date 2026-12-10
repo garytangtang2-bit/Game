@@ -1,3 +1,4 @@
+import { LightningPillar } from '../vfx/LightningPillar';
 import { SKILL_VFX_SCALE } from './SkillScale';
 import { Group, Vector3 } from 'three';
 import { sampleIslandHeight } from '../arena/islandGeo';
@@ -40,9 +41,12 @@ export class LightningDragonSkill implements SkillEffect {
   private readonly tmpGround = new Vector3();
   private readonly hitIdSet = new Set<FighterId>();
   private cursor = 0;
+  /** R5-2：命中時白芯紫邊粗雷柱 */
+  private readonly pillar = new LightningPillar();
 
   constructor(private readonly vfx: VfxManager) {
     this.group.name = 'lightningDragonSkill';
+    this.group.add(this.pillar.group);
     for (let i = 0; i < MAX_ACTIVE; i++) {
       this.pool.push({
         active: false,
@@ -93,6 +97,7 @@ export class LightningDragonSkill implements SkillEffect {
   }
 
   update(dt: number): void {
+    this.pillar.update(dt);
     for (const inst of this.pool) {
       if (!inst.active || !inst.ctx) continue;
       inst.age += dt;
@@ -120,6 +125,7 @@ export class LightningDragonSkill implements SkillEffect {
     // R3-6（第 3 次評審：命中格偏弱）：thunder-strike 頭 0.26 s 係上方聚電，由 0.28 s 開播 → 命中嗰格雷柱已經劈到地
     this.vfx.spawn('presets/thunder-strike', { position: this.tmpGround, size: 2.8 * SKILL_VFX_SCALE, startTime: 0.28, isOpponent });
     this.vfx.spawn('presets/shockwave', { position: this.tmpGround, size: 1.1 * SKILL_VFX_SCALE, color: '#c48bff', isOpponent });
+    this.pillar.strike(this.tmpGround);
     gameAudio.play('thunder', hit);
     // R4-2（第 4 次評審：Boss 身上白紫電網太朦、洗白 Boss）：1.2 → 0.6，主雷柱做主角
     this.vfx.spawn('presets/energy-burst', { position: hit, size: 0.6 * SKILL_VFX_SCALE, isOpponent });
