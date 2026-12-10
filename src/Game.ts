@@ -1,6 +1,6 @@
 import { deflectables } from './gameplay/combat/Deflectables';
 import { bootMark, bootReport } from './core/BootTiming';
-import { HalfFloatType, InstancedMesh, Matrix4, Scene, Vector3, WebGLRenderTarget } from 'three';
+import { Euler, HalfFloatType, InstancedMesh, Matrix4, Scene, Vector3, WebGLRenderTarget } from 'three';
 import { ArenaLevel } from './arena/ArenaLevel';
 import {
   collectBuildingSurfaceReport, type BuildingSurfaceDebugReport,
@@ -280,6 +280,9 @@ export class Game {
   private readonly cinematicBars: CinematicBars;
   private readonly tmpUltFocus = new Vector3();
   private readonly tmpUltFace = new Vector3();
+  /** 飛行瞬移風刃：上一幀係咪瞬移緊、風刃朝向 */
+  private wasBlinking = false;
+  private readonly tmpBlinkRot = new Euler();
   private readonly tmpUltTarget = new Vector3();
 
   constructor(
@@ -1231,6 +1234,19 @@ export class Game {
       this.input.consumeLook(this.look);
       this.frameHook?.(realDt);
       this.playerFeel.update(realDt, gameDt, this.playerHp / this.playerMaxHp);
+      // 飛行瞬移起步：喺起點噴一道青白風刃（00gamedevs azure-sweep），沿瞬移方向，交代「一下撕開空氣」
+      const blinkNow = this.player.blinking;
+      if (blinkNow && !this.wasBlinking) {
+        const v = this.player.worldVelocity;
+        this.tmpBlinkRot.set(0, Math.atan2(v.x, v.z), 0);
+        this.vfx.spawn('presets/azure-sweep', {
+          position: this.avatar.root.position.clone().setY(this.avatar.root.position.y + 1.1),
+          rotation: this.tmpBlinkRot,
+          size: 3.2,
+          color: '#9fe8ff',
+        });
+      }
+      this.wasBlinking = blinkNow;
       this.camera.setBoostActive(this.player.isFlying && this.player.isBoosting);
       this.camera.update(realDt, this.look, this.avatar.root.position);
       // 大招（F 鍵，禁 Cmd／Ctrl 組合鍵已由 Input 攔截）：能量滿 100% 時進入 2.8 s 電影式前搖，再落於準星命中點
