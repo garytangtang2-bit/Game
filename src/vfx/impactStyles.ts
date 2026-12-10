@@ -105,10 +105,15 @@ export interface ImpactStyle {
 
 /** 60 fps 一格 */
 const F = 1000 / 60;
+/**
+ * Gary 12-10 試玩：「衝擊幀太短，畫面上基本上睇唔到」。參考片 60 fps 錄屏，但我哋實際遊戲時經常唔夠 60 fps、
+ * 加上 hit-stop 同鏡頭震，1–2 格一閃就過；所以每拍撐 2.5 倍（火命中 7 格 → 約 0.29 s，大招 → 約 1.1 s）
+ */
+const HOLD = 2.5;
 
 /** 一拍（pose 只係俾 vendor 計時用；畫面由 manga 路線畫） */
 const b = (frames: number, look: MangaLook, ring = false): ImpactBeat => ({
-  stage: { pose: 'clean', mode: 'monochrome', durationMs: frames * F, intensity: 1 }, look, ring,
+  stage: { pose: 'clean', mode: 'monochrome', durationMs: frames * F * HOLD, intensity: 1 }, look, ring,
 });
 
 export type ImpactStyleId = 'ultimate' | 'finisher' | 'fire' | 'heavy' | 'arcane' | 'hurt';
