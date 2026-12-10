@@ -617,7 +617,9 @@ export class SkillManager {
       this.emitCastPhase(ch.kind, 'charge', p);
 
       if (ch.kind === 'ultimate') {
-        const lift = 1.85 * (1 - Math.pow(1 - p, 2.0));
+        // Gary 12-10 武俠御劍：頭 60%（約 0.84 s）喺地上打馬步推掌、弓步掄杖、金雞獨立，之後先一躍而起舉杖
+        const jx = Math.max(0, (p - 0.6) / 0.4);
+        const lift = 1.85 * (1 - Math.pow(1 - jx, 2.0));
         this.avatar.setUltFloat(lift, true);
       }
 
