@@ -1,4 +1,5 @@
 import { Euler, Group, Vector3, type Camera, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'three';
+import { SkillImpactLayers } from './SkillImpactLayers';
 import { elementIndex, gameAudio } from '../audio';
 import type { DestructionSystem } from '../arena/destruction/DestructionSystem';
 import { sampleIslandHeight } from '../arena/islandGeo';
@@ -291,6 +292,7 @@ export class SkillManager {
   /** 每幀更新能量、各技能獨立冷卻、1–5／滾輪／Q E 選招、左鍵普攻連發、右鍵技能與準星射線 */
   update(gameDt: number, realDt: number, elapsed: number, input: Input, simulating: boolean): void {
     this.juice.update(realDt);
+    this.impactLayers.update(gameDt);
     let holdingBasic = false;
 
     if (simulating) {
@@ -696,6 +698,12 @@ export class SkillManager {
   /** R5-6：隕石等落地技能噴實體碎石（Game 接去 Boss 碎石池） */
   private rubbleHandler: (pos: Vector3, count: number, speed: number) => void = () => {};
   setRubbleHandler(fn: (pos: Vector3, count: number, speed: number) => void): void { this.rubbleHandler = fn; }
+  /** GL3：技能命中附加層（經 rubbleHandler 噴碎石，handler 之後先設都得） */
+  private impactLayersInst: SkillImpactLayers | null = null;
+  private get impactLayers(): SkillImpactLayers {
+    if (!this.impactLayersInst) this.impactLayersInst = new SkillImpactLayers(this.vfx, (p, c, s) => this.rubbleHandler(p, c, s));
+    return this.impactLayersInst;
+  }
 
   setCombatCallbacks(
     targets: readonly CombatTarget[],
@@ -703,7 +711,11 @@ export class SkillManager {
     onWorldHit?: WorldHitCallback,
   ): void {
     this.targets = targets;
-    this.damageHandler = onDamage;
+    // GL3：所有技能命中先交畀附加層疊次爆／地痕／碎石／短煙，再照常結算傷害
+    this.damageHandler = (ev) => {
+      this.impactLayers.onHit(ev);
+      onDamage(ev);
+    };
     this.worldHitHandler = onWorldHit ?? (() => {});
   }
 
