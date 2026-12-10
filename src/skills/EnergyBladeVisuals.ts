@@ -46,6 +46,7 @@ const SHIELD_FRAG = /* glsl */ `
 uniform vec3 uColor;
 uniform float uOpacity;
 uniform float uTime;
+uniform float uRipple; // R5-7：格擋後波紋進度 0→1（>1＝冇波紋）
 varying vec2 vUv;
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
@@ -61,8 +62,13 @@ void main() {
   // 12 道輻條
   float spokes = step(0.45, r) * step(r, 0.78) * (1.0 - smoothstep(0.0, 0.05, abs(fract(ang * 12.0 / 6.2832) - 0.5) - 0.44));
   float fill = 0.12 + 0.18 * r;
-  float a = clamp(ring + ticks * 0.9 + spokes * 0.7 + fill, 0.0, 1.4) * uOpacity;
-  gl_FragColor = vec4(uColor * a, a);
+  // R5-7：擋中由中心向外擴兩圈青白波紋，盾面同時泛白
+  float live = step(uRipple, 1.0) * (1.0 - uRipple);
+  float rip = (1.0 - smoothstep(0.0, 0.09, abs(r - uRipple * 1.05))) * live;
+  rip += (1.0 - smoothstep(0.0, 0.06, abs(r - uRipple * 0.7))) * live * 0.6;
+  float a = clamp(ring + ticks * 0.9 + spokes * 0.7 + fill + rip * 1.6, 0.0, 2.2) * uOpacity;
+  vec3 col = mix(uColor, vec3(1.0), clamp(rip * 0.8 + live * 0.35, 0.0, 1.0));
+  gl_FragColor = vec4(col * a, a);
 }`;
 
 export class EnergyBladeVisuals {
@@ -77,6 +83,8 @@ export class EnergyBladeVisuals {
   private bladeLevel = 0;
   private bladeTarget = 0;
   private shieldLevel = 0;
+  /** R5-7：格擋波紋進度（0→1 擴散中，>1 冇波紋） */
+  private rippleT = 2;
   private shieldTarget = 0;
   private time = 0;
   private readonly tmpLook = new Vector3();
@@ -124,6 +132,7 @@ export class EnergyBladeVisuals {
         uColor: { value: new Color('#5ee6ff') },
         uOpacity: { value: 0 },
         uTime: { value: 0 },
+        uRipple: { value: 2 },
       },
       vertexShader: BLADE_VERT,
       fragmentShader: SHIELD_FRAG,
@@ -143,7 +152,7 @@ export class EnergyBladeVisuals {
   /** 符文盾顯示 */
   setGuard(on: boolean): void { this.shieldTarget = on ? 1 : 0; }
   /** 格擋成功：符文盾閃一下 */
-  flashShield(): void { this.shieldLevel = 1.8; }
+  flashShield(): void { this.shieldLevel = 1.8; this.rippleT = 0; }
 
   /** 每幀：淡入淡出、盾擺喺主角身前 forward 1.3 m 胸口高度並面向前方 */
   update(dt: number, playerPos: Vector3, forward: Vector3): void {
@@ -162,8 +171,12 @@ export class EnergyBladeVisuals {
     this.shieldLevel += (this.shieldTarget - this.shieldLevel) * Math.min(1, dt * ks);
     const sl = Math.min(1.8, this.shieldLevel);
     this.shieldMat.uniforms.uOpacity!.value = Math.min(1.2, sl);
+    // R5-7：波紋 0.45 s 擴散；擋中瞬間盾脹大 15% 再收返
+    this.rippleT = Math.min(2, this.rippleT + dt / 0.45);
+    this.shieldMat.uniforms.uRipple!.value = this.rippleT;
+    const bump = this.rippleT < 1 ? 1 + 0.15 * (1 - this.rippleT) : 1;
     if (sl > 0.01) {
-      this.shield.scale.setScalar(0.55 + 0.45 * Math.min(1, sl));
+      this.shield.scale.setScalar((0.55 + 0.45 * Math.min(1, sl)) * bump);
       this.shield.position.copy(playerPos).addScaledVector(forward, 1.3);
       this.shield.position.y += 1.25;
       this.tmpLook.copy(this.shield.position).add(forward);
