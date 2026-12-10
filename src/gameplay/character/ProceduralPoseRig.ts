@@ -68,6 +68,11 @@ export class ProceduralPoseRig {
   /** T13b 受擊後仰／側閃彈簧（正值＝向後仰／向右側） */
   private readonly hurtBackSpring: SpringVal = { value: 0, vel: 0 };
   private readonly hurtSideSpring: SpringVal = { value: 0, vel: 0 };
+  /**
+   * 出手衝勁彈簧（Gary 12-11：施法動作偏直身）：每次 release 向前踢一下（正值＝上身前壓），
+   * 欠阻尼返 0 → 前壓約 8–14° 之後輕微後仰回彈（follow-through）。專屬施法動畫期間都疊加。
+   */
+  private readonly castLungeSpring: SpringVal = { value: 0, vel: 0 };
 
   private castPhase: CastPhase | 'none' = 'none';
   private castKind: CastChargeKind = 'fire';
@@ -90,7 +95,12 @@ export class ProceduralPoseRig {
       this.castKind = kind;
       this.castPhase = phase;
       this.castProgress = progress;
-      if (phase === 'release') this.castReleaseFlash = 1;
+      if (phase === 'release') {
+        this.castReleaseFlash = 1;
+        // 重招（大招／土／雷）壓得深啲；普攻細少少，連發唔會點頭點到暈
+        const heavy = kind === 'ultimate' || kind === 'earth' || kind === 'lightning';
+        this.castLungeSpring.vel += kind === 'basic' ? 2.6 : heavy ? 5.0 : 4.0;
+      }
     });
   }
 
@@ -165,6 +175,8 @@ export class ProceduralPoseRig {
     stepSpring(this.landSpring, landTarget, 78, 13.5, dt);
     stepSpring(this.hurtBackSpring, 0, 120, 13, dt);
     stepSpring(this.hurtSideSpring, 0, 120, 13, dt);
+    // 欠阻尼（ζ≈0.47）：約 0.12 s 去到最前，0.35 s 輕微後仰回彈，0.6 s 回正
+    stepSpring(this.castLungeSpring, 0, 90, 9, dt);
 
     // 3) 施法姿勢權重平滑
     const castTarget = this.castPhase === 'charge' ? 0.45 + this.castProgress * 0.55
@@ -204,12 +216,13 @@ export class ProceduralPoseRig {
     // 受擊：向後仰（rotation.x 負）＋側閃（rotation.z 負＝向右，同飛行側傾同一慣例）
     const hurtBack = this.hurtBackSpring.value;
     const hurtSide = this.hurtSideSpring.value;
+    const lunge = this.castLungeSpring.value;
     if (this.spine) {
-      this.spine.rotation.x += -boost * 0.14 + crouch * 0.16 + (rel * 0.24 - cast * 0.08) * heavyCast - hurtBack * 0.45;
+      this.spine.rotation.x += lunge * 0.55 + -boost * 0.14 + crouch * 0.16 + (rel * 0.24 - cast * 0.08) * heavyCast - hurtBack * 0.45;
       this.spine.rotation.z += -hurtSide * 0.3;
     }
     if (this.chest) {
-      this.chest.rotation.x += -boost * 0.12 + (rel * 0.18 - cast * 0.06) * heavyCast - hurtBack * 0.35;
+      this.chest.rotation.x += lunge * 0.4 + -boost * 0.12 + (rel * 0.18 - cast * 0.06) * heavyCast - hurtBack * 0.35;
       this.chest.rotation.z += this.bankSpring.value * 0.18 - hurtSide * 0.25;
     }
 
@@ -265,6 +278,7 @@ export class ProceduralPoseRig {
     this.landImpulseTimer = 0;
     this.hurtBackSpring.value = this.hurtBackSpring.vel = 0;
     this.hurtSideSpring.value = this.hurtSideSpring.vel = 0;
+    this.castLungeSpring.value = this.castLungeSpring.vel = 0;
     this.castPhase = 'none';
     this.castWeight = 0;
     this.castReleaseFlash = 0;
