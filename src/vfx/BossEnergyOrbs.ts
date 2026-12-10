@@ -1,4 +1,4 @@
-import { AdditiveBlending, DoubleSide, Group, IcosahedronGeometry, Mesh, MeshBasicMaterial, RingGeometry, SphereGeometry, Vector3, type ShaderMaterial } from 'three';
+import { AdditiveBlending, ConeGeometry, DoubleSide, Group, IcosahedronGeometry, Mesh, MeshBasicMaterial, Quaternion, RingGeometry, SphereGeometry, Vector3, type ShaderMaterial } from 'three';
 import { deflectables, type Deflectable } from '../gameplay/combat/Deflectables';
 import { makeBeamMat } from './SimpleBossBeam';
 import { makeLavaRockMat } from './LavaRockMaterial';
@@ -18,6 +18,16 @@ const SPEED = 8;
 const TURN_RATE = 0.9;
 const MAX_LIFE = 7;
 export const ORB_RADIUS = 1.95;
+/**
+ * Gary 12-10「熔岩球冇特效？」：加四層火——
+ * - 火舌 8 條：由球心向後／向外噴，深度測試令石殼遮住入面嗰截，只見由石縫伸出嘅火（唔再係圓形光暈）
+ * - 彗星火尾：外橙紅、內金黃兩條長錐，由球拖向飛行路徑後方
+ * - 火星 14 粒、黑煙 6 團：沿飛行歷史位置留低，向上飄散（每粒用相位循環，零配置）
+ * 火全部用光束 shader（同一 program），黑煙用同預警圈一樣嘅 MeshBasicMaterial（同一 program）
+ */
+const TONGUES = 8;
+const EMBERS = 14;
+const SMOKES = 6;
 
 export interface OrbCallbacks {
   /** 打中玩家：位置 */
@@ -39,6 +49,16 @@ class Orb implements Deflectable {
   readonly history: Vector3[] = [];
   /** R5-5：地面預警圈（球正下方） */
   warn: Mesh | null = null;
+  /** 火舌（外層橙紅＋內層金黃一對）、每條固定嘅外散方向同向後比例 */
+  readonly tongues: Mesh[] = [];
+  readonly tongueInner: Mesh[] = [];
+  readonly tongueDir: Vector3[] = [];
+  readonly tongueBack: number[] = [];
+  /** 彗星火尾（外／內） */
+  tailOuter: Mesh | null = null;
+  tailInner: Mesh | null = null;
+  readonly embers: Mesh[] = [];
+  readonly smokes: Mesh[] = [];
   constructor(
     readonly core: Mesh,
     readonly shell: Mesh,
@@ -65,6 +85,18 @@ export class BossEnergyOrbs {
   });
   private readonly tmpDesired = new Vector3();
   private readonly tmpNow = new Vector3();
+  private readonly tmpBack = new Vector3();
+  private readonly tmpDir = new Vector3();
+  private readonly tmpQ = new Quaternion();
+  private readonly up = new Vector3(0, 1, 0);
+  private readonly fireOuterMat: ShaderMaterial;
+  private readonly fireInnerMat: ShaderMaterial;
+  private readonly emberMat: ShaderMaterial;
+  /** 黑煙：同預警圈同一種 MeshBasicMaterial 設定（只改顏色／混合），唔會多編 program */
+  private readonly smokeMat = new MeshBasicMaterial({
+    color: '#1c1410', transparent: true, opacity: 0.38,
+    depthWrite: false, side: DoubleSide, toneMapped: false,
+  });
   private time = 0;
 
   constructor() {
@@ -81,6 +113,17 @@ export class BossEnergyOrbs {
     // 光暈罩住成粒球會洗成橙色、睇唔到黑色石殼 → 0.12，淨係邊緣有少少熱氣
     // Gary「熔岩球太平滑」：圓形橙光暈包住石殼，經 bloom 擴散後將凹凸輪廓包圓 → 關閉（0），mesh 保留照樣預熱
     this.haloMat.uniforms.uOpacity!.value = 0.0;
+    // 火：底喺原點、尖向 +y 1 m 嘅開口錐
+    const coneGeo = new ConeGeometry(1, 1, 12, 1, true);
+    coneGeo.translate(0, 0.5, 0); // 闊底喺原點、尖喺 +y 1 m
+    // 實測：日間天空背景下 1.15 嘅加色橙光幾乎睇唔到 → 推到 HDR（toneMapped 關閉，經 bloom 發光）
+    this.fireOuterMat = makeBeamMat('#ff4a0e', 0.8, 1.0);
+    this.fireInnerMat = makeBeamMat('#ffc548', 1.4, 1.0);
+    this.emberMat = makeBeamMat('#ffb347', 0.6, 0.0);
+    this.fireOuterMat.uniforms.uOpacity!.value = 3.2;
+    this.fireInnerMat.uniforms.uOpacity!.value = 3.6;
+    this.emberMat.uniforms.uOpacity!.value = 4.0;
+    const smokeGeo = new IcosahedronGeometry(1, 2);
     for (let i = 0; i < POOL; i++) {
       const orb = new Orb(new Mesh(geo, this.coreMat), new Mesh(shellGeo, this.shellMat), new Mesh(geo, this.haloMat));
       orb.core.scale.setScalar(ORB_RADIUS * 0.55);
@@ -93,6 +136,39 @@ export class BossEnergyOrbs {
         orb.trail.push(t);
         orb.history.push(new Vector3());
         this.group.add(t);
+      }
+      for (let k = 0; k < TONGUES; k++) {
+        const outer = new Mesh(coneGeo, this.fireOuterMat);
+        const inner = new Mesh(coneGeo, this.fireInnerMat);
+        outer.frustumCulled = false;
+        inner.frustumCulled = false;
+        orb.tongues.push(outer);
+        orb.tongueInner.push(inner);
+        // 固定外散方向（黃金角均勻分佈）同向後比例
+        const a = k * 2.39996;
+        const yy = 1 - ((k + 0.5) / TONGUES) * 2;
+        const rr = Math.sqrt(1 - yy * yy);
+        orb.tongueDir.push(new Vector3(Math.cos(a) * rr, yy * 0.8 + 0.25, Math.sin(a) * rr).normalize());
+        // 球係迎面飛向玩家：向後比例低啲（0.15–0.55），正面都見到火由四邊噴出
+        orb.tongueBack.push(0.15 + 0.4 * ((k * 0.618) % 1));
+        orb.group.add(outer, inner);
+      }
+      orb.tailOuter = new Mesh(coneGeo, this.fireOuterMat);
+      orb.tailInner = new Mesh(coneGeo, this.fireInnerMat);
+      orb.tailOuter.frustumCulled = false;
+      orb.tailInner.frustumCulled = false;
+      orb.group.add(orb.tailOuter, orb.tailInner);
+      for (let k = 0; k < EMBERS; k++) {
+        const e = new Mesh(geo, this.emberMat);
+        e.frustumCulled = false;
+        orb.embers.push(e);
+        this.group.add(e);
+      }
+      for (let k = 0; k < SMOKES; k++) {
+        const s = new Mesh(smokeGeo, this.smokeMat);
+        s.rotation.set(k * 1.3, k * 0.7, k * 2.1);
+        orb.smokes.push(s);
+        this.group.add(s);
       }
       orb.warn = new Mesh(this.warnGeo, this.warnMat);
       orb.warn.name = 'boss-orb-warn';
@@ -122,7 +198,7 @@ export class BossEnergyOrbs {
   /** 每幀推進：追蹤玩家胸口、拖尾、碰撞（groundAt 回傳地面高度） */
   update(dt: number, playerChest: Vector3, playerAlive: boolean, groundAt: (x: number, z: number) => number, cb: OrbCallbacks): void {
     this.time += dt;
-    for (const m of [this.coreMat, this.shellMat]) m.uniforms.uTime!.value = this.time;
+    for (const m of [this.coreMat, this.shellMat, this.fireOuterMat, this.fireInnerMat]) m.uniforms.uTime!.value = this.time;
     for (const orb of this.orbs) {
       if (!orb.active) continue;
       orb.age += dt;
@@ -166,6 +242,7 @@ export class BossEnergyOrbs {
         t.position.z += Math.cos(k * 7.3) * 0.12 * k;
         t.scale.setScalar(ORB_RADIUS * Math.max(0.05, 0.3 - k * 0.021));
       }
+      this.updateFire(orb);
       // 地面預警圈：貼地跟住球，脈動；球越低圈越大越亮
       if (orb.warn) {
         const gy = groundAt(orb.position.x, orb.position.z);
@@ -185,6 +262,68 @@ export class BossEnergyOrbs {
     }
   }
 
+  /** 火舌、彗星火尾、火星、黑煙（Gary 12-10「熔岩球冇特效？」） */
+  private updateFire(orb: Orb): void {
+    const R = ORB_RADIUS;
+    const t = orb.age;
+    // 向後方向（本地＝世界方向，orb.group 冇旋轉）
+    this.tmpBack.copy(orb.vel).normalize().negate();
+    for (let k = 0; k < TONGUES; k++) {
+      const back = orb.tongueBack[k]!;
+      this.tmpDir.copy(orb.tongueDir[k]!).multiplyScalar(1 - back).addScaledVector(this.tmpBack, back);
+      this.tmpDir.y += 0.35; // 火向上竄
+      this.tmpDir.normalize();
+      this.tmpQ.setFromUnitVectors(this.up, this.tmpDir);
+      // 長度閃動：兩個唔同頻率疊埋，每條相位唔同
+      const flick = 0.75 + 0.25 * Math.sin(t * 23 + k * 1.9) * Math.sin(t * 9.7 + k * 3.1);
+      const len = R * (1.55 + 1.1 * back) * flick;
+      const wid = R * (0.55 + 0.12 * Math.sin(t * 17 + k));
+      const outer = orb.tongues[k]!;
+      const inner = orb.tongueInner[k]!;
+      outer.quaternion.copy(this.tmpQ);
+      inner.quaternion.copy(this.tmpQ);
+      outer.scale.set(wid, len, wid);
+      inner.scale.set(wid * 0.55, len * 0.72, wid * 0.55);
+    }
+    // 彗星火尾：指向歷史最後一格（飛行路徑後方），長度約 2 倍路徑
+    if (orb.tailOuter && orb.tailInner) {
+      this.tmpDir.subVectors(orb.history[TRAIL - 1]!, orb.position);
+      const d = this.tmpDir.length();
+      if (d > 0.05) this.tmpDir.divideScalar(d);
+      else this.tmpDir.copy(this.tmpBack);
+      this.tmpQ.setFromUnitVectors(this.up, this.tmpDir);
+      const tl = Math.max(R * 2.2, d * 2.0 + R * 1.2) * (0.9 + 0.1 * Math.sin(t * 31));
+      orb.tailOuter.quaternion.copy(this.tmpQ);
+      orb.tailInner.quaternion.copy(this.tmpQ);
+      orb.tailOuter.scale.set(R * 0.95, tl, R * 0.95);
+      orb.tailInner.scale.set(R * 0.5, tl * 0.7, R * 0.5);
+    }
+    // 火星：沿飛行歷史留低，向上飄、向外散，越老越細
+    for (let k = 0; k < EMBERS; k++) {
+      const ph = (t * 1.7 + k * 0.6180339) % 1;
+      const hi = Math.min(TRAIL - 1, Math.floor(ph * TRAIL));
+      const e = orb.embers[k]!;
+      e.position.copy(orb.history[hi]!);
+      const a = k * 2.39996;
+      e.position.x += Math.cos(a) * R * (0.9 + ph * 1.6);
+      e.position.z += Math.sin(a) * R * (0.9 + ph * 1.6);
+      e.position.y += (k % 3 - 1) * R * 0.5 + ph * 2.6;
+      e.scale.setScalar(0.16 * (1 - ph) + 0.02);
+    }
+    // 黑煙：由球頂後方冒出，沿路留低，上升變大，尾段縮細消失
+    for (let k = 0; k < SMOKES; k++) {
+      const ph = (t * 0.9 + k / SMOKES) % 1;
+      const hi = Math.min(TRAIL - 1, Math.floor(ph * TRAIL));
+      const s = orb.smokes[k]!;
+      s.position.copy(orb.history[hi]!).addScaledVector(this.tmpBack, R * 0.6);
+      s.position.y += R * 0.9 + ph * 3.2;
+      s.position.x += Math.sin(k * 4.1) * 0.6;
+      s.position.z += Math.cos(k * 2.7) * 0.6;
+      const grow = R * (0.45 + ph * 0.75);
+      s.scale.setScalar(grow * (ph < 0.75 ? 1 : (1 - ph) / 0.25));
+    }
+  }
+
   /** 全部收起（重開、Boss 死亡） */
   clear(): void {
     for (const orb of this.orbs) if (orb.active) this.retire(orb);
@@ -200,6 +339,9 @@ export class BossEnergyOrbs {
   private hide(orb: Orb): void {
     orb.group.scale.setScalar(0.0001);
     for (const t of orb.trail) t.scale.setScalar(0.0001);
+    for (const m of [...orb.tongues, ...orb.tongueInner, ...orb.embers, ...orb.smokes]) m.scale.setScalar(0.0001);
+    orb.tailOuter?.scale.setScalar(0.0001);
+    orb.tailInner?.scale.setScalar(0.0001);
     orb.warn?.scale.setScalar(0.0001);
   }
 }

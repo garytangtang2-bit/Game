@@ -8,16 +8,20 @@ import { makeBeamMat } from './SimpleBossBeam';
  * - 兩條分叉由主幹中段斜斜劈出，較幼、較早熄
  * - 第二下閃光時重新生成一條新形狀（真雷會「劈啪」閃幾下，每下唔同路徑）
  * 每段係一支細圓柱：白芯＋紫色外光，重用 Boss 光束 shader（同一 program，唔會多編譯）。
+ * Gary 12-10「雷電太細條」：主幹加粗一倍、分叉 4 條、連劈三下、落點地面白紫衝擊圈、天頂雲層閃光。
  * 平時縮到 0.0001 但留喺場景，令 warmup 時已經編譯好。
  */
 const HEIGHT = 34;
-const LIFE = 0.34;
+/** Gary 12-10「雷電太細條」：劈三下（每下新路徑）→ 壽命 0.34 → 0.52 s */
+const LIFE = 0.52;
 const MAIN_SEGS = 12;
-const BRANCHES = 2;
-const BRANCH_SEGS = 5;
-/** 主幹白芯／紫光半徑（米）：Boss 喺 25 m 外，太幼會睇落得一條線 */
-const CORE_R = 0.34;
-const GLOW_R = 1.35;
+const BRANCHES = 4;
+const BRANCH_SEGS = 6;
+/** 主幹白芯／紫光半徑（米）：Gary 12-10 嫌幼 → 約加粗一倍 */
+const CORE_R = 0.66;
+const GLOW_R = 2.6;
+/** 第 2、3 下閃光換新路徑嘅時間比例 */
+const REJAG_AT = [0.3, 0.6] as const;
 
 interface BoltLine {
   readonly cores: Mesh[];
@@ -39,8 +43,15 @@ export class LightningPillar {
   private readonly tmpDir = new Vector3();
   private age = LIFE;
   private time = 0;
-  /** 第二下閃光已經換咗新路徑 */
-  private rejagged = false;
+  /** 已經換咗幾多次新路徑 */
+  private rejagCount = 0;
+  /** 落點地面衝擊圈（白芯＋紫光，向外擴散）同天頂雲層閃光盤 */
+  private readonly ringCore: Mesh;
+  private readonly ringGlow: Mesh;
+  private readonly skyFlash: Mesh;
+  private readonly ringCoreMat: ShaderMaterial;
+  private readonly ringGlowMat: ShaderMaterial;
+  private readonly skyMat: ShaderMaterial;
 
   constructor() {
     this.group.name = 'lightning-pillar';
@@ -53,7 +64,18 @@ export class LightningPillar {
     this.branchGlowMat = makeBeamMat('#8a3cff', 1.1, 1.2);
     this.main = this.makeLine(geo, MAIN_SEGS, 1, this.coreMat, this.glowMat);
     for (let b = 0; b < BRANCHES; b++) {
-      this.branches.push(this.makeLine(geo, BRANCH_SEGS, 0.5, this.branchCoreMat, this.branchGlowMat));
+      this.branches.push(this.makeLine(geo, BRANCH_SEGS, 0.42, this.branchCoreMat, this.branchGlowMat));
+    }
+    // 衝擊圈／雲層閃光：同一個光束 shader（唔會多編譯 program），用矮闊開口圓柱做一圈光牆
+    this.ringCoreMat = makeBeamMat('#ffffff', 2.2, 0.6);
+    this.ringGlowMat = makeBeamMat('#a35cff', 1.1, 1.2);
+    this.skyMat = makeBeamMat('#c9a2ff', 1.1, 1.2);
+    this.ringCore = new Mesh(geo, this.ringCoreMat);
+    this.ringGlow = new Mesh(geo, this.ringGlowMat);
+    this.skyFlash = new Mesh(geo, this.skyMat);
+    for (const m of [this.ringCore, this.ringGlow, this.skyFlash]) {
+      m.frustumCulled = false;
+      this.group.add(m);
     }
     this.group.scale.setScalar(0.0001);
   }
@@ -76,7 +98,7 @@ export class LightningPillar {
   /** 喺地面落點觸發一下 */
   strike(ground: Vector3): void {
     this.age = 0;
-    this.rejagged = false;
+    this.rejagCount = 0;
     this.group.position.copy(ground);
     this.buildPath();
   }
@@ -142,21 +164,40 @@ export class LightningPillar {
 
   update(dt: number): void {
     this.time += dt;
-    for (const m of [this.coreMat, this.glowMat, this.branchCoreMat, this.branchGlowMat]) m.uniforms.uTime!.value = this.time;
+    for (const m of [this.coreMat, this.glowMat, this.branchCoreMat, this.branchGlowMat, this.ringCoreMat, this.ringGlowMat, this.skyMat]) {
+      m.uniforms.uTime!.value = this.time;
+    }
     if (this.age >= LIFE) {
       this.group.scale.setScalar(0.0001);
       return;
     }
     this.age += dt;
     const t = Math.min(1, this.age / LIFE);
-    // 光度：即時全亮 → 0.1 s 跌一跌 → 再閃一下（換新路徑）→ 收
-    if (!this.rejagged && t >= 0.42) {
-      this.rejagged = true;
+    // 光度：劈落全亮 → 跌暗 → 第二下（新路徑）→ 跌暗 → 第三下（新路徑）→ 收
+    const nextRejag = REJAG_AT[this.rejagCount];
+    if (nextRejag !== undefined && t >= nextRejag) {
+      this.rejagCount++;
       this.buildPath();
     }
-    const flicker = t < 0.3 ? 1 : t < 0.42 ? 0.35 : t < 0.55 ? 1 : 1 - (t - 0.55) / 0.45;
+    const flicker = t < 0.22 ? 1 : t < 0.3 ? 0.3 : t < 0.5 ? 1 : t < 0.6 ? 0.3 : t < 0.72 ? 1 : 1 - (t - 0.72) / 0.28;
     // 闊度：開頭最粗，後段收窄
-    const w = 1 - 0.6 * t * t;
+    const w = 1 - 0.5 * t * t;
+    // 地面衝擊圈：0.25 s 內由 1 m 擴到 11 m，光牆由 1.4 m 高壓到 0.3 m
+    const rt = Math.min(1, this.age / 0.25);
+    const ringR = 1 + 10 * (1 - (1 - rt) * (1 - rt));
+    const ringH = 1.4 - 1.1 * rt;
+    this.ringCore.scale.set(ringR * 0.97, ringH * 0.6, ringR * 0.97);
+    this.ringGlow.scale.set(ringR, ringH, ringR);
+    this.ringCore.position.set(0, 0.05, 0);
+    this.ringGlow.position.set(0, 0.05, 0);
+    const ringFade = 1 - rt;
+    this.ringCoreMat.uniforms.uOpacity!.value = 1.6 * ringFade;
+    this.ringGlowMat.uniforms.uOpacity!.value = 1.0 * ringFade;
+    // 天頂雲層閃光：雷頂位置一個扁闊光盤，跟住每下閃
+    const top = this.main.pts[0]!;
+    this.skyFlash.position.set(top.x, top.y - 0.6, top.z);
+    this.skyFlash.scale.set(9, 1.2, 9);
+    this.skyMat.uniforms.uOpacity!.value = 0.55 * flicker;
     this.group.scale.setScalar(1);
     this.layoutLine(this.main, w, false);
     for (const br of this.branches) this.layoutLine(br, w, true);
