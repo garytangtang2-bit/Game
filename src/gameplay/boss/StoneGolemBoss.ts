@@ -39,6 +39,9 @@ import {
  * - 全部魔法／衝擊特效嚴格經由 `BossVfx`（00GameDevs Boss 專用特效組）觸發；
  * - 透過 `poseDriver`、`onStomp`、`onImpact`、`onStateChange` 供 T9c2 動畫 agent 擴充。
  */
+/** 擊退減速率（1/s）：約 0.25 s 滑到停（9 → 0.25 s 內走完 90%） */
+const KNOCK_DECAY = 9;
+
 export class StoneGolemBoss implements BossEvents {
   readonly root = new Group();
   readonly materials: BossMaterialSet;
@@ -90,6 +93,8 @@ export class StoneGolemBoss implements BossEvents {
   private weakPointRecoilTimer = 0;
   /** GA1（Gary：打擊感好重要）：退半步幅度（弱點 1；技能重擊按傷害 0.55–1） */
   private recoilAmp = 1;
+  /** 重擊擊退速度（m/s，水平，指數衰減）：Gemini 戰鬥研究——Boss 食重擊腳底完全唔郁，似打紙板 */
+  private readonly knockVel = new Vector3();
   /** 命中方向後仰＋被打岩塊凹入（手感 T13a） */
   private readonly hitReaction = new BossHitReaction();
   /** 元素命中狀態（火焦痕、冰霜、雷紋、風紋、土塵、大招金光） */
@@ -166,6 +171,7 @@ export class StoneGolemBoss implements BossEvents {
     this.minorHitTimer = 0;
     this.weakPointFlashTimer = 0;
     this.weakPointRecoilTimer = 0;
+    this.knockVel.set(0, 0, 0);
     this.hitReaction.reset();
     this.sparkTimer = 0;
     this.rockRainTimer = 0;
@@ -293,8 +299,11 @@ export class StoneGolemBoss implements BossEvents {
     this.velocity.x = moveTowards(this.velocity.x, tvx, 6.5 * dt);
     this.velocity.z = moveTowards(this.velocity.z, tvz, 6.5 * dt);
 
-    let nx = this.position.x + this.velocity.x * dt;
-    let nz = this.position.z + this.velocity.z * dt;
+    // 擊退：疊加喺步行速度之上，按 KNOCK_DECAY 指數減速（總距離＝初速 ÷ KNOCK_DECAY）
+    const kd = Math.exp(-KNOCK_DECAY * dt);
+    let nx = this.position.x + (this.velocity.x + this.knockVel.x) * dt;
+    let nz = this.position.z + (this.velocity.z + this.knockVel.z) * dt;
+    this.knockVel.multiplyScalar(kd);
     // 保留於浮空島安全半徑內，不掉出懸崖
     const r = Math.hypot(nx, nz);
     const maxR = Math.max(8, islandEdgeRadius(Math.atan2(nz, nx)) - 4.4);
@@ -484,6 +493,27 @@ export class StoneGolemBoss implements BossEvents {
       // → 300 以上都退，幅度跟傷害（300 ≈ 0.55、900 ≈ 0.85、≥ 1350 = 1）
       this.weakPointRecoilTimer = 0.34;
       this.recoilAmp = Math.min(1, 0.4 + finalDamage / 2200);
+    }
+    if (finalDamage >= 300) {
+      // 擊退距離跟傷害：300 ≈ 0.35 m、900 ≈ 1.4 m、≥ 1400 = 2.4 m（大招 2600 封頂）
+      const dist = MathUtils.clamp((finalDamage - 200) / 500, 0.35, 2.4);
+      let kx = this.position.x - hitPos.x;
+      let kz = this.position.z - hitPos.z;
+      const kl = Math.hypot(kx, kz);
+      if (kl < 0.5) {
+        // 命中點喺正上方（例如大招劍由天插落）：向 Boss 背後退
+        kx = Math.sin(this.yaw);
+        kz = Math.cos(this.yaw);
+      } else {
+        kx /= kl;
+        kz /= kl;
+      }
+      this.knockVel.x += kx * dist * KNOCK_DECAY;
+      this.knockVel.z += kz * dist * KNOCK_DECAY;
+      // 連擊疊加上限：最多等於一下 2.4 m 嘅初速
+      const kmax = 2.4 * KNOCK_DECAY;
+      const kv = Math.hypot(this.knockVel.x, this.knockVel.z);
+      if (kv > kmax) this.knockVel.multiplyScalar(kmax / kv);
     }
     if (slowSec > 0) this.slowTimer = Math.max(this.slowTimer, slowSec * 0.65);
     // 手感：按命中方向推開上身、被打岩塊凹入；命中點噴碎石（重擊加塵環同大碎塊）
