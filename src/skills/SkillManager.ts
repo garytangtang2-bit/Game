@@ -369,7 +369,8 @@ export class SkillManager {
     this.arcSuppressSec = Math.max(0, this.arcSuppressSec - realDt);
     const castingLightning = this.activeCharge?.kind === 'lightning';
     // R3-6（第 3 次評審：放雷時手部電弧向畫面左外亂飛、拉走視線）：放雷時上限 1.6 → 0.7
-    handArcsPolicy.maxLevel = castingLightning ? 0.7 : this.arcSuppressSec > 0 ? 0 : 0.6;
+    // Gary 12-10：正常狀態左手唔應該有雷電（舊目標圖遺留）→ 淨係蓄力放雷嗰陣先出，普攻／飛行／衝刺／其他元素一律 0
+    handArcsPolicy.maxLevel = castingLightning ? 0.7 : 0;
     // 電弧收短到約 0.4–0.8 m（R4-2：0.45 時仍然向左右橫飛拉走視線），只喺手掌附近跳
     handArcsPolicy.reachScale = 0.2;
   }
