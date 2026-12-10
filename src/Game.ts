@@ -551,6 +551,8 @@ export class Game {
     for (const [id, n] of [
       ['presets/fire-explosion', 3], ['presets/shockwave', 4], ['presets/magma-fissure', 2], ['presets/smoke-puff', 3],
       ['presets/energy-burst', 3], ['presets/ice-shatter', 3], ['presets/billowing-airburst', 3],
+      // R8-1：風系每下連擊 3 道刀光、3 段連擊會疊 → 預留 9 個
+      ['presets/azure-sweep', 9], ['presets/shockwave', 6],
     ] as const) this.vfx.reserve(id, n);
     this.skills.reset();
     this.lightMonitor.record(this.scene, cam, 0);

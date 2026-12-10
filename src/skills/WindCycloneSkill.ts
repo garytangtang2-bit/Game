@@ -288,17 +288,22 @@ export class WindCycloneSkill implements SkillEffect {
     // → 同 G12 揮劍一樣用 YXZ：先側斜、再企直、最後轉向攻擊方向，月牙正面對住鏡頭；斜角每下左右交替
     const yaw = Math.atan2(dir.x, dir.z);
     const tilt = (this.slashCount % 2 ? 0.7 : -0.7) + 0.25 * Math.sin(this.slashCount * 2.1);
-    this.tmpSlashRot.set(Math.PI / 2, yaw, tilt, 'YXZ');
-    // R5-1：月牙喺 Boss 身體中心會俾石身遮住 → 擺喺 Boss 面向施法者嗰面（中心向施法者退返半徑＋0.6 m）
-    this.vfx.spawn('presets/azure-sweep', {
-      position: target.position.clone().addScaledVector(dir, -(target.radius + 0.6)).setY(target.position.y + 2.8),
-      rotation: this.tmpSlashRot,
-      // 2.6／#7ff7dd 時刀光偏淡 → 加大、偏白青，同灰石對比拉開
-      // R6-1：旋風撞到即散，風刃要頂起成個命中畫面 → 再加大約 1.25 倍
-      size: (firstHit ? 4.3 : 3.5) * SKILL_VFX_SCALE,
-      // R6-1：近白 #c4fff0 喺淺灰石同粉紅天空前面差唔多睇唔到 → 改飽和青綠（刀光 shader 芯會自動偏白）
-      color: '#3ce0a0',
-    });
+    // R8-1（第 8 次評審：風系命中得一細條綠色月牙）：以前得 1 道、擺喺 Boss 腳底 +2.8 m（15 m 高 Boss 嘅腳眼）
+    // → 每下連擊 3 道，分佈喺身高 30%／50%／70%，斜角交錯（似亂斬），每道再大約 1.6 倍
+    const front = target.position.clone().addScaledVector(dir, -(target.radius + 0.6));
+    for (let k = 0; k < 3; k++) {
+      const kt = tilt + (k - 1) * 0.55 * (this.slashCount % 2 ? 1 : -1);
+      this.tmpSlashRot.set(Math.PI / 2, yaw, kt, 'YXZ');
+      // R5-1：月牙喺 Boss 身體中心會俾石身遮住 → 擺喺 Boss 面向施法者嗰面（中心向施法者退返半徑＋0.6 m）
+      this.vfx.spawn('presets/azure-sweep', {
+        position: front.clone().setY(target.position.y + target.height * (0.3 + 0.2 * k)),
+        rotation: this.tmpSlashRot,
+        // 2.6／#7ff7dd 時刀光偏淡 → 加大；R6-1 再 ×1.25；R8-1 再 ×1.6
+        size: (firstHit ? 6.8 : 5.6) * SKILL_VFX_SCALE,
+        // R6-1：近白 #c4fff0 喺淺灰石同粉紅天空前面差唔多睇唔到 → 改飽和青綠（刀光 shader 芯會自動偏白）
+        color: '#3ce0a0',
+      });
+    }
     // R5-1：每下連擊地面捲起一圈白色風塵環（約 0.4 s），首擊再加大青綠風環
     this.vfx.spawn('presets/shockwave', {
       position: target.position.clone().setY(target.position.y + 0.15),
@@ -306,6 +311,13 @@ export class WindCycloneSkill implements SkillEffect {
       color: '#eafff8',
     });
     if (firstHit) {
+      // R8-1：首擊白閃一下＋Boss 胸口高度一圈風壓環（似風將佢包住壓實）
+      ctx.onScreenFlash?.(0.25, 'lightning');
+      this.vfx.spawn('presets/shockwave', {
+        position: target.position.clone().setY(target.position.y + target.height * 0.5),
+        size: 1.5 * SKILL_VFX_SCALE,
+        color: '#7dffd8',
+      });
       this.vfx.spawn('presets/shockwave', {
         position: target.position.clone().setY(target.position.y + 0.5),
         // V3：首擊風環加大、飽和青綠，命中一刻睇得到「風炸開」
