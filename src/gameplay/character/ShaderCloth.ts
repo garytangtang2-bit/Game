@@ -17,19 +17,28 @@ export interface ShaderClothPalette {
   readonly rimHex: string;
   readonly fillHex: string;
   readonly fillStrength: number;
+  /** 是否啟用金邊微閃點（A7 主角完全取消） */
+  readonly goldSparkle: boolean;
+  /** 是否僅保留披風外側一條幼金邊（取消雙層粗邊與飄帶金邊） */
+  readonly thinCapeBorderOnly?: boolean;
+  /** 是否包含舊式四片固定袍擺（A7 主角改由三層開衩 HeroRobeSkirt 負責） */
+  readonly includeHemPanels?: boolean;
 }
 
 export const PLAYER_CLOTH_PALETTE: ShaderClothPalette = {
-  id: 'player_cloth',
-  baseHex: '#bf1b2a',
-  darkHex: '#630c18',
-  trimHex: '#e6ae38',
-  trimBrightHex: '#fff2a4',
-  sashHex: '#a31624',
+  id: 'player_cloth_wine',
+  baseHex: '#7c1424',
+  darkHex: '#420914',
+  trimHex: '#c99a3e',
+  trimBrightHex: '#e6c678',
+  sashHex: '#232846',
   rimHex: '#ffb56c',
   fillHex: '#ffaa6e',
   // 降低視角補光強度，避免披風背面被洗平泛橙
-  fillStrength: 0.15,
+  fillStrength: 0.14,
+  goldSparkle: false,
+  thinCapeBorderOnly: true,
+  includeHemPanels: false,
 };
 
 export const OPPONENT_CLOTH_PALETTE: ShaderClothPalette = {
@@ -42,6 +51,9 @@ export const OPPONENT_CLOTH_PALETTE: ShaderClothPalette = {
   rimHex: '#b8d4ff',
   fillHex: '#9eb6ff',
   fillStrength: 0.12,
+  goldSparkle: true,
+  thinCapeBorderOnly: false,
+  includeHemPanels: true,
 };
 
 interface ClothVertexSink {
@@ -111,8 +123,8 @@ export const PLAYER_CLOTH_LENGTHS: ClothLengthConfig = {
   backLimitMax: 2.8,
 };
 
-/** 組裝披風＋雙腰帶飄尾＋四片分層袍擺成單一幾何體（1 draw call） */
-function buildMergedClothGeometry(len: ClothLengthConfig): BufferGeometry {
+/** 組裝披風＋雙腰帶飄尾（可選四片分層袍擺）成單一幾何體（1 draw call） */
+function buildMergedClothGeometry(len: ClothLengthConfig, includeHemPanels: boolean): BufferGeometry {
   const sink: ClothVertexSink = { pos: [], nrm: [], uv: [], data: [], idx: [] };
 
   // 1) 主長披風（上窄下寬帶立體直褶，掛於肩後 y=+0.26, z=-0.24）
@@ -139,18 +151,20 @@ function buildMergedClothGeometry(len: ClothLengthConfig): BufferGeometry {
     });
   }
 
-  // 3) 分層下擺袍裙（後左／後右／前左／前右四片微外展袍擺，隨步伐輕擺且留出腿部通道）
-  const hemAngles = [0.68, -0.68, 2.38, -2.38];
-  for (let i = 0; i < hemAngles.length; i++) {
-    const centerAng = hemAngles[i]!;
-    appendClothGrid(sink, 4, 6, 2, 4.8 + i * 1.15, (u, v) => {
-      const a = centerAng + (u - 0.5) * 0.78;
-      const rad = 0.35 + v * 0.16;
-      const x = Math.sin(a) * rad;
-      const z = Math.cos(a) * rad;
-      const y = -0.22 - v * len.hemLength;
-      return [x, y, z];
-    });
+  // 3) 舊版分層下擺袍裙（僅對手保留；A7 主角改由 HeroRobeSkirt 三層開衩長袍負責，避免重疊）
+  if (includeHemPanels) {
+    const hemAngles = [0.68, -0.68, 2.38, -2.38];
+    for (let i = 0; i < hemAngles.length; i++) {
+      const centerAng = hemAngles[i]!;
+      appendClothGrid(sink, 4, 6, 2, 4.8 + i * 1.15, (u, v) => {
+        const a = centerAng + (u - 0.5) * 0.78;
+        const rad = 0.35 + v * 0.16;
+        const x = Math.sin(a) * rad;
+        const z = Math.cos(a) * rad;
+        const y = -0.22 - v * len.hemLength;
+        return [x, y, z];
+      });
+    }
   }
 
   const geo = new BufferGeometry();
@@ -247,23 +261,34 @@ if (cUnder > 0.0) cp += uUpLocal * cUnder;
 transformed = cp;
 `;
 
-/** 片元著色器：布料直褶陰影、編織紋理、雙層金銀織邊＋微閃、夕陽輪廓光 */
-const CLOTH_COLOR_INJECT = /* glsl */ `
+/** 產生布料片元著色片段（A7 主角披風只留外側一條幼金邊，飄帶改暗色縫線） */
+function buildClothColorInject(thinCapeBorderOnly: boolean): string {
+  const trimLogic = thinCapeBorderOnly
+    ? `// A7 主角：只喺主披風（cKind < 0.5）兩側與底緣留一條幼金邊；腰帶飄尾用同色暗縫線
+float isCapeThinTrim = (cKind < 0.5 && (edgeX < 0.022 || edgeBot < 0.024)) ? 1.0 : 0.0;
+float isSashSeam = (cKind >= 0.5 && (edgeX < 0.055 || edgeBot < 0.05)) ? 1.0 : 0.0;
+float trimMask = isCapeThinTrim;
+float hiStripe = (cKind < 0.5 && (abs(edgeX - 0.011) < 0.005 || abs(edgeBot - 0.012) < 0.005)) ? 1.0 : 0.0;
+float innerLine = 0.0;`
+    : `float outerBand = cKind < 0.5 ? 0.085 : cKind < 1.5 ? 0.14 : 0.10;
+float innerLine = cKind < 0.5 ? (abs(edgeX - 0.125) < 0.018 || abs(edgeBot - 0.13) < 0.022 ? 1.0 : 0.0) : 0.0;
+float isOuterTrim = (edgeX < outerBand || edgeBot < (cKind < 0.5 ? 0.095 : 0.12) || (cKind < 0.5 && v < 0.06)) ? 1.0 : 0.0;
+float trimMask = max(isOuterTrim, innerLine * 0.85);
+float hiStripe = (abs(edgeX - outerBand * 0.45) < 0.018 || abs(edgeBot - 0.048) < 0.02) ? 1.0 : 0.0;
+float isSashSeam = 0.0;`;
+  return /* glsl */ `
 float u = vClothUv.x;
 float v = vClothUv.y;
 float cKind = vClothData.x;
 float edgeX = min(u, 1.0 - u);
 float edgeBot = 1.0 - v;
-float outerBand = cKind < 0.5 ? 0.085 : cKind < 1.5 ? 0.14 : 0.10;
-float innerLine = cKind < 0.5 ? (abs(edgeX - 0.125) < 0.018 || abs(edgeBot - 0.13) < 0.022 ? 1.0 : 0.0) : 0.0;
-float isOuterTrim = (edgeX < outerBand || edgeBot < (cKind < 0.5 ? 0.095 : 0.12) || (cKind < 0.5 && v < 0.06)) ? 1.0 : 0.0;
-float trimMask = max(isOuterTrim, innerLine * 0.85);
-float hiStripe = (abs(edgeX - outerBand * 0.45) < 0.018 || abs(edgeBot - 0.048) < 0.02) ? 1.0 : 0.0;
+${trimLogic}
 
 // 由上至下輕微變暗（下擺 v=1 最暗），搭配低頻直向布褶噪聲營造柔和層次
 vec3 mainCloth = cKind > 0.5 && cKind < 1.5 ? uSashCol : uBaseCol;
+vec3 botCloth = cKind > 0.5 && cKind < 1.5 ? uSashCol * 0.58 : uDarkCol * 0.94;
 float topToBot = smoothstep(0.06, 1.0, v);
-vec3 clothBase = mix(mainCloth * 1.06, uDarkCol * 0.94, topToBot * 0.72);
+vec3 clothBase = mix(mainCloth * 1.06, botCloth, topToBot * 0.72);
 float pleatShade = sin(u * 18.85 + v * 2.2) * 0.13 * (0.35 + v * 0.65);
 vec3 cp = vClothLocal * 2.4;
 float lowDrape = (chNoise(vec3(u * 4.2, v * 1.35, vClothLocal.z * 2.0)) - 0.5) * 0.24;
@@ -271,10 +296,12 @@ float weave = chClothWeave(cp) * 0.72;
 float wash = (chNoise(cp * 2.0) - 0.5) * 0.12;
 clothBase *= 1.0 + pleatShade + lowDrape + weave + wash;
 clothBase = mix(clothBase, clothBase * vec3(0.94, 0.92, 1.06), topToBot * 0.45);
+clothBase = mix(clothBase, clothBase * 0.72, isSashSeam);
 
-vec3 trimCol = mix(uTrimCol, uTrimBrightCol, hiStripe * 0.8 + innerLine * 0.5);
+vec3 trimCol = mix(uTrimCol, uTrimBrightCol, hiStripe * 0.65 + innerLine * 0.5);
 diffuseColor.rgb = mix(clothBase, trimCol, trimMask);
 `;
+}
 
 interface LegBones {
   readonly thigh: Object3D;
@@ -326,7 +353,7 @@ export class ShaderCloth {
     this.lenCfg = lengths;
     this.smoothBackLimit = lengths.backLimitMax;
     this.uBackLimit.value = lengths.backLimitMax;
-    this.geo = buildMergedClothGeometry(lengths);
+    this.geo = buildMergedClothGeometry(lengths, palette.includeHemPanels !== false);
     this.mat = new MeshStandardMaterial({
       color: '#ffffff',
       roughness: 0.78,
@@ -340,6 +367,12 @@ export class ShaderCloth {
     const sashCol = new Color(palette.sashHex);
     const rimCol = new Color(palette.rimHex);
     const fillCol = new Color(palette.fillHex);
+    const colorInject = buildClothColorInject(Boolean(palette.thinCapeBorderOnly));
+    const sparkleBlock = palette.goldSparkle
+      ? `if (trimMask > 0.4) {
+                cGlow += uTrimBrightCol * max(0.0, chGoldSparkle(vClothLocal * 2.5, cWN, cWV, uSunDir) - 0.3) * 0.5 * trimMask;
+              }`
+      : '';
 
     const bindCommonUniforms = (uniforms: Record<string, { value: unknown }>): void => {
       uniforms['uTime'] = this.uTime;
@@ -375,9 +408,9 @@ export class ShaderCloth {
         shader.fragmentShader =
           `varying vec3 vClothLocal, vClothWorldN, vClothWorldV;\nvarying vec4 vClothData;\nvarying vec2 vClothUv;\nuniform vec3 uBaseCol, uDarkCol, uTrimCol, uTrimBrightCol, uSashCol, uRimCol, uFillCol, uSunDir;\nuniform float uFillStrength;\n${CHAR_NOISE_GLSL}\n` +
           shader.fragmentShader
-            .replace('#include <color_fragment>', `#include <color_fragment>\n${CLOTH_COLOR_INJECT}`)
-            .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.42, trimMask);`)
-            .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.55, trimMask);`)
+            .replace('#include <color_fragment>', `#include <color_fragment>\n${colorInject}`)
+            .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.36, trimMask);`)
+            .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.62, trimMask);`)
             .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
               vec3 cN = normalize(normal);
               vec3 cV = normalize(vViewPosition);
@@ -392,13 +425,10 @@ export class ShaderCloth {
                 float fNdl = max(dot(cN, normalize(vec3(-0.42, 0.48, 0.77))), 0.0) * 0.65 + 0.35;
                 cGlow += diffuseColor.rgb * uFillCol * (fNdl * uFillStrength * 0.55);
               }
-              if (trimMask > 0.4) {
-                // 金邊閃點只喺鏡面反光角度出現（扣走 chGoldSparkle 嘅固定底值），避免背面成條金邊一直發光（B1）
-                cGlow += uTrimBrightCol * max(0.0, chGoldSparkle(vClothLocal * 2.5, cWN, cWV, uSunDir) - 0.3) * 0.5 * trimMask;
-              }
+              ${sparkleBlock}
               totalEmissiveRadiance += vec3(1.0) - exp(-cGlow);`);
       },
-      `char_shader_cloth_v5_${palette.id}`,
+      `char_shader_cloth_v6_${palette.id}`,
     );
 
     // 同步陰影深度材質：確保布料投影與飄動輪廓完全一致，無殘留靜止剪影

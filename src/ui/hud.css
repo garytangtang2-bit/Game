@@ -1101,3 +1101,29 @@
 .match-stats dt { color: #bfae90; letter-spacing: 0.2em; font-size: clamp(13px, 1vw, 16px); }
 .match-stats dd { margin: 0; text-align: right; color: #fff3dc; font-weight: 700; font-size: clamp(14px, 1.1vw, 18px); }
 .match-result.open .match-stats { animation: rankNoteIn 0.4s var(--ease-out) 0.25s both; }
+
+/* ───────── S2 展示模式提示與 HUD 隱藏輔助 ───────── */
+.dmg-layer.hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+.photo-mode-hint {
+  position: absolute;
+  left: clamp(14px, 1.8vw, 28px);
+  bottom: clamp(12px, 1.8vh, 24px);
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(12, 11, 18, 0.56);
+  border: 1px solid rgba(235, 218, 184, 0.24);
+  color: rgba(255, 246, 228, 0.88);
+  font-size: clamp(11px, 0.9vw, 13px);
+  letter-spacing: 0.06em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+  z-index: 40;
+  transition: opacity 0.2s var(--ease-out);
+}
+.photo-mode-hint.hidden {
+  opacity: 0;
+  visibility: hidden;
+}

@@ -20,7 +20,6 @@ const KEY_MAP: Readonly<Record<string, Action>> = {
   KeyJ: 'light', KeyK: 'heavy',
   KeyQ: 'skillPrev', KeyE: 'skillNext', KeyF: 'ultimate',
   Digit1: 'slot1', Digit2: 'slot2', Digit3: 'slot3', Digit4: 'slot4', Digit5: 'slot5',
-  KeyP: 'pause',
 };
 
 /** 會被瀏覽器預設行為搶走的鍵：攔截之 */
@@ -63,15 +62,19 @@ export class Input {
    * 鎖定期間移動、瞄準、攻擊、選招全部無效；Esc／P 暫停同反引號除錯面板照常可用。
    */
   private cinematicLock = false;
+  /** 展示模式輸入旗標：啟用時滑鼠與 WASD／Space／C／Shift 交由自由鏡頭讀取，不送出任何遊戲動作 */
+  private photoMode = false;
   /** ?debug 下 Pointer Lock 不可用時的備援開關（允許在畫布上直接點按與滾輪） */
   debugFallback = false;
   /** 外部提供的真實時間來源 */
   private now: () => number = () => performance.now() / 1000;
   /** 反引號（除錯面板）的回呼；與遊戲動作分開，暫停時也能用 */
   onDebugToggle: (() => void) | null = null;
-  /** Esc / P 的回呼 */
+  /** Esc 暫停／退出展示模式的回呼 */
   onPauseKey: (() => void) | null = null;
-  /** H 鍵操作提示切換回呼 */
+  /** P 鍵進入／退出展示模式的回呼（獨立於 Esc 暫停選單） */
+  onPhotoToggle: (() => void) | null = null;
+  /** H 鍵操作提示／展示模式 HUD 切換回呼 */
   onHelpToggle: (() => void) | null = null;
 
   constructor(private readonly target: HTMLElement, private readonly bus: GameBus) {
@@ -123,6 +126,20 @@ export class Input {
 
   get isCinematicLocked(): boolean {
     return this.cinematicLock;
+  }
+
+  /** 開／關展示模式輸入：清空累積位移與緩衝，避免進出展示模式時殘留鏡頭跳動或誤觸技能 */
+  setPhotoMode(v: boolean): void {
+    if (this.photoMode === v) return;
+    this.photoMode = v;
+    this.buffer.length = 0;
+    this.lookX = this.lookY = 0;
+    this.wheelAccum = 0;
+  }
+
+  /** 直接查詢實體按鍵碼（供展示模式自由鏡頭讀取 WASD／Space／C／Shift，不受遊戲暫停與運鏡鎖影響） */
+  isCodeDown(code: string): boolean {
+    return this.downCodes.has(code);
   }
 
   get isPointerLocked(): boolean {
@@ -223,16 +240,20 @@ export class Input {
       return;
     }
     if (e.code === 'KeyH') {
-      if (!e.repeat && this.enabled && !this.cinematicLock) this.onHelpToggle?.();
+      if (!e.repeat && (this.photoMode || (this.enabled && !this.cinematicLock))) this.onHelpToggle?.();
       return;
     }
-    if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (e.code === 'KeyP') {
+      if (!e.repeat) this.onPhotoToggle?.();
+      return;
+    }
+    if (e.code === 'Escape') {
       // Pointer Lock 中按 Esc 由瀏覽器解鎖，經 pointerlockchange 處理；這裡處理未鎖定時的情況
-      if (!e.repeat && e.code === 'KeyP') this.onPauseKey?.();
-      if (!e.repeat && e.code === 'Escape' && !this.locked) this.onPauseKey?.();
+      if (!e.repeat && !this.locked) this.onPauseKey?.();
       return;
     }
     this.downCodes.add(e.code);
+    if (this.photoMode) return;
     const a = KEY_MAP[e.code];
     if (!a || !this.enabled) return;
     this.down.add(a);
@@ -269,7 +290,8 @@ export class Input {
   };
 
   private readonly handleMouseMove = (e: MouseEvent): void => {
-    if (!this.locked || !this.enabled || this.cinematicLock) return;
+    if (!this.locked) return;
+    if (!this.photoMode && (!this.enabled || this.cinematicLock)) return;
     const clamp = (v: number): number => Math.max(-MAX_MOVEMENT_PER_EVENT, Math.min(MAX_MOVEMENT_PER_EVENT, v));
     this.lookX += clamp(e.movementX);
     this.lookY += clamp(e.movementY);

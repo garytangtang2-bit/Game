@@ -21,14 +21,14 @@ export interface CharacterPartPalette {
 }
 
 export const PLAYER_PART_PALETTE: CharacterPartPalette = {
-  clothMain: '#b81d2a',
-  clothDark: '#690f1a',
-  clothAccent: '#d43038',
-  trimMetal: '#e0a938',
-  trimBright: '#ffe38c',
-  leatherMain: '#7d4d2c',
-  leatherDark: '#4a2a18',
-  woodShaft: '#5a3622',
+  clothMain: '#7c1424',
+  clothDark: '#420914',
+  clothAccent: '#1f2440',
+  trimMetal: '#c99a3e',
+  trimBright: '#e6c678',
+  leatherMain: '#4a3122',
+  leatherDark: '#2e1d14',
+  woodShaft: '#4c2e1c',
   gemCore: '#ff9632',
 };
 
@@ -209,10 +209,55 @@ export function buildBodyAccessoriesMesh(
   palette: CharacterPartPalette,
   material: MeshStandardMaterial,
   seedOffset = 10,
+  refinedHero = false,
 ): { mesh: Mesh; partCount: number } {
   const g = new PartAssembler(seedOffset);
 
-  // 1) 雙層肩披與高領金飾（對應概念圖紅袍金邊肩領）
+  if (refinedHero) {
+    // A7 主角精簡版：去掉四方肩甲與厚重金邊，只留領口與腰帶扣兩條幼金邊＋皮革腰帶／腰包
+    // 1) 領口一條幼金邊（環頸幼線＋前 V 領口幼邊）
+    g.torus(0.245, 0.011, [0, 0.255, -0.02], 1, palette.trimMetal, [Math.PI * 0.54, 0, 0]);
+    for (const s of [-1, 1]) {
+      g.box([0.17, 0.015, 0.022], [s * 0.085, 0.195, 0.235], 1, palette.trimMetal, [0.14, s * 0.22, s * 0.52], 0.004);
+    }
+    // 2) 皮革啡腰帶（上下改暗皮縫線滾邊，無整圈金條與鉚釘）＋正中一條幼金邊腰帶扣框
+    g.cylinder(0.320, 0.330, 0.098, [0, -0.15, 0.0], 2, palette.leatherMain, 16);
+    g.torus(0.328, 0.010, [0, -0.104, 0.0], 2, palette.leatherDark, [Math.PI * 0.5, 0, 0]);
+    g.torus(0.334, 0.010, [0, -0.196, 0.0], 2, palette.leatherDark, [Math.PI * 0.5, 0, 0]);
+    g.box([0.115, 0.014, 0.024], [0, -0.112, 0.332], 1, palette.trimMetal, [0, 0, 0], 0.003);
+    g.box([0.115, 0.014, 0.024], [0, -0.188, 0.332], 1, palette.trimMetal, [0, 0, 0], 0.003);
+    for (const s of [-1, 1]) {
+      g.box([0.015, 0.090, 0.024], [s * 0.052, -0.15, 0.332], 1, palette.trimMetal, [0, 0, 0], 0.003);
+    }
+    g.box([0.012, 0.068, 0.018], [0, -0.15, 0.340], 1, palette.trimBright, [0, 0, 0], 0.002);
+    // 3) 3 個皮革腰包（暗皮扣袢，不再使用搶眼金鈕扣）
+    const pouches: readonly { pos: readonly [number, number, number]; rotY: number; scale: number }[] = [
+      { pos: [0.33, -0.21, 0.09], rotY: Math.PI * 0.42, scale: 0.94 },
+      { pos: [-0.33, -0.20, 0.06], rotY: -Math.PI * 0.45, scale: 0.88 },
+      { pos: [0.21, -0.22, -0.27], rotY: Math.PI * 0.82, scale: 0.82 },
+    ];
+    for (const p of pouches) {
+      const c = Math.cos(p.rotY);
+      const sn = Math.sin(p.rotY);
+      const ox = (lx: number, lz: number): [number, number] => [p.pos[0] + lx * c + lz * sn, p.pos[2] - lx * sn + lz * c];
+      const [bx, bz] = ox(0, 0);
+      g.box([0.13 * p.scale, 0.15 * p.scale, 0.088 * p.scale], [bx, p.pos[1], bz], 2, palette.leatherMain, [0.06, p.rotY, 0], 0.015);
+      const [fx, fz] = ox(0, 0.016 * p.scale);
+      g.box([0.14 * p.scale, 0.07 * p.scale, 0.098 * p.scale], [fx, p.pos[1] + 0.052 * p.scale, fz], 2, palette.leatherDark, [0.12, p.rotY, 0], 0.011);
+      const [sx, sz] = ox(0, 0.058 * p.scale);
+      g.box([0.024 * p.scale, 0.044 * p.scale, 0.018 * p.scale], [sx, p.pos[1] + 0.018 * p.scale, sz], 2, palette.leatherDark, [0, p.rotY, 0], 0.004);
+      const [lx0, lz0] = ox(0, -0.02 * p.scale);
+      g.box([0.046 * p.scale, 0.085 * p.scale, 0.036 * p.scale], [lx0, p.pos[1] + 0.09 * p.scale, lz0], 2, palette.leatherDark, [0, p.rotY, 0], 0.005);
+    }
+    const { geometry, partCount } = g.merge();
+    const mesh = new Mesh(geometry, material);
+    mesh.name = 'charBodyAccessories';
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return { mesh, partCount };
+  }
+
+  // 1) 雙層肩披與高領金飾（對應對手紫藍銀邊造型）
   for (const s of [-1, 1]) {
     g.box([0.34, 0.07, 0.38], [s * 0.30, 0.25, -0.02], 0, palette.clothMain, [0.08, 0, -s * 0.34], 0.015);
     g.box([0.36, 0.032, 0.40], [s * 0.31, 0.215, -0.02], 1, palette.trimMetal, [0.08, 0, -s * 0.34], 0.008);
@@ -289,24 +334,32 @@ export function buildHoodTrimMesh(
   palette: CharacterPartPalette,
   material: MeshStandardMaterial,
   seedOffset = 80,
+  refinedHero = false,
 ): { mesh: Mesh; partCount: number } {
   const g = new PartAssembler(seedOffset);
 
-  // 兜帽臉緣半拱金／銀滾邊（沿 +Z 臉口上沿與兩側包邊）
-  g.torus(0.425, 0.024, [0, 0.44, 0.34], 1, palette.trimMetal, [0.14, 0, -0.22], Math.PI * 1.14);
-  g.torus(0.402, 0.013, [0, 0.44, 0.355], 1, palette.trimBright, [0.14, 0, -0.22], Math.PI * 1.14);
+  if (refinedHero) {
+    // A7 主角兜帽：取消全部金邊與額前飾徽，改為同酒紅色系暗色布料滾邊與幼縫線，自然框住深影面部
+    g.torus(0.422, 0.015, [0, 0.44, 0.34], 0, palette.clothDark, [0.14, 0, -0.22], Math.PI * 1.14);
+    g.box([0.022, 0.022, 0.36], [0, 0.835, -0.08], 0, palette.clothDark, [-0.32, 0, 0], 0.005);
+    g.box([0.024, 0.24, 0.028], [0, 0.56, -0.435], 0, palette.clothDark, [0.35, 0, 0], 0.005);
+  } else {
+    // 兜帽臉緣半拱金／銀滾邊（沿 +Z 臉口上沿與兩側包邊）
+    g.torus(0.425, 0.024, [0, 0.44, 0.34], 1, palette.trimMetal, [0.14, 0, -0.22], Math.PI * 1.14);
+    g.torus(0.402, 0.013, [0, 0.44, 0.355], 1, palette.trimBright, [0.14, 0, -0.22], Math.PI * 1.14);
 
-  // 額前頂峰菱形護額飾扣與雙翼斜條
-  g.octahedron(0.055, [0, 0.855, 0.345], [0.78, 1.15, 0.42], 1, palette.trimBright);
-  g.octahedron(0.028, [0, 0.855, 0.372], [0.72, 1.05, 0.45], 3, palette.gemCore);
-  for (const s of [-1, 1]) {
-    g.box([0.15, 0.026, 0.032], [s * 0.11, 0.825, 0.345], 1, palette.trimMetal, [0.05, -s * 0.25, -s * 0.36], 0.006);
-    g.cylinder(0.018, 0.022, 0.028, [s * 0.36, 0.50, 0.335], 1, palette.trimBright, 6, [Math.PI * 0.5, 0, 0]);
+    // 額前頂峰菱形護額飾扣與雙翼斜條
+    g.octahedron(0.055, [0, 0.855, 0.345], [0.78, 1.15, 0.42], 1, palette.trimBright);
+    g.octahedron(0.028, [0, 0.855, 0.372], [0.72, 1.05, 0.45], 3, palette.gemCore);
+    for (const s of [-1, 1]) {
+      g.box([0.15, 0.026, 0.032], [s * 0.11, 0.825, 0.345], 1, palette.trimMetal, [0.05, -s * 0.25, -s * 0.36], 0.006);
+      g.cylinder(0.018, 0.022, 0.028, [s * 0.36, 0.50, 0.335], 1, palette.trimBright, 6, [Math.PI * 0.5, 0, 0]);
+    }
+    // 帽頂背脊細金線與尖尾扣（從背後過肩鏡頭極具辨識度）
+    g.box([0.042, 0.048, 0.38], [0, 0.84, -0.08], 1, palette.trimMetal, [-0.32, 0, 0], 0.008);
+    g.box([0.046, 0.26, 0.055], [0, 0.56, -0.44], 1, palette.trimMetal, [0.35, 0, 0], 0.008);
+    g.octahedron(0.046, [0, 0.42, -0.49], [0.85, 1.1, 0.72], 1, palette.trimBright);
   }
-  // 帽頂背脊細金線與尖尾扣（從背後過肩鏡頭極具辨識度）
-  g.box([0.042, 0.048, 0.38], [0, 0.84, -0.08], 1, palette.trimMetal, [-0.32, 0, 0], 0.008);
-  g.box([0.046, 0.26, 0.055], [0, 0.56, -0.44], 1, palette.trimMetal, [0.35, 0, 0], 0.008);
-  g.octahedron(0.046, [0, 0.42, -0.49], [0.85, 1.1, 0.72], 1, palette.trimBright);
 
   const { geometry, partCount } = g.merge();
   const mesh = new Mesh(geometry, material);

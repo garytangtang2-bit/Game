@@ -147,6 +147,11 @@ export class DamageNumbers {
     }
   }
 
+  /** 顯示／隱藏整個傷害數字層（供展示模式 H 鍵切換使用，保留現有浮動數字） */
+  setVisible(visible: boolean): void {
+    this.layer.classList.toggle('hidden', !visible);
+  }
+
   clear(): void {
     for (const it of this.items) it.el.remove();
     this.items.length = 0;

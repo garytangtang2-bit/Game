@@ -199,13 +199,24 @@ export class VfxManager {
    * @param dt 遊戲時間（受慢動作影響）
    * @param realDt 真實時間（realTime 特效用）
    * @param camera 主鏡頭（餵給需要面向鏡頭的特效）
+   * @param paused 展示模式凍結旗標：為 true 時完全跳過所有特效（含 realTime 特效）的時間推進與回收
    */
-  update(dt: number, realDt: number, camera?: Camera): void {
+  update(dt: number, realDt: number, camera?: Camera, paused = false): void {
     if (!Number.isFinite(dt) || dt < 0) return;
     const camPos = camera ? this.tmpA.setFromMatrixPosition(camera.matrixWorld) : null;
     if (camPos) {
       this.lastCamPos.copy(camPos);
       this.hasCamPos = true;
+    }
+    if (paused) {
+      // 展示模式凍結：僅同步鏡頭供朝向鏡頭的粒子維持正確投影，完全不呼叫 inner.update，令 realTime 與一般特效一齊定格
+      for (let i = 0; i < this.active.length; i++) {
+        const inner = this.active[i]!.inner;
+        if (camera && inner.setCamera) inner.setCamera(camera);
+        else if (camPos && inner.setCameraPosition) inner.setCameraPosition(camPos);
+      }
+      this.syncLightPool();
+      return;
     }
     for (let i = this.active.length - 1; i >= 0; i--) {
       const t = this.active[i]!;

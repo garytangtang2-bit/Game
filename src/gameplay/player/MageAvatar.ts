@@ -10,7 +10,7 @@ import {
 import { CastVfxRig } from '../character/CastVfxRig';
 import { CharacterAnimController } from '../character/CharacterAnimController';
 import {
-  createAccessoryDetailMaterial, PLAYER_CHAR_STYLE, styleKayKitCharacter,
+  createAccessoryDetailMaterial, PLAYER_CHAR_STYLE, type RobeSwayUniforms, styleKayKitCharacter,
 } from '../character/CharacterMaterials';
 import {
   buildArcaneFocusMesh, buildBodyAccessoriesMesh, buildHoodTrimMesh,
@@ -18,6 +18,7 @@ import {
 } from '../character/CharacterParts';
 import { FlightTrailPool } from '../character/FlightTrailPool';
 import { FootGroundIK } from '../character/FootGroundIK';
+import { HeroEyes } from '../character/HeroEyes';
 import { applyHeroProportions, type HeroProportionStats } from '../character/HeroProportions';
 import { addHeroRobeSkirt } from '../character/HeroRobeSkirt';
 import { HitFlashController } from '../character/HitFlash';
@@ -60,6 +61,14 @@ export class MageAvatar {
   private anim: CharacterAnimController | null = null;
   private proportions: HeroProportionStats | null = null;
   private cloth: ShaderCloth | null = null;
+  private eyes: HeroEyes | null = null;
+  private robeSway: RobeSwayUniforms | null = null;
+  private eyeLeftHex = '#ff6a1a';
+  private eyeRightHex = '#ffaa33';
+  private swayVelX = 0;
+  private swayFwd = 0;
+  private swayFly = 0;
+  private swaySpeed = 0;
   private handArcs: HandLightningArcs | null = null;
   private accMat: MeshStandardMaterial | null = null;
   private accTimeUniform: { value: number } | null = null;
@@ -124,20 +133,22 @@ export class MageAvatar {
     this.proportions = applyHeroProportions(model, gltf.animations);
     const { chestAcc, staffMount, headAcc } = this.proportions.anchors;
 
-    // 1) 主體材質細節著色器（布紋、金飾微閃、皮革壓紋、夕陽輪廓光）並隱藏僵硬靜態 Rogue_Cape
-    styleKayKitCharacter(model, PLAYER_CHAR_STYLE);
-    // 1b) 長袍下擺加長到小腿（共用長袍材質，要喺 style 之後先加）
+    // 1) A7 主體分色著色器（深靛藍內袍、深酒紅兜帽、皮革啡、兜帽深影面、0 閃點）並隱藏靜態 Rogue_Cape
+    this.robeSway = styleKayKitCharacter(model, PLAYER_CHAR_STYLE);
+    // 1b) A7 三層前開衩長袍（遮住靴身）＋垂落軟布披肩（共用長袍材質，0 新 shader）
     addHeroRobeSkirt(model);
+    // 1c) A7 兜帽深影內雙眼發光網格（跟隨頭骨與當前元素色，0 換材質）
+    this.eyes = new HeroEyes(model, headAcc, this.eyeLeftHex, this.eyeRightHex);
 
-    // 2) assembleObject 風格多零件合併裝飾（掛載於已抵消非均勻縮放的錨點，零變形）
+    // 2) assembleObject 風格多零件合併裝飾（精簡主角版：只留領口與腰帶扣幼金邊，去四方肩甲）
     const acc = createAccessoryDetailMaterial(PLAYER_CHAR_STYLE);
     this.accMat = acc.material;
     this.accTimeUniform = acc.timeUniform;
     const handL = model.getObjectByName('handl') ?? model;
     const handR = model.getObjectByName('handr') ?? model;
 
-    const bodyAcc = buildBodyAccessoriesMesh(PLAYER_PART_PALETTE, acc.material, 11);
-    const hoodAcc = buildHoodTrimMesh(PLAYER_PART_PALETTE, acc.material, 73);
+    const bodyAcc = buildBodyAccessoriesMesh(PLAYER_PART_PALETTE, acc.material, 11, true);
+    const hoodAcc = buildHoodTrimMesh(PLAYER_PART_PALETTE, acc.material, 73, true);
     const focusAcc = buildArcaneFocusMesh(PLAYER_PART_PALETTE, acc.material, 149);
     chestAcc.add(bodyAcc.mesh);
     headAcc.add(hoodAcc.mesh);
@@ -189,9 +200,12 @@ export class MageAvatar {
     this.anim?.setCastHold(false, resumeSpeedMul);
   }
 
-  /** 更新左右手裝備元素對應的魔光與符文環顏色 */
+  /** 更新左右手裝備元素對應的魔光、符文環與兜帽發光眼顏色（純 uniform 更新，零材質切換） */
   setHandElementColors(leftHex: string, rightHex: string): void {
+    this.eyeLeftHex = leftHex;
+    this.eyeRightHex = rightHex;
     this.castVfx.setColors(leftHex, rightHex);
+    this.eyes?.setElementColors(leftHex, rightHex);
   }
 
   /** 施法瞬間加劇指定手部發光並觸發 2–4 m 紫色電弧放電（自動衰減） */
@@ -382,6 +396,11 @@ export class MageAvatar {
     this.blinkClock = 0;
     this.squash = 0;
     this.squashVel = 0;
+    this.swayVelX = 0;
+    this.swayFwd = 0;
+    this.swayFly = 0;
+    this.swaySpeed = 0;
+    this.robeSway?.flow.value.set(0, 0, 0, 0);
     this.castVfx.reset();
     this.cloth?.reset();
     this.footIK.reset();
@@ -545,6 +564,16 @@ export class MageAvatar {
       dt, state.velocity.x, state.verticalSpeed, state.velocity.z, state.yaw,
       clothPulse, this.footIK.groundWorldY, this.physics, flightClothFactor,
     );
+    // 驅動三層長袍下擺與披肩 GPU 柔擺（走路／跑／飛行平滑阻尼，零每幀配置）
+    if (this.robeSway) {
+      const sk = 1 - Math.exp(-9.0 * dt);
+      this.swayVelX += (-localRight - this.swayVelX) * sk;
+      this.swayFwd += (localFwd - this.swayFwd) * sk;
+      this.swayFly += (flightClothFactor - this.swayFly) * sk;
+      this.swaySpeed += (speed - this.swaySpeed) * sk;
+      this.robeSway.time.value += dt;
+      this.robeSway.flow.value.set(this.swayVelX, this.swayFwd, this.swayFly, this.swaySpeed);
+    }
     this.hitFlash.update(dt);
 
     this.wasGrounded = state.grounded;
@@ -579,6 +608,8 @@ export class MageAvatar {
   dispose(): void {
     this.anim?.dispose();
     this.cloth?.dispose();
+    this.eyes?.dispose();
+    this.eyes = null;
     this.poseRig.dispose();
     this.trailPool.dispose();
     this.castVfx.dispose();

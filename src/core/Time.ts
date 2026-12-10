@@ -93,6 +93,22 @@ export class Time {
     return steps;
   }
 
+  /**
+   * 展示模式凍結幀：只更新真實時間 realDelta（供自由鏡頭平滑移動用），
+   * 完全不推進遊戲時間 elapsed、物理累積器 accumulator、hitstop 倒數，確保退出時無縫續接。
+   */
+  beginFrozen(nowMs: number): number {
+    const now = nowMs / 1000;
+    if (this.last < 0) this.last = now;
+    this.realDelta = Math.min(Math.max(0, now - this.last), MAX_FRAME_DT);
+    this.last = now;
+    this.realElapsed += this.realDelta;
+    this.frame++;
+    this.delta = 0;
+    this.heroDelta = 0;
+    return 0;
+  }
+
   /** 暫停後恢復時呼叫，避免把暫停期間的時間算進去 */
   resetClock(): void {
     this.last = -1;

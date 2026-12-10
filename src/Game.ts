@@ -20,6 +20,7 @@ import { collectPerfDebugReport, type PerfDebugReport } from './core/PerfDebug';
 import type { Settings } from './core/Settings';
 import { FIXED_DT, Time } from './core/Time';
 import { IntroSequence } from './gameplay/camera/IntroCamera';
+import { PhotoCamera } from './gameplay/camera/PhotoCamera';
 import { ThirdPersonCamera } from './gameplay/camera/ThirdPersonCamera';
 import { PlayerFeel, type PlayerFeelReport } from './gameplay/player/PlayerFeel';
 import { MatchDirector, type MatchStats } from './gameplay/MatchDirector';
@@ -65,7 +66,9 @@ import { resolveVfxId, VFX_IDS, VFX_LIBRARY } from './vfx/VfxLibrary';
 import { UltChargeShow } from './vfx/UltChargeShow';
 import { VfxManager } from './vfx/VfxManager';
 
-export type GameState = 'loading' | 'title' | 'intro' | 'playing' | 'paused' | 'ended' | 'bench';
+export type GameState = 'loading' | 'title' | 'intro' | 'playing' | 'paused' | 'photo' | 'ended' | 'bench';
+/** 展示模式介面顯示階段：預設只留提示 → 全隱藏 → 全顯示（含戰鬥 HUD 與傷害數字） */
+type PhotoHudMode = 'hint-only' | 'all-hidden' | 'all-visible';
 export type FrameHook = (realDt: number) => void;
 
 export interface SkillDemoResult {
@@ -186,6 +189,8 @@ export class Game {
   readonly input: Input;
   readonly pipeline: RenderPipeline;
   readonly camera: ThirdPersonCamera;
+  /** S2 展示模式自由鏡頭 */
+  readonly photoCamera = new PhotoCamera();
   readonly atmosphere: Atmosphere;
   readonly level: ArenaLevel;
   readonly ultSkyShift: UltSkyShift;
@@ -223,6 +228,9 @@ export class Game {
   private readonly tmpFinisherCenter = new Vector3();
   private pendingVictory = false;
   private readonly screenFlashEl: HTMLDivElement;
+  /** S2 展示模式角落操作提示與目前 HUD 顯示階段 */
+  private readonly photoHintEl: HTMLDivElement;
+  private photoHudMode: PhotoHudMode = 'hint-only';
   private screenFlashAlpha = 0;
   private screenFlashPeak = 0;
   private screenFlashAge = 0;
@@ -344,6 +352,10 @@ export class Game {
     this.screenFlashEl = document.createElement('div');
     this.screenFlashEl.className = 'screen-flash';
     ui.append(this.screenFlashEl);
+    this.photoHintEl = document.createElement('div');
+    this.photoHintEl.className = 'photo-mode-hint hidden';
+    this.photoHintEl.textContent = '展示模式：WASD 移動・Space／C 升降・Shift 加速・H 介面・P 返回';
+    ui.append(this.photoHintEl);
     this.skills.juice.setVisualHooks(
       (amt) => this.atmosphere.setSkyDarken(amt),
       (intensity, kind) => this.triggerScreenFlash(intensity, kind),
@@ -374,9 +386,9 @@ export class Game {
     this.wireCombat();
     this.wireEvents();
     installAudioHooks(this.skills, this.level.terrain.deformer);
-    // 遊戲進行中點擊畫布即請求進入 Pointer Lock（?debug 若無法鎖定則自動切換為 debug-fallback）
+    // 遊戲進行中或展示模式下點擊畫布即請求進入 Pointer Lock（?debug 若無法鎖定則自動切換為 debug-fallback）
     canvas.addEventListener('pointerdown', () => {
-      if ((this.state === 'playing' || this.state === 'intro') && !this.input.isPointerLocked) {
+      if ((this.state === 'playing' || this.state === 'intro' || this.state === 'photo') && !this.input.isPointerLocked) {
         void this.tryLockPointer();
       }
     });
@@ -591,6 +603,9 @@ export class Game {
       this.bossStartPos,
     );
     this.pause.close();
+    this.photoHintEl.classList.add('hidden');
+    this.input.setPhotoMode(false);
+    this.damageNumbers.setVisible(true);
     this.hud.setVisible(true);
     this.enemyMarker.setVisible(true);
     this.syncHud();
@@ -675,6 +690,60 @@ export class Game {
     void this.tryLockPointer();
   }
 
+  /** 進入展示模式（P 鍵）：凍結全部戰鬥、動畫、物理與特效，切換至自由鏡頭並預設隱藏 HUD */
+  private enterPhotoMode(): void {
+    if (this.state !== 'playing') return;
+    this.state = 'photo';
+    this.photoCamera.enter(this.camera.camera, this.player.position);
+    this.input.setEnabled(false);
+    this.input.setPhotoMode(true);
+    this.helpOverlay.hideAll();
+    this.speedLines.hide();
+    this.photoHudMode = 'hint-only';
+    this.applyPhotoHud();
+    gameAudio.setPaused(true);
+  }
+
+  /** 退出展示模式（P 鍵或 Esc）：完全還原第三人稱鏡頭、HUD 與遊戲時間線 */
+  private exitPhotoMode(): void {
+    if (this.state !== 'photo') return;
+    this.input.setPhotoMode(false);
+    this.photoCamera.exit(this.camera.camera);
+    this.photoHintEl.classList.add('hidden');
+    const showHud = !this.ultCinematic.hidesHud && this.endDelayTimer < 0;
+    this.hud.setVisible(showHud);
+    this.enemyMarker.setVisible(showHud);
+    this.damageNumbers.setVisible(true);
+    this.playerFeel.dodgeIndicator.el.style.visibility = '';
+    this.playerFeel.vignette.el.style.visibility = '';
+    this.state = 'playing';
+    this.input.setEnabled(true);
+    this.time.resetClock();
+    this.pipeline.dynamicRes.reset();
+    gameAudio.setPaused(false);
+  }
+
+  /** 展示模式下按 H 循環切換介面：只留提示 → 全隱藏（連提示） → 全顯示（含戰鬥 HUD 與傷害數字） */
+  private cyclePhotoHud(): void {
+    this.photoHudMode = this.photoHudMode === 'hint-only'
+      ? 'all-hidden'
+      : this.photoHudMode === 'all-hidden'
+        ? 'all-visible'
+        : 'hint-only';
+    this.applyPhotoHud();
+  }
+
+  private applyPhotoHud(): void {
+    const showBattleHud = this.photoHudMode === 'all-visible';
+    const showHint = this.photoHudMode !== 'all-hidden';
+    this.hud.setVisible(showBattleHud);
+    this.enemyMarker.setVisible(showBattleHud);
+    this.damageNumbers.setVisible(showBattleHud);
+    this.playerFeel.dodgeIndicator.el.style.visibility = showBattleHud ? '' : 'hidden';
+    this.playerFeel.vignette.el.style.visibility = showBattleHud ? '' : 'hidden';
+    this.photoHintEl.classList.toggle('hidden', !showHint);
+  }
+
   private toTitle(): void {
     this.ultCinematic.cancel();
     this.state = 'title';
@@ -689,6 +758,9 @@ export class Game {
     this.input.setEnabled(false);
     this.input.exitPointerLock();
     this.pause.close();
+    this.photoHintEl.classList.add('hidden');
+    this.input.setPhotoMode(false);
+    this.damageNumbers.setVisible(true);
     this.pipeline.setPixelRatioOverride(1.0);
     this.title.show();
   }
@@ -857,12 +929,18 @@ export class Game {
       const v = this.debug.toggle();
       this.bus.emit('debug:toggle', { visible: v });
     };
+    this.input.onPhotoToggle = () => {
+      if (this.state === 'playing') this.enterPhotoMode();
+      else if (this.state === 'photo') this.exitPhotoMode();
+    };
     this.input.onPauseKey = () => {
-      if (this.state === 'playing') this.enterPause('user');
+      if (this.state === 'photo') this.exitPhotoMode();
+      else if (this.state === 'playing') this.enterPause('user');
       else if (this.state === 'paused') void this.resume();
     };
     this.input.onHelpToggle = () => {
-      this.uiState.toggleHelp();
+      if (this.state === 'photo') this.cyclePhotoHud();
+      else this.uiState.toggleHelp();
     };
     this.pause.onResume = () => void this.resume();
     this.bus.on('pointerlock:changed', ({ locked }) => {
@@ -877,7 +955,9 @@ export class Game {
         return;
       }
       this.uiState.pointerLockState = 'unlocked';
-      if (this.state === 'playing') this.enterPause('pointerlock');
+      // 展示模式中按 Esc 會先由瀏覽器解除 Pointer Lock：等同按 P 退出展示模式，避免與暫停選單衝突
+      if (this.state === 'photo') this.exitPhotoMode();
+      else if (this.state === 'playing') this.enterPause('pointerlock');
     });
     this.bus.on('game:restart', () => this.restart());
     this.bus.on('game:toTitle', () => this.toTitle());
@@ -908,6 +988,8 @@ export class Game {
     this.camera.sensitivity = this.settings.sensitivity;
     this.camera.invertY = this.settings.invertY;
     this.camera.shakeScale = this.settings.cameraShake;
+    this.photoCamera.sensitivity = this.settings.sensitivity;
+    this.photoCamera.invertY = this.settings.invertY;
     gameAudio.applySettings(this.settings);
     this.applyCameraTuning();
     const dr = this.pipeline.dynamicRes;
@@ -922,7 +1004,8 @@ export class Game {
   }
 
   private readonly frame = (now: number): void => {
-    const steps = this.time.begin(now);
+    const photo = this.state === 'photo';
+    const steps = photo ? this.time.beginFrozen(now) : this.time.begin(now);
     const realDt = this.time.realDelta;
     const gameDt = this.time.delta;
     // 主角時間：大招前搖世界慢動作期間照真實時間（施法動作、披風、手光唔會慢）
@@ -965,23 +1048,25 @@ export class Game {
       // 開局過場中同步推進 Boss 破土升起狀態（不攻擊）
       this.opponent.think(realDt, this.player.position, true, () => {});
     }
-    this.physics.interpolate(this.time.alpha);
-    this.avatar.update(simulating || this.state === 'ended' ? heroDt : realDt, {
-      velocity: this.player.velocity,
-      verticalSpeed: this.player.verticalSpeed,
-      yaw: this.player.yaw,
-      grounded: this.player.grounded,
-      dashing: this.player.dashing,
-      hovering: this.player.hovering,
-      isFlying: this.player.isFlying,
-      isBoosting: this.player.isBoosting,
-      localAcceleration: this.player.localAcceleration,
-    });
-    // 結算畫面背後 Boss 崩塌未完都要行完
-    if (this.state === 'ended' && !this.opponent.alive) {
-      this.opponent.think(realDt, this.player.position, this.playerHp > 0, (ev) => this.handleDamage(ev));
+    if (!photo) {
+      this.physics.interpolate(this.time.alpha);
+      this.avatar.update(simulating || this.state === 'ended' ? heroDt : realDt, {
+        velocity: this.player.velocity,
+        verticalSpeed: this.player.verticalSpeed,
+        yaw: this.player.yaw,
+        grounded: this.player.grounded,
+        dashing: this.player.dashing,
+        hovering: this.player.hovering,
+        isFlying: this.player.isFlying,
+        isBoosting: this.player.isBoosting,
+        localAcceleration: this.player.localAcceleration,
+      });
+      // 結算畫面背後 Boss 崩塌未完都要行完
+      if (this.state === 'ended' && !this.opponent.alive) {
+        this.opponent.think(realDt, this.player.position, this.playerHp > 0, (ev) => this.handleDamage(ev));
+      }
+      this.opponent.update(simulating ? gameDt : realDt);
     }
-    this.opponent.update(simulating ? gameDt : realDt);
 
     if (this.state === 'intro') {
       const res = this.intro.update(realDt, this.camera.camera);
@@ -1047,6 +1132,18 @@ export class Game {
       this.syncHud();
       this.helpOverlay.update(realDt, this.uiState, this.state === 'playing');
       this.speedLines.update(realDt, this.uiState.isFlying && this.uiState.isBoosting);
+    } else if (photo) {
+      // 展示模式：僅以真實時間驅動自由鏡頭；若玩家按 H 顯示 HUD，則以 dt=0 重投影傷害數字與敵人標記
+      this.input.consumeLook(this.look);
+      this.photoCamera.update(realDt, this.input, this.camera.camera, this.look);
+      if (this.photoHudMode === 'all-visible') {
+        this.damageNumbers.update(0, this.camera.camera);
+        this.enemyMarker.update(
+          this.camera.camera, this.opponent.position,
+          this.opponent.hp, this.opponent.maxHp, this.opponent.alive,
+          15.8, this.uiState.bossTelegraphProgress, this.uiState.bossEnraged,
+        );
+      }
     } else if (this.state === 'title' || this.state === 'loading') {
       this.updateTitleCamera(realDt);
     }
@@ -1056,15 +1153,15 @@ export class Game {
       this.camera.camera.updateMatrixWorld(true);
     }
 
-    this.vfx.update(simulating ? gameDt : realDt, realDt, this.camera.camera);
-    this.level.update(simulating ? gameDt : realDt, this.time.elapsed, this.camera.camera, this.player.position, this.opponent.position);
+    this.vfx.update(photo ? 0 : (simulating ? gameDt : realDt), photo ? 0 : realDt, this.camera.camera, photo);
+    this.level.update(photo ? 0 : (simulating ? gameDt : realDt), this.time.elapsed, this.camera.camera, this.player.position, this.opponent.position);
     this.atmosphere.update();
     this.syncVfxSceneGrade();
     gameAudio.update(realDt, this.camera.camera, this.player, this.state === 'playing' && this.opponent.alive && this.playerHp > 0);
-    this.updateScreenFlash(realDt);
+    if (!photo) this.updateScreenFlash(realDt);
     if (this.physicsDebug) this.physics.updateDebug();
     this.lightMonitor.record(this.scene, this.camera.camera, this.time.realElapsed);
-    this.pipeline.render(realDt);
+    this.pipeline.render(photo ? 0 : realDt);
     if (simulating) this.pipeline.dynamicRes.update(realDt);
     this.updateDebugStats(realDt);
     this.input.endFrame();
