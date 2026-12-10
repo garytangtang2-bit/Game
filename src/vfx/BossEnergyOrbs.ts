@@ -132,6 +132,8 @@ export class BossEnergyOrbs {
   update(dt: number, playerChest: Vector3, playerAlive: boolean, groundAt: (x: number, z: number) => number, cb: OrbCallbacks): void {
     this.time += dt;
     for (const m of [this.coreMat, this.shellMat]) m.uniforms.uTime!.value = this.time;
+    // R6-8（第 6 次評審：熔岩球預警圈淡）：4 Hz 明暗閃（亮 1.25／暗 0.4），一眼見到「要閃開」
+    this.warnMat.opacity = Math.sin(this.time * Math.PI * 8) > 0 ? 1.25 : 0.4;
     for (const orb of this.orbs) {
       if (!orb.active) continue;
       orb.age += dt;
