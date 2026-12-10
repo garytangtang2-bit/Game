@@ -201,8 +201,11 @@ export class ThirdPersonCamera {
       this.currentDistance = this.distance + this.extraDistance;
       this.initialized = true;
     } else {
-      const kx = damp(data.followSharpnessXZ, realDt);
-      const ky = damp(data.followSharpnessY, realDt);
+      // 瞬移／閃避跟隨：參考片用「鏡頭慢半拍」，但實測我哋鏡頭近（6.6 m），飛行瞬移 75 m/s 橫閃時連原本跟隨（24）
+      // 都追唔切，角色衝出畫面邊（NDC 1.02–1.28）→ 反過嚟閃緊時跟得更貼（最多 ×2.2），閃完隨 dodgeWeight 慢慢放返
+      const lagMul = 1 + 1.2 * this.dodgeWeight;
+      const kx = damp(data.followSharpnessXZ * lagMul, realDt);
+      const ky = damp(data.followSharpnessY * lagMul, realDt);
       this.pivot.x += (this.pivotTarget.x - this.pivot.x) * kx;
       this.pivot.z += (this.pivotTarget.z - this.pivot.z) * kx;
       this.pivot.y += (this.pivotTarget.y - this.pivot.y) * ky;
