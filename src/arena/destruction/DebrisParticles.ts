@@ -4,7 +4,8 @@ import {
   MeshStandardMaterial, Quaternion, ShaderMaterial, UniformsLib, UniformsUtils, Vector3,
 } from 'three';
 import type { QualityLevel } from '../../render/Quality';
-import { islandEdgeRadius, sampleIslandHeight, stonePathFactor } from '../islandGeo';
+import { curvedStonePathFactor } from '../ground/GroundPathField';
+import { islandEdgeRadius, sampleIslandHeight } from '../islandGeo';
 import { buildChippedRockChipGeo } from '../ProceduralStoneTex';
 import { SATELLITE_ISLANDS } from './arenaBuildings';
 import { GroundCracks } from './GroundCracks';
@@ -17,7 +18,7 @@ import { KEY_LIGHT_DIR } from './StoneSurfacePatch';
 function debrisGroundY(x: number, z: number): number | null {
   const r = Math.hypot(x, z);
   if (r < islandEdgeRadius(Math.atan2(z, x)) - 0.3) {
-    return sampleIslandHeight(x, z) + (stonePathFactor(x, z) > 0.19 ? 0.09 : 0);
+    return sampleIslandHeight(x, z) + (curvedStonePathFactor(x, z) > 0.19 ? 0.09 : 0);
   }
   for (const sat of SATELLITE_ISLANDS) {
     if (Math.hypot(x - sat.x, z - sat.z) < sat.radius * 0.92) return sat.topY;

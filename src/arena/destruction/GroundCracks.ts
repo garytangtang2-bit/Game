@@ -3,7 +3,8 @@ import {
   InstancedBufferAttribute, InstancedBufferGeometry, Mesh, PlaneGeometry,
   RingGeometry, ShaderMaterial, UniformsLib, UniformsUtils,
 } from 'three';
-import { islandEdgeRadius, sampleIslandHeight, stonePathFactor } from '../islandGeo';
+import { curvedStonePathFactor } from '../ground/GroundPathField';
+import { islandEdgeRadius, sampleIslandHeight } from '../islandGeo';
 
 interface CrackSlot {
   active: boolean;
@@ -116,7 +117,8 @@ function crackGroundY(x: number, z: number, radius: number): number {
     const a = k * Math.PI * 0.5 + 0.4;
     y = Math.max(y, sampleIslandHeight(x + Math.cos(a) * r, z + Math.sin(a) * r));
   }
-  const onSlabs = stonePathFactor(x, z) > 0.19;
+  // GR2c：石板已跟新版彎路
+  const onSlabs = curvedStonePathFactor(x, z) > 0.19;
   return y + (onSlabs ? 0.1 : 0.0);
 }
 

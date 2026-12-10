@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, Color, Vector3 } from 'three';
+import { curvedStonePathFactor } from './ground/GroundPathField';
 
 /** 主浮空島基準半徑（直徑約 72 m，令邊緣懸崖與下方雲海自然入鏡） */
 export const ISLAND_RADIUS = 36;
@@ -62,9 +63,13 @@ export function sampleBaseIslandHeight(x: number, z: number): number {
   const edge = islandEdgeRadius(angle);
   const t = Math.min(1, r / Math.max(1, edge));
 
-  const pf = stonePathFactor(x, z);
+  // GR2c（Gary 12-10 截圖：路邊同岔口露泥、「石未夠多」）：墊高路脊原本跟舊版直路（stonePathFactor），
+  // 但石板同草跟新版彎路（curvedStonePathFactor）擺 → 舊路脊陡邊處地形網格高過高度函數，石板同草被埋，
+  // 露出大片泥窪；改為跟新版彎路墊高，地形、石板、草、角色腳底全部用同一條路線
+  const pf = curvedStonePathFactor(x, z);
   // 主石板走道與中央高台略微墊高（+1.15 m），令玩家站於走道上時俯瞰兩側草坡與雲海
-  const ridge = pf * 1.15 * (1 - smoothstep(0.76, 0.96, t));
+  // GR2c：跟新彎路後由 1.15 → 0.5 m，路邊斜坡變緩（1.15 m 會變成兩邊陡泥坡嘅堤道）
+  const ridge = pf * 0.5 * (1 - smoothstep(0.76, 0.96, t));
   const centerDome = Math.max(0, 1 - (r / 20) * (r / 20)) * 0.45;
   const blend = smoothstep(5, 16, r) * (1 - smoothstep(edge - 6, edge, r));
   const hills =

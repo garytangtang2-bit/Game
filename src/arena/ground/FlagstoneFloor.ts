@@ -123,8 +123,9 @@ export class FlagstoneFloor {
     const tmpCol = new Color();
 
     // 以 0.58 m 錯縫網格沿自然彎曲石路與中心廣場鋪設缺角倒角石板（半徑 35 m 內）
-    const step = 0.58;
-    const maxGrid = 60;
+    // GR2b（Gary 12-10 截圖：「石未夠多」，路邊同岔口露泥）：網格 0.58 → 0.50 m（約多 35% 石板），maxGrid 跟住加到 72 保持 36 m 範圍
+    const step = 0.50;
+    const maxGrid = 72;
     for (let row = -maxGrid; row <= maxGrid; row++) {
       const gz = row * step;
       const shift = (row & 1) * (step * 0.46);
@@ -154,10 +155,11 @@ export class FlagstoneFloor {
           gravelRaw.push(gx, gy + 0.015, gz2, gs, gsy, gs * (0.85 + rand() * 0.3), gyaw, gtx, gtz, tmpCol.getHex());
         }
 
-        if (pf < 0.15) continue;
+        if (pf < 0.10) continue;
 
-        // 最外圈（pf ∈ [0.15, 0.31]）布置厚重磨損路緣殘石（curb stones）與碎石青苔
-        if (pf < 0.31) {
+        // 最外圈（GR2b：pf ∈ [0.10, 0.20]，原本 [0.15, 0.31]）布置厚重磨損路緣殘石（curb stones）與碎石青苔；
+        // 石板向外鋪多一圈蓋住路邊泥帶，石邊直接駁入草地
+        if (pf < 0.20) {
           // GR2：路緣石 32% → 78%，令條路有清楚邊界（原本全島得 23 塊）
           if (rand() < 0.78) {
             const y = sampleIslandHeight(x, z);
@@ -189,8 +191,9 @@ export class FlagstoneFloor {
 
         const kind = FLAGSTONE_KINDS[Math.floor(rand() * FLAGSTONE_KINDS.length)]!;
         // GR2：石板放大 0.80–1.10 → 1.02–1.16 倍（格距 0.58 m），石縫收窄到約 3–8 cm
-        const sx = kind[0] * (1.02 + rand() * 0.14);
-        const sz = kind[1] * (1.02 + rand() * 0.14);
+        // GR2b：格距 0.50 m 下石板 0.92–1.04 倍（石縫約 2–6 cm）
+        const sx = kind[0] * (0.92 + rand() * 0.12);
+        const sz = kind[1] * (0.92 + rand() * 0.12);
         const sy = isOuter ? 0.14 + rand() * 0.08 : 0.10 + rand() * 0.055;
         const y = sampleIslandHeight(x, z);
         const yaw = Math.floor(rand() * 4) * (Math.PI * 0.5) + (rand() - 0.5) * 0.32;

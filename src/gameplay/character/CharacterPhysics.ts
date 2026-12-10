@@ -1,5 +1,6 @@
 import type { Collider, KinematicCharacterController, RigidBody } from '@dimforge/rapier3d-compat';
-import { islandEdgeRadius, sampleIslandHeight, stonePathFactor } from '../../arena/islandGeo';
+import { curvedStonePathFactor } from '../../arena/ground/GroundPathField';
+import { islandEdgeRadius, sampleIslandHeight } from '../../arena/islandGeo';
 import { CollisionGroups } from '../../physics/Groups';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 
@@ -22,7 +23,8 @@ export const CHAR_SEPARATION_HEIGHT_BAND = 1.80;
 
 /** 計算石板走道表層相對地形函數的平滑墊高（對應 PlazaSlabs 視覺厚度的平均頂面，避免腳陷入石板） */
 export function samplePathSlabLift(x: number, z: number): number {
-  const pf = stonePathFactor(x, z);
+  // GR2c：石板已改跟新版彎路鋪，腳底墊高跟住用 curvedStonePathFactor
+  const pf = curvedStonePathFactor(x, z);
   if (pf <= 0.28) return 0;
   const t = Math.min(1, Math.max(0, (pf - 0.28) / 0.24));
   const smooth = t * t * (3 - 2 * t);
