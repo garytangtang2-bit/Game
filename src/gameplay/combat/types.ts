@@ -77,7 +77,8 @@ export const COMBAT_CONST = {
   /** 風刃旋風：3 段連擊每段 150、擊飛約 4 m */
   windHitDamage: 150,
   windHitCount: 3,
-  windHitInterval: 0.12,
+  // 12-10 最後調整（F6「一下就完」）：三連斬 0.12 s 一下，總共 0.24 s 睇唔切 → 0.2 s（總共 0.4 s）
+  windHitInterval: 0.2,
   // 旋風加大 40%，命中半徑跟住 2.3 → 3.3 m
   // G10：技能整體放大 ×1.35（3.3 → 4.45），同特效尺寸一齊
   windHitRadius: 4.45,

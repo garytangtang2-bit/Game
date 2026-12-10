@@ -13,7 +13,8 @@ import { makeBeamMat } from './SimpleBossBeam';
  */
 const HEIGHT = 34;
 /** Gary 12-10「雷電太細條」：劈三下（每下新路徑）→ 壽命 0.34 → 0.52 s */
-const LIFE = 0.52;
+// 12-10 最後調整（F6「一下就完」，參考片重擊餘韻 0.6–2 s）：0.52 → 0.95 s，三下劈落平均拉開
+const LIFE = 0.95;
 const MAIN_SEGS = 12;
 const BRANCHES = 4;
 const BRANCH_SEGS = 6;
