@@ -1316,6 +1316,11 @@ export class Game {
     } else {
       this.tmpUltTarget.copy(aim.point);
     }
+    // 火神劍會自動鎖定 60 m 內嘅敵人（SkillManager.launchUltimateAtRelease）→ 運鏡落點用同一個位置，劍同鏡頭先對得上
+    const opp = this.opponent;
+    if (opp.alive && opp.position.distanceTo(this.player.position) < 60) {
+      this.tmpUltTarget.set(opp.position.x, sampleIslandHeight(opp.position.x, opp.position.z), opp.position.z);
+    }
     this.ultCinematic.start(this.camera.camera, feet, this.player.yaw, this.tmpUltTarget);
     this.syncHud();
   }

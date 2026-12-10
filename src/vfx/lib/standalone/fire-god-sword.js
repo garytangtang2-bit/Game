@@ -3023,6 +3023,11 @@ three = __toESM(three, 1);
 			const fracture = this._clamp01((this.time - FIRE_GOD_SWORD.detonation) / .065);
 			const swordVisible = this.time >= 1.95 && fracture < 1;
 			this.swordGroup.visible = swordVisible;
+			// 遊戲改動（Gary 12-10：大招要寫實質感嘅劍）：匯出劍可見度；fgsRealSword 時收起原本元素火劍，由遊戲嘅寫實劍跟位
+			if (this.scene.userData) {
+				this.scene.userData.fgsSwordVis = swordVisible;
+				if (this.scene.userData.fgsRealSword) this.swordGroup.visible = false;
+			}
 			let swordY = this.time < 1.95 ? 50.5 : 26.5;
 			if (swordVisible) {
 				const spawnAlpha = this._smoothstep(1.95, 2.38, this.time);
@@ -3042,6 +3047,7 @@ three = __toESM(three, 1);
 				// 遊戲改動（Gary 12-10：劍要由遠高過 Boss 嘅高空慢慢插落）：落地前劍身高度乘 group.userData.fgsLift
 				if (this.time < 6.25 && this.scene.userData && this.scene.userData.fgsLift) swordY *= this.scene.userData.fgsLift;
 				this.swordGroup.position.set(0, swordY, 0);
+				if (this.scene.userData) this.scene.userData.fgsSwordY = swordY;
 				const scaleXZ = .68 + .32 * this._easeOutCubic(emergeProg);
 				this.swordGroup.rotation.set(0, 0, 0);
 				this.swordGroup.scale.set(scaleXZ, 1, scaleXZ);

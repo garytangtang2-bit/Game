@@ -1,5 +1,8 @@
-import { Quaternion, Vector3, type PerspectiveCamera } from 'three';
+import { Matrix4, Quaternion, Vector3, type PerspectiveCamera } from 'three';
 import { sampleIslandHeight } from '../../arena/islandGeo';
+import {
+  ULT_SWORD_DETONATE_SEC, ULT_SWORD_IMPACT_SEC, ULT_SWORD_LENGTH, ultSwordTipHeight,
+} from '../../skills/fireGodSword';
 
 /**
  * 大招「星劍焚界」前搖預設運鏡（T14c）：
@@ -32,6 +35,37 @@ const CH_COUNT = 12;
 
 const DEG = Math.PI / 180;
 
+/** 劍落取景：由關鍵幀高空廣角過渡到程序化取景嘅秒數 */
+const STRIKE_BLEND_SEC = 0.6;
+/** 劍落取景 FOV 下限（度） */
+const STRIKE_FOV = 46;
+/** 命中後要框住嘅高度（m）：Boss 15 m＋爆炸火柱（實測 22 m 太近，成個畫面得火柱，睇唔到 Boss）→ 34 m */
+const STRIKE_AFTER_FRAME_H = 34;
+/** 劍未落地時，劍尖以上要入鏡嘅劍身長度（m）：見到劍尖同下半截劍身，唔使成把 52 m 劍入鏡 */
+/** 劍未落地時要入鏡嘅範圍：成把劍（劍尖→劍首＋4 m）；下限去到劍尖以下 28 m（Boss 等劍落近先入鏡＝先仰望把劍、再跟劍尖搖落 Boss） */
+const STRIKE_BLADE_SHOW = ULT_SWORD_LENGTH + 4;
+const STRIKE_BELOW_TIP = 28;
+/** 低機位仰拍：鏡頭離落點水平距離（m）、離地高度（m）、FOV 上限（度） */
+// 實測：鏡頭貼地 34 m 時劍只佔畫面兩成 → 抬高到 20 m、退後到 40 m，劍高空時佔畫面大半，落地前先搖落見 Boss
+const STRIKE_CAM_DIST = 40;
+const STRIKE_CAM_H = 20;
+const STRIKE_FOV_MAX = 82;
+/** 候選側移角度（度），由好睇到後備 */
+const STRIKE_TRY_DEG: readonly number[] = [28, -28, 55, -55, 0, 90, -90, 140, -140, 180];
+/** 鏡頭跟隨平滑率（1/s）：越大越貼，太大會跟住劍抖 */
+const STRIKE_FOLLOW = 4.5;
+/** 鏡頭相對「落點→主角」方向側移角度（度）：主角唔會擋住正中 */
+const STRIKE_SIDE_DEG = 28;
+/** 命中急震：振幅（m）、衰減率（1/s）、頻率（Hz，參考片 15–25 Hz 每 1–2 格換向） */
+const STRIKE_SHAKE_AMP = 0.9;
+const STRIKE_SHAKE_DECAY = 4.5;
+const STRIKE_SHAKE_HZ = 19;
+/** 劍身二次爆震幅（m） */
+const DETONATE_SHAKE_AMP = 0.5;
+/** 命中 FOV 收窄（度）同 Dutch 側傾（度） */
+const STRIKE_PUNCH_DEG = 8;
+const STRIKE_DUTCH_DEG = -5;
+
 /** 鏡頭段落時間表（秒，真實時間）；debugUltCinematic 會原樣回報 */
 export const ULT_CAM_SHOTS = {
   /** 低角度環繞：背後 → 左前方 */
@@ -40,10 +74,14 @@ export const ULT_CAM_SHOTS = {
   pushIn: [0.9, 1.7],
   /** 拉後升高至高空廣角 */
   wide: [1.7, 2.8],
-  /** Gary 12-10「太 Hea」：釋放後唔再即刻交返——側後高位望住半空主角＋火神劍劈落 Boss，命中一刻低角度打側（Dutch） */
-  strike: [2.8, 4.4],
+  /**
+   * Gary 12-10 20:10「運鏡好差，睇唔到大招特效；要集中清楚睇到把劍點出現、點向下攻擊」＋「飛高開大睇唔到劍」：
+   * 釋放後改用以落點為中心嘅程序化取景（見 strikePose），框住地面→劍尖，跟劍推近，命中急震；
+   * 命中後再留 1.5 s 睇爆炸同劍身二次爆
+   */
+  strike: [2.8, 2.8 + ULT_SWORD_IMPACT_SEC + 1.5],
   /** 交返第三人稱鏡頭（命中之後） */
-  blendOut: [4.4, 4.9],
+  blendOut: [2.8 + ULT_SWORD_IMPACT_SEC + 1.5, 2.8 + ULT_SWORD_IMPACT_SEC + 2.1],
 } as const;
 
 /** 前搖總長（秒）＝高空廣角結束＝大招釋放時刻 */
@@ -71,15 +109,7 @@ const KEY_TABLE: readonly (readonly number[])[] = [
   // 凌空舉杖（約 2.45 s）：鏡頭跟住升起、略為拉後，法杖指天同天頂魔法陣同框
   [2.20, 140, 6.0, 2.4, 0.9, 0.0, 0.0, 1.4, 0.0, 0.0, 56, 0, 0.0],
   [2.80, 34, 16.0, 12.0, 0.2, 1.0, 0.0, 2.4, 0.0, 0.38, 62, 0, 0.5],
-  // 劈落：由高空降到主角左後側 7 m 高，注視點靠向落點——半空主角、天上火神劍、Boss 同框
-  // R7-1（第 7 次評審：劍只係畫面頂一團橙光）：低機位向上望、FOV 加闊，劍身完整入鏡
-  [3.35, 30, 13.0, 2.2, 0.6, 2.0, 0.0, 10.0, 0.0, 0.42, 76, -3, 0.5],
-  // 命中（約 3.95 s）：再壓低、推近少少，鏡頭打側 −7°（Dutch tilt）加強衝擊
-  // Gary 12-10：命中格主角被擠到右邊切一半、睇唔到反衝動作 → 注視點靠落點 0.42 → 0.30、FOV 加闊
-  // Gary 12-10 武俠御劍：命中一刻主角收杖指向後要睇得清 → 半徑 10 → 7.5 m、注視點靠落點 0.30 → 0.22
-  [3.95, 56, 7.5, 2.4, 0.8, 1.0, 0.0, 2.0, 0.0, 0.22, 66, -6, 0.5],
-  // 命中後餘韻：慢慢回正
-  [4.40, 52, 7.8, 2.6, 0.8, 1.0, 0.0, 2.0, 0.0, 0.22, 64, -3, 0.5],
+  // 2.8 s 之後（劍落階段）唔再用關鍵幀，改由 strikePose 以落點為中心計
 ];
 const KEY_COUNT = KEY_TABLE.length;
 
@@ -115,6 +145,22 @@ export class UltCinematicCamera {
   private readonly gpQuat = new Quaternion();
   private readonly cinQuat = new Quaternion();
   private static readonly UP = new Vector3(0, 1, 0);
+  private static readonly FWD_Z = new Vector3(0, 0, 1);
+  /** 劍落取景：落點地面、鏡頭水平方向（落點→鏡頭）、平滑後位置／注視點、結果旋轉 */
+  private readonly targetGround = new Vector3();
+  private readonly strikeDir = new Vector3();
+  private readonly strikePos = new Vector3();
+  private readonly strikeLook = new Vector3();
+  private readonly strikeRaw = new Vector3();
+  private readonly strikeRawLook = new Vector3();
+  private readonly strikeQuat = new Quaternion();
+  private readonly strikeOut = new Vector3();
+  private readonly tmpPos2 = new Vector3();
+  private readonly rollQuat = new Quaternion();
+  private readonly tmpMat = new Matrix4();
+  private strikeInit = false;
+  /** 劍落取景平滑後 FOV（度） */
+  private strikeFovS = 66;
 
   /** 避牆拉近量（m）：撞牆即時拉近、離牆後平滑放返，避免跳動 */
   private collisionDeficit = 0;
@@ -144,6 +190,27 @@ export class UltCinematicCamera {
     this.right.set(Math.cos(heroYaw), 0, -Math.sin(heroYaw));
     this.targetAnchor.copy(targetPoint);
     this.targetAnchor.y += 2.0;
+    // 劍落取景方向：由落點望返主角嗰邊（主角喺前景），再側移 28° 避免主角擋正中
+    this.targetGround.copy(targetPoint);
+    this.strikeDir.set(heroFeet.x - targetPoint.x, 0, heroFeet.z - targetPoint.z);
+    if (this.strikeDir.lengthSq() < 4) this.strikeDir.copy(this.fwd).negate();
+    this.strikeDir.normalize();
+    // 實測：側移 28° 嗰個位，塔／樹會擋住 Boss → 依次試幾個角度，揀第一個由 Boss 胸口望鏡頭冇遮擋嘅
+    this.tmpPivot.copy(targetPoint);
+    this.tmpPivot.y += 7;
+    let chosen = STRIKE_SIDE_DEG;
+    for (const deg of STRIKE_TRY_DEG) {
+      this.tmpDir.copy(this.strikeDir).applyAxisAngle(UltCinematicCamera.UP, deg * DEG).multiplyScalar(STRIKE_CAM_DIST);
+      this.tmpDir.y = STRIKE_CAM_H - 7;
+      const len = this.tmpDir.length();
+      this.tmpDir.divideScalar(len);
+      if (this.probe(this.tmpPivot, this.tmpDir, len, 0.8) >= len - 0.5) {
+        chosen = deg;
+        break;
+      }
+    }
+    this.strikeDir.applyAxisAngle(UltCinematicCamera.UP, chosen * DEG);
+    this.strikeInit = false;
 
     // 將當前鏡頭位置換算成主角本地柱座標（方位角 0 = 正後方，逆時針經左側）
     this.tmpDir.copy(cam.position).sub(heroFeet);
@@ -227,6 +294,18 @@ export class UltCinematicCamera {
     if (Math.abs(roll) > 1e-4) cam.rotateZ(roll);
     this.cinQuat.copy(cam.quaternion);
 
+    // 3b) 劍落階段：由關鍵幀高空廣角平滑過渡到以落點為中心嘅程序化取景（主角喺幾高都唔影響）
+    const strikeT = t - ULT_CAM_SHOTS.strike[0];
+    let ws = 0;
+    let strikeFov = v[CH_FOV]!;
+    if (strikeT >= 0) {
+      strikeFov = this.strikePose(strikeT, realDt);
+      ws = smoother(strikeT / STRIKE_BLEND_SEC);
+      cam.position.lerp(this.strikeOut, ws);
+      this.cinQuat.slerp(this.strikeQuat, ws);
+      cam.quaternion.copy(this.cinQuat);
+    }
+
     // 4) 交返第三人稱：位置線性、旋轉球面插值、FOV 線性（五次曲線緩入緩出）
     const w = t > blendStart ? smoother((t - blendStart) / (blendEnd - blendStart)) : 0;
     if (w > 0) {
@@ -245,7 +324,7 @@ export class UltCinematicCamera {
       const want = Math.max(0, dist - safe);
       if (want > this.collisionDeficit) this.collisionDeficit = want;
       else this.collisionDeficit += (want - this.collisionDeficit) * (1 - Math.exp(-8 * realDt));
-      const pull = Math.min(this.collisionDeficit, dist - 0.35) * (1 - w);
+      const pull = Math.min(this.collisionDeficit, dist - 0.35) * (1 - w) * (1 - ws);
       if (pull > 0) cam.position.addScaledVector(this.tmpDir, -pull);
     }
     // 地形下限：鏡頭最低離地 0.35 m（低角度環繞時防止插入斜坡）
@@ -253,7 +332,7 @@ export class UltCinematicCamera {
     if (cam.position.y < ground) cam.position.y += (ground - cam.position.y) * (1 - w);
 
     // 6) 微震：儲能接近爆發時逐步加強（真實時間正弦，零配置）
-    const rumble = (0.01 + 0.045 * smoother((t - 2.1) / 0.7)) * (1 - w);
+    const rumble = (0.01 + 0.045 * smoother((t - 2.1) / 0.7)) * (1 - w) * (1 - ws);
     if (rumble > 1e-4) {
       cam.position.x += Math.sin(t * 37.0) * rumble;
       cam.position.y += Math.sin(t * 43.0 + 1.3) * rumble * 0.8;
@@ -262,7 +341,8 @@ export class UltCinematicCamera {
 
     // 7) FOV 呼吸（±0.6°、約 0.7 Hz）＋交返 FOV；只喺數值變動時更新投影矩陣
     const breathe = Math.sin(t * Math.PI * 2 * 0.7) * 0.6 * (1 - w);
-    const fov = v[CH_FOV]! + (gpFov - v[CH_FOV]!) * w + breathe;
+    const baseFov = v[CH_FOV]! + (strikeFov - v[CH_FOV]!) * ws;
+    const fov = baseFov + (gpFov - baseFov) * w + breathe * (1 - ws);
     if (Math.abs(fov - this.lastFov) > 0.01 || Math.abs(cam.fov - fov) > 0.01) {
       cam.fov = fov;
       cam.updateProjectionMatrix();
@@ -270,6 +350,71 @@ export class UltCinematicCamera {
     }
     cam.updateMatrixWorld(true);
     return true;
+  }
+
+  /**
+   * 劍落取景（施放後 tau 秒）：寫入 strikePos／strikeQuat，回傳 FOV。
+   * - 劍未落地：垂直框住「落點地面 → 劍尖以上 22 m 劍身」，劍越落鏡頭越推近；
+   * - 命中後：框住 Boss 同爆炸（22 m），20 Hz 急震＋FOV 收窄 8°＋Dutch −5°；劍身爆裂再震一次。
+   */
+  private strikePose(tau: number, realDt: number): number {
+    const after = tau - ULT_SWORD_IMPACT_SEC;
+    const tip = ultSwordTipHeight(tau);
+    // 實測（12-10 22:xx）：舊版「遠距離框晒成把劍」鏡頭離落點 70 m，劍得一條線 → 改低機位仰拍：
+    // 鏡頭貼地（3 m）企喺落點前 34 m，仰角夾住「Boss 腳下 → 劍尖以上 21 m 劍身」，劍大、有壓迫感
+    const top = after < 0 ? Math.max(STRIKE_AFTER_FRAME_H, tip + STRIKE_BLADE_SHOW) : STRIKE_AFTER_FRAME_H;
+    const aTop = Math.atan2(top - STRIKE_CAM_H, STRIKE_CAM_DIST);
+    const bot = after < 0 ? Math.max(-1, tip - STRIKE_BELOW_TIP) : -1;
+    const aBot = Math.atan2(bot - STRIKE_CAM_H, STRIKE_CAM_DIST);
+    const fovRaw = Math.min(STRIKE_FOV_MAX, Math.max(STRIKE_FOV, ((aTop - aBot) / DEG) * 1.12));
+    const pitch = (aTop + aBot) * 0.5;
+    this.strikeRaw.copy(this.targetGround).addScaledVector(this.strikeDir, STRIKE_CAM_DIST);
+    this.strikeRaw.y = this.targetGround.y + STRIKE_CAM_H;
+    this.strikeRawLook.copy(this.targetGround);
+    this.strikeRawLook.y += STRIKE_CAM_H + STRIKE_CAM_DIST * Math.tan(pitch);
+    if (!this.strikeInit) {
+      this.strikePos.copy(this.strikeRaw);
+      this.strikeLook.copy(this.strikeRawLook);
+      this.strikeFovS = fovRaw;
+      this.strikeInit = true;
+    } else {
+      const k = 1 - Math.exp(-STRIKE_FOLLOW * realDt);
+      this.strikePos.lerp(this.strikeRaw, k);
+      this.strikeLook.lerp(this.strikeRawLook, k);
+      this.strikeFovS += (fovRaw - this.strikeFovS) * k;
+    }
+
+    // 避牆：由注視點向鏡頭做球體掃掠，撞到建築就拉近
+    const pos = this.tmpPos2.copy(this.strikePos);
+    this.tmpDir.copy(pos).sub(this.strikeLook);
+    const d = this.tmpDir.length();
+    if (d > 0.5) {
+      this.tmpDir.divideScalar(d);
+      const safe = this.probe(this.strikeLook, this.tmpDir, d, 0.35);
+      if (safe < d) pos.copy(this.strikeLook).addScaledVector(this.tmpDir, safe);
+    }
+
+    // 命中急震（真實時間正弦，三軸唔同頻率）
+    let shake = after >= 0 ? STRIKE_SHAKE_AMP * Math.exp(-after * STRIKE_SHAKE_DECAY) : 0;
+    const det = tau - ULT_SWORD_DETONATE_SEC;
+    if (det >= 0) shake += DETONATE_SHAKE_AMP * Math.exp(-det * STRIKE_SHAKE_DECAY * 1.2);
+    if (shake > 1e-4) {
+      const w = Math.PI * 2 * STRIKE_SHAKE_HZ;
+      pos.x += Math.sin(tau * w) * shake;
+      pos.y += Math.sin(tau * w * 1.21 + 1.3) * shake * 0.8;
+      pos.z += Math.sin(tau * w * 0.89 + 2.6) * shake;
+    }
+    this.tmpMat.lookAt(pos, this.strikeLook, UltCinematicCamera.UP);
+    this.strikeQuat.setFromRotationMatrix(this.tmpMat);
+    // Dutch 側傾（命中先打側，之後慢慢回正）＋震動時微滾
+    const dutch = after >= 0 ? STRIKE_DUTCH_DEG * DEG * Math.exp(-after * 1.6) : 0;
+    const rollJit = shake * 0.035 * Math.sin(tau * Math.PI * 2 * 23);
+    this.rollQuat.setFromAxisAngle(UltCinematicCamera.FWD_Z, dutch + rollJit);
+    this.strikeQuat.multiply(this.rollQuat);
+    // 平滑狀態 strikePos 留返未震、未避牆嘅位置（唔會累積），畫面用 strikeOut
+    this.strikeOut.copy(pos);
+    const punch = after >= 0 ? STRIKE_PUNCH_DEG * Math.min(1, after / 0.05) * Math.exp(-after * 3) : 0;
+    return this.strikeFovS - punch;
   }
 
   /** 立即結束預設運鏡（鏡頭控制權即刻交返第三人稱鏡頭） */

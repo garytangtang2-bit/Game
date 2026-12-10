@@ -16,6 +16,8 @@ import type { SkyStrikeConfig } from './SkyStrikeSkill';
 export const FIRE_GOD_SWORD: SkyStrikeConfig = {
   element: 'fire', vfxId: 'standalone/fire-god-sword', vfxSize: 0.75, impactSec: 2.4,
   swordLift: 1.6,
+  // Gary 12-10：唔要元素火劍，要寫實質感嘅劍（UltRealSword；長度同原本特效劍一樣 70 × size）
+  realSwordLength: 70 * 0.75,
   // [施放後真實秒數, 特效時間線秒數]
   timeline: [[0, 1.95], [1.0, 3.0], [1.25, 3.5], [2.4, 6.25], [2.75, 6.9], [3.3, 7.7], [3.9, 8.6]],
   calm: true,
@@ -28,6 +30,18 @@ export const FIRE_GOD_SWORD: SkyStrikeConfig = {
 export const ULT_SWORD_IMPACT_SEC = FIRE_GOD_SWORD.impactSec;
 /** 大招劍特效最後一格（餘韻完結）：施放後真實秒數 */
 export const ULT_SWORD_END_SEC = FIRE_GOD_SWORD.timeline[FIRE_GOD_SWORD.timeline.length - 1]![0];
+/** 特效時間線秒數 → 施放後真實秒數（remapStrikeTime 嘅反函數） */
+function realTimeForEffect(effectSec: number): number {
+  const tl = FIRE_GOD_SWORD.timeline;
+  for (let i = 1; i < tl.length; i++) {
+    const [r0, e0] = tl[i - 1]!;
+    const [r1, e1] = tl[i]!;
+    if (effectSec <= e1) return r0 + (r1 - r0) * (e1 > e0 ? (effectSec - e0) / (e1 - e0) : 1);
+  }
+  return tl[tl.length - 1]![0];
+}
+/** 劍身爆裂二次爆（特效 8.25 s）嘅施放後真實秒數，供運鏡第二次震 */
+export const ULT_SWORD_DETONATE_SEC = realTimeForEffect(8.25);
 /** 劍身長度（m，已乘 size） */
 export const ULT_SWORD_LENGTH = 70 * FIRE_GOD_SWORD.vfxSize;
 

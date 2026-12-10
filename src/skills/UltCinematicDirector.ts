@@ -182,7 +182,8 @@ export class UltCinematicDirector {
     }
 
     // 8) 天色完全還原 → 結束
-    if (this.phaseVal === 'skyFade' && t >= finaleAt + ULT_SKY_FADE_SEC) {
+    // 實測：天色還原（命中後 1.5 s）同鏡頭交返開始係同一刻 → 以前一 idle 鏡頭就硬切；而家要等運鏡交返完先結束
+    if (this.phaseVal === 'skyFade' && t >= finaleAt + ULT_SKY_FADE_SEC && !camOn) {
       d.skyShift.setWeight(0);
       d.time.setWorldSlow(1);
       d.bars.setWeight(0);

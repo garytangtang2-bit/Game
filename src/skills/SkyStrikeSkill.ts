@@ -2,6 +2,7 @@ import { Group, Vector3 } from 'three';
 import { sampleIslandHeight } from '../arena/islandGeo';
 import { gameAudio } from '../audio';
 import { COMBAT_CONST, type SkillHazard } from '../gameplay/combat/types';
+import { UltRealSword } from '../vfx/UltRealSword';
 import type { VfxManager } from '../vfx/VfxManager';
 import type { PlayerVfxId, VfxHandle } from '../vfx/types';
 import type { ElementId, SkillCastContext, SkillEffect } from './types';
@@ -37,6 +38,8 @@ export interface SkyStrikeConfig {
   readonly calm?: boolean;
   /** 落地前劍身高度倍率（只火神劍用；特效庫讀 group.userData.fgsLift） */
   readonly swordLift?: number;
+  /** 寫實巨劍全長（m）：有就收起特效原本嘅元素火劍，改顯示程式生成嘅鋼劍（Gary 12-10） */
+  readonly realSwordLength?: number;
 }
 
 interface StrikeInstance {
@@ -47,6 +50,8 @@ interface StrikeInstance {
   /** 仲未撞地（傷害未結算） */
   pending: boolean;
   handle: VfxHandle | null;
+  /** 寫實巨劍（每個實例一把，預先建立） */
+  realSword: UltRealSword | null;
 }
 
 /**
@@ -66,7 +71,9 @@ export class SkyStrikeSkill implements SkillEffect {
     this.element = cfg.element;
     this.group.name = `skyStrike_${cfg.element}`;
     for (let i = 0; i < MAX_ACTIVE; i++) {
-      this.pool.push({ active: false, age: 0, targetPos: new Vector3(), ctx: null, pending: false, handle: null });
+      const realSword = cfg.realSwordLength ? new UltRealSword(cfg.realSwordLength) : null;
+      if (realSword) this.group.add(realSword.group);
+      this.pool.push({ active: false, age: 0, targetPos: new Vector3(), ctx: null, pending: false, handle: null, realSword });
     }
   }
 
@@ -94,6 +101,7 @@ export class SkyStrikeSkill implements SkillEffect {
     // R3-3：火神劍用「清爽」模式（特效庫讀 group.userData.fgsCalm，收起遮天大半球）
     inst.handle.group.userData['fgsCalm'] = this.cfg.calm === true;
     inst.handle.group.userData['fgsLift'] = this.cfg.swordLift ?? 1;
+    inst.handle.group.userData['fgsRealSword'] = inst.realSword !== null;
     inst.handle.seek?.(this.cfg.timeline[0]![1]);
     this.tmpSky.copy(inst.targetPos).setY(inst.targetPos.y + this.cfg.skyHeight * 0.5);
     gameAudio.play('meteorFall', this.tmpSky, 1, this.cfg.impactSec);
@@ -115,10 +123,28 @@ export class SkyStrikeSkill implements SkillEffect {
         inst.handle?.seek?.(tl[tl.length - 1]![1]);
         inst.handle?.stop();
         inst.handle = null;
+        inst.realSword?.setState(false, 0);
         continue;
       }
       inst.handle?.seek?.(remapTime(tl, inst.age));
+      this.syncRealSword(inst);
     }
+  }
+
+  /** 寫實劍跟特效劍位置：特效 group 本地 (0, swordY, 0) → 世界座標；落地前 0.5 s 開始燒紅 */
+  private syncRealSword(inst: StrikeInstance): void {
+    const rs = inst.realSword;
+    const h = inst.handle;
+    if (!rs || !h) return;
+    const ud = h.group.userData;
+    const vis = ud['fgsSwordVis'] === true;
+    const sy = typeof ud['fgsSwordY'] === 'number' ? ud['fgsSwordY'] : 0;
+    h.group.updateMatrixWorld(true);
+    this.tmpSky.set(0, sy, 0);
+    h.group.localToWorld(this.tmpSky);
+    rs.group.position.copy(this.tmpSky);
+    const heat = (inst.age - (this.cfg.impactSec - 0.5)) / 0.5;
+    rs.setState(vis, heat);
   }
 
   private triggerImpact(ctx: SkillCastContext, hit: Vector3): void {
@@ -205,11 +231,13 @@ export class SkyStrikeSkill implements SkillEffect {
       inst.ctx = null;
       inst.handle?.stop();
       inst.handle = null;
+      inst.realSword?.setState(false, 0);
     }
   }
 
   dispose(): void {
     this.reset();
+    for (const inst of this.pool) inst.realSword?.dispose();
   }
 }
 

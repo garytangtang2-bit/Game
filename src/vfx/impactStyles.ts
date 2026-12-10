@@ -109,7 +109,8 @@ const F = 1000 / 60;
  * Gary 12-10 試玩：「衝擊幀太短，畫面上基本上睇唔到」。參考片 60 fps 錄屏，但我哋實際遊戲時經常唔夠 60 fps、
  * 加上 hit-stop 同鏡頭震，1–2 格一閃就過；所以每拍撐 2.5 倍（火命中 7 格 → 約 0.29 s，大招 → 約 1.1 s）
  */
-const HOLD = 2.5;
+// Gary 12-10 21:4x（改高畫質之後衝擊幀睇得清楚晒）：「停頓時間有少少太長」→ 2.5 減到 1.7（火命中約 0.20 s、大招約 0.74 s）
+const HOLD = 1.7;
 
 /** 一拍（pose 只係俾 vendor 計時用；畫面由 manga 路線畫） */
 const b = (frames: number, look: MangaLook, ring = false): ImpactBeat => ({
