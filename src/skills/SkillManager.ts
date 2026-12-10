@@ -126,6 +126,13 @@ export class SkillManager {
   readonly ultimate: UltimatePillarSkill;
   /** R2-3：放非雷元素後壓住手部電弧嘅剩餘秒數 */
   private arcSuppressSec = 0;
+  /** G11 技能打碎半空巨石：判定窗口、技能路線、元素同暫存 */
+  private rockBreakWindow = 0;
+  private rockBreakElement: ElementId = 'fire';
+  private readonly rockBreakFrom = new Vector3();
+  private readonly rockBreakTo = new Vector3();
+  private readonly rockBreakT = { t: 0 };
+  private readonly tmpRockBreakPos = new Vector3();
   /** 玩家大招：火神劍（H4） */
   readonly ultSword: SkyStrikeSkill;
   readonly castCharge = new CastCharge();
@@ -337,6 +344,7 @@ export class SkillManager {
     this.ultimate.update(realDt);
     this.ultSword.update(gameDt);
     this.updateDodgeSlash();
+    this.updateSkillRockBreak(realDt);
     // R2-3：手部紫色電弧只喺放雷時全開；放其他元素後 1.5 s 內完全唔出，平時（飛行／衝刺）細細地
     this.arcSuppressSec = Math.max(0, this.arcSuppressSec - realDt);
     const castingLightning = this.activeCharge?.kind === 'lightning';
@@ -513,6 +521,11 @@ export class SkillManager {
     void this.avatar.cast(meta.castKind, dur);
     // Gary 2026-12-10：放技能完全唔需要技能名彈字（I2 撤回）；閃避斬擊「斬落！」保留
     if (element !== 'lightning') this.arcSuppressSec = 1.5;
+    // G11：記低今次技能路線（主角胸口 → 準星落點），之後 0.9 s 內用嚟判定有冇打中半空巨石
+    this.rockBreakFrom.copy(this.player.position).setY(this.player.position.y + 1.3);
+    this.rockBreakTo.copy(this.lastAim.point);
+    this.rockBreakElement = element;
+    this.rockBreakWindow = 0.9;
     return true;
   }
 
@@ -890,6 +903,27 @@ export class SkillManager {
    * H8 閃避斬擊：閃避頭 0.35 s 內，6.5 m 內有 Boss 擲過嚟嘅巨石就一刀斬落
    * （巨石半空碎開、冇傷害）＋短暫慢鏡＋『斬落！』字，獎勵玩家主動迎上去閃
    */
+  /**
+   * G11（Gary：佢揼石頭，我哋嘅技能可以破壞石頭；參考片 15–17 s）：
+   * 放技能後 0.9 s 內，Boss 擲出嘅巨石如果喺「主角胸口 → 準星落點」線段 3.5 m 內，
+   * 就喺技能飛到巨石位置嗰刻（0.25 s 前搖 + 0.7 s × 線段比例）喺半空打碎
+   */
+  private updateSkillRockBreak(realDt: number): void {
+    if (this.rockBreakWindow <= 0) return;
+    this.rockBreakWindow = Math.max(0, this.rockBreakWindow - realDt);
+    const elapsed = 0.9 - this.rockBreakWindow;
+    const rock = deflectables.nearestToSegment(this.rockBreakFrom, this.rockBreakTo, 3.5, this.rockBreakT);
+    if (!rock || elapsed < 0.25 + 0.7 * this.rockBreakT.t) return;
+    const at = this.tmpRockBreakPos.copy(rock.position);
+    rock.deflect();
+    this.rockBreakWindow = 0;
+    const color = ELEMENT_META[this.rockBreakElement].color;
+    this.vfx.spawn('presets/energy-burst', { position: at, size: 1.6, color });
+    this.vfx.spawn('presets/shockwave', { position: at, size: 1.2, color });
+    this.juice.triggerImpact(0, 0.45, 0.6);
+    this.juice.triggerSlowMo(0.12, 0.35);
+  }
+
   private updateDodgeSlash(): void {
     const t = this.player.dashElapsed;
     if (t <= 0 || t > 0.35) return;

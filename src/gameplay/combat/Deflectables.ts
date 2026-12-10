@@ -18,6 +18,23 @@ class DeflectableRegistry {
   add(item: Deflectable): void { this.items.add(item); }
   remove(item: Deflectable): void { this.items.delete(item); }
 
+  /** G11：揾離線段 a→b radius 內最近一個；outT 寫入佢喺線段上嘅比例（0 = a，1 = b） */
+  nearestToSegment(a: Vector3, b: Vector3, radius: number, outT: { t: number }): Deflectable | null {
+    let best: Deflectable | null = null;
+    let bestD = radius;
+    const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
+    const lenSq = abx * abx + aby * aby + abz * abz;
+    for (const it of this.items) {
+      const p = it.position;
+      const t = lenSq > 1e-6
+        ? Math.max(0, Math.min(1, ((p.x - a.x) * abx + (p.y - a.y) * aby + (p.z - a.z) * abz) / lenSq))
+        : 0;
+      const d = Math.hypot(p.x - (a.x + abx * t), p.y - (a.y + aby * t), p.z - (a.z + abz * t));
+      if (d <= bestD) { bestD = d; best = it; outT.t = t; }
+    }
+    return best;
+  }
+
   /** 揾 radius 內最近一個 */
   nearest(pos: Vector3, radius: number): Deflectable | null {
     let best: Deflectable | null = null;

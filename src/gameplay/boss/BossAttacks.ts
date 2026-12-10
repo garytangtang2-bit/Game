@@ -395,7 +395,8 @@ export class BossAttacks {
       this.telegraphHandle = null;
     }
     this.debris.setThrownRock(false);
-    this.debris.spawnBurst(this.tmpRockPos, 14, 8.5, 0.55, 1.1);
+    // G11：參考片巨石被打中會爆成十幾塊大碎石跌落 → 14 → 22 塊、碎塊加大
+    this.debris.spawnBurst(this.tmpRockPos, 22, 9.5, 0.65, 1.45);
     this.bossVfx.impactBurst(this.tmpRockPos, 4.0);
     gameAudio.play('bossThrowImpact', this.tmpRockPos, 0.7);
   }
