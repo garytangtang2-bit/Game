@@ -3,7 +3,7 @@ import type { PerspectiveCamera, Vector3 } from 'three';
 import type { Input } from '../core/Input';
 import type { Time } from '../core/Time';
 import {
-  ULT_CAM_BLEND_OUT_SEC, ULT_CAM_WINDUP_SEC, type UltCinematicCamera,
+  ULT_CAM_BLEND_OUT_SEC, ULT_CAM_BLEND_START_SEC, ULT_CAM_WINDUP_SEC, type UltCinematicCamera,
 } from '../gameplay/camera/UltCinematicCamera';
 import type { UltSkyShift } from '../render/UltSkyShift';
 import type { CinematicBars } from '../ui/CinematicBars';
@@ -135,12 +135,15 @@ export class UltCinematicDirector {
     // 1) 階段切換：到釋放時刻收起儲能魔法陣（光束由 SkillManager 同一幀釋放）
     if (this.phaseVal === 'windup' && t >= ULT_WINDUP_SEC) {
       this.phaseVal = 'beam';
-      d.chargeShow.setProgress(1);
-      d.chargeShow.stop();
+      // Gary 12-10「太 Hea」：以前一放招就收起多層魔法陣 → 劈落期間保留（0.8＝全部層數、唔再觸發強光收縮），大爆先收
+      d.chargeShow.setProgress(0.8);
       // R5-3：大招釋放一刻打碎場上所有 Boss 飛行攻擊——慢動作拖住嘅擲石唔會再喺 Boss 身前遮住命中畫面
       deflectables.deflectAll();
     }
-    if (this.phaseVal === 'beam' && t >= finaleAt) this.phaseVal = 'skyFade';
+    if (this.phaseVal === 'beam' && t >= finaleAt) {
+      this.phaseVal = 'skyFade';
+      d.chargeShow.stop();
+    }
 
     // 2) 世界慢動作：前搖 0.2 s 內降到 0.12×，釋放後 0.25 s 回復正常
     let slow = t < ULT_WINDUP_SEC
@@ -163,6 +166,8 @@ export class UltCinematicDirector {
     if (this.phaseVal === 'windup') {
       d.chargeShow.setPosition(heroFeet);
       d.chargeShow.setProgress(t / ULT_WINDUP_SEC);
+    } else if (this.phaseVal === 'beam') {
+      d.chargeShow.setPosition(heroFeet);
     }
     d.chargeShow.update(realDt);
 
@@ -172,7 +177,7 @@ export class UltCinematicDirector {
     // 6) 上下黑邊：前搖 0.3 s 展開，交返鏡頭期間同步收起
     const bars = t < ULT_WINDUP_SEC
       ? smoother(t / BARS_IN_SEC)
-      : 1 - smoother((t - ULT_WINDUP_SEC) / ULT_CAM_BLEND_OUT_SEC);
+      : 1 - smoother((t - ULT_CAM_BLEND_START_SEC) / ULT_CAM_BLEND_OUT_SEC);
     d.bars.setWeight(bars);
 
     // 7) 鏡頭交返第三人稱嗰刻：解除輸入鎖、HUD 淡入

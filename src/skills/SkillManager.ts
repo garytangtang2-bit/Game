@@ -120,6 +120,10 @@ export const FIRE_GOD_SWORD: SkyStrikeConfig = {
   blastRadius: 7.0, centerDamage: 2600, edgeDamage: 1000, breakRadius: 7.0, breakForce: 12.0,
   skyHeight: 34,
 };
+/** Gary 12-10：大招放招後主角留喺半空嘅秒數（火神劍約 1.2 s 命中）同落地秒數 */
+const ULT_HOVER_HOLD_SEC = 1.6;
+const ULT_HOVER_DESCEND_SEC = 0.6;
+
 export class SkillManager {
   readonly group = new Group();
   readonly juice: CastJuice;
@@ -623,11 +627,16 @@ export class SkillManager {
       this.castCharge.setAnchors(this.player.position, this.tmpHandPos, ch.lockedTargetPos);
       this.castCharge.update(realDt);
       this.emitCastPhase(ch.kind, 'recover', rp);
-      // H4 之後：大招改火神劍，冇光柱負責收返浮空 → 收招階段一律將主角放返落地
+      // H4 之後：大招改火神劍，冇光柱負責收返浮空 → 收招階段將主角放返落地
+      // Gary 12-10「太 Hea」：以前一放招就落地，劈落期間企喺地下 → 浮喺半空 1.6 s（火神劍命中後）先用 0.6 s 落地
+      let ultDone = true;
       if (ch.kind === 'ultimate') {
-        this.avatar.setUltFloat(Math.max(0, 1.85 * (1 - rp)), false);
+        const e = ch.recoverElapsed;
+        const k = e < ULT_HOVER_HOLD_SEC ? 0 : Math.min(1, (e - ULT_HOVER_HOLD_SEC) / ULT_HOVER_DESCEND_SEC);
+        this.avatar.setUltFloat(1.85 * (1 - k * k * (3 - 2 * k)), false);
+        ultDone = k >= 1;
       }
-      if (rp >= 1) this.activeCharge = null;
+      if (rp >= 1 && ultDone) this.activeCharge = null;
     }
 
     const resp = this.castCharge.getWorldResponse();
