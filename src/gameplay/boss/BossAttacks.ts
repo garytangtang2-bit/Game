@@ -52,6 +52,8 @@ export class BossAttacks {
   private readonly lockedForward = new Vector3(0, 0, -1);
   private readonly throwOrigin = new Vector3();
   private readonly beamAim = new Vector3();
+  /** R5-4：能量球被切開時兩半嘅位置 */
+  private readonly tmpOrbHalf = new Vector3();
   private readonly tmpCore = new Vector3();
   private readonly tmpFist = new Vector3();
   private readonly tmpRockPos = new Vector3();
@@ -146,8 +148,15 @@ export class BossAttacks {
         gameAudio.play('bossThrowImpact', pos, 0.6);
       },
       onCut: (pos) => {
-        // 被切開：細爆散、冇傷害
-        this.bossVfx.impactBurst(pos, 1.8);
+        // 被切開：冇傷害；R5-4 球斷兩半——中間一下爆閃，左右各一團火星向兩邊散
+        this.bossVfx.impactBurst(pos, 1.5);
+        const side = Math.random() * Math.PI * 2;
+        const ox = Math.cos(side) * 1.3;
+        const oz = Math.sin(side) * 1.3;
+        this.tmpOrbHalf.set(pos.x + ox, pos.y + 0.4, pos.z + oz);
+        this.bossVfx.impactBurst(this.tmpOrbHalf, 1.2);
+        this.tmpOrbHalf.set(pos.x - ox, pos.y - 0.3, pos.z - oz);
+        this.bossVfx.impactBurst(this.tmpOrbHalf, 1.2);
         gameAudio.play('bossThrowImpact', pos, 0.5);
       },
     });

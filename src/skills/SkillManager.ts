@@ -977,7 +977,8 @@ export class SkillManager {
     this.swordRot.set(Math.PI / 2, yaw, this.swingCount % 2 ? 0.35 : -0.35, 'YXZ');
     this.tmpSwordPos.copy(this.player.position).addScaledVector(this.swordFwd, 1.8);
     this.tmpSwordPos.y += 1.3;
-    this.vfx.spawn('presets/azure-sweep', { position: this.tmpSwordPos, rotation: this.swordRot, size: 1.9, color: '#8eeaff' });
+    // R5-4：刀光放大 1.5 倍（1.9 → 2.85），截圖都睇得出係一刀
+    this.vfx.spawn('presets/azure-sweep', { position: this.tmpSwordPos, rotation: this.swordRot, size: 2.85, color: '#8eeaff' });
     gameAudio.play('windSlash', this.tmpSwordPos, 0.75);
   }
 
@@ -997,9 +998,10 @@ export class SkillManager {
           const at = this.tmpSwordPos.copy(target.position);
           target.deflect();
           this.swordRot.set(Math.PI / 2, Math.atan2(this.swordFwd.x, this.swordFwd.z), this.swingCount % 2 ? -0.9 : 0.9, 'YXZ');
-          this.vfx.spawn('presets/azure-sweep', { position: at, rotation: this.swordRot, size: 2.4, color: '#ffffff' });
-          this.vfx.spawn('presets/energy-burst', { position: at, size: 1.5, color: '#8ff0ff' });
-          this.juice.triggerSlowMo(0.14, 0.3);
+          this.vfx.spawn('presets/azure-sweep', { position: at, rotation: this.swordRot, size: 3.6, color: '#ffffff' });
+          this.vfx.spawn('presets/energy-burst', { position: at, size: 2.2, color: '#8ff0ff' });
+          // R5-4：切中嗰下 100 ms 近乎定格（hit-stop），再接返正常
+          this.juice.triggerSlowMo(0.1, 0.03);
           this.juice.triggerCast(0.34, 0.9);
           skillCallout.showText('斬落！', '#d8faff');
         }
