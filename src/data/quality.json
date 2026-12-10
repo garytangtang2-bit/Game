@@ -44,7 +44,7 @@
     "vignette": true,
     "lut": true,
     "godRays": true,
-    "dof": true,
+    "dof": false,
     "ssao": "full",
     "particleDensity": 1,
     "anisotropy": 8,

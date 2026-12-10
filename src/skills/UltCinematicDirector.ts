@@ -8,7 +8,7 @@ import {
 import type { UltSkyShift } from '../render/UltSkyShift';
 import type { CinematicBars } from '../ui/CinematicBars';
 import type { UltChargeShow } from '../vfx/UltChargeShow';
-import { ULT_RELEASE_TO_FINALE_SEC } from './UltimatePillarSkill';
+import { ULT_SWORD_IMPACT_SEC } from './fireGodSword';
 
 /** 大招前搖總長（秒，真實時間）＝預設運鏡高空廣角結束＝光束釋放時刻 */
 export const ULT_WINDUP_SEC = ULT_CAM_WINDUP_SEC;
@@ -128,7 +128,7 @@ export class UltCinematicDirector {
     const d = this.deps;
     this.t += realDt;
     const t = this.t;
-    const finaleAt = ULT_WINDUP_SEC + ULT_RELEASE_TO_FINALE_SEC;
+    const finaleAt = ULT_WINDUP_SEC + ULT_SWORD_IMPACT_SEC;
 
     // 1) 階段切換：到釋放時刻收起儲能魔法陣（光束由 SkillManager 同一幀釋放）
     if (this.phaseVal === 'windup' && t >= ULT_WINDUP_SEC) {

@@ -35,6 +35,8 @@ export interface SkyStrikeConfig {
   readonly finisher?: boolean;
   /** R3-3：true 時收起特效嘅遮天大半球同劍尖光暈，只留劍身、火柱、衝擊環 */
   readonly calm?: boolean;
+  /** 落地前劍身高度倍率（只火神劍用；特效庫讀 group.userData.fgsLift） */
+  readonly swordLift?: number;
 }
 
 interface StrikeInstance {
@@ -91,6 +93,7 @@ export class SkyStrikeSkill implements SkillEffect {
     });
     // R3-3：火神劍用「清爽」模式（特效庫讀 group.userData.fgsCalm，收起遮天大半球）
     inst.handle.group.userData['fgsCalm'] = this.cfg.calm === true;
+    inst.handle.group.userData['fgsLift'] = this.cfg.swordLift ?? 1;
     inst.handle.seek?.(this.cfg.timeline[0]![1]);
     this.tmpSky.copy(inst.targetPos).setY(inst.targetPos.y + this.cfg.skyHeight * 0.5);
     gameAudio.play('meteorFall', this.tmpSky, 1, this.cfg.impactSec);
@@ -173,6 +176,8 @@ export class SkyStrikeSkill implements SkillEffect {
     this.vfx.spawn('presets/fire-vortex', { position: this.tmpRing, size: 1.7, color: '#ff8a2a' });
     this.vfx.spawn('presets/billowing-airburst', { position: this.tmpRing, size: 1.9, color: '#ff7a2a' });
     ctx.onGroundRubble?.(hit, 16, 8);
+    // 漏洞 A（COMBAT_STUDY 7.5）：玩家大招以前從未觸發 'ultimate' 衝擊幀 → 命中一刻直接播
+    ctx.onImpactFrame?.(hit);
     ctx.onScreenFlash?.(0.9, 'ultimate');
     ctx.onSlowMo?.(0.25, 0.25);
     // R7-8：大招 bloom 0.6 → 0.9（普通技 0.3 嘅 3×）

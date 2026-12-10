@@ -3039,6 +3039,8 @@ three = __toESM(three, 1);
 					const uInv = 1 - embedProg;
 					swordY = -11 * (1 - uInv * uInv);
 				}
+				// 遊戲改動（Gary 12-10：劍要由遠高過 Boss 嘅高空慢慢插落）：落地前劍身高度乘 group.userData.fgsLift
+				if (this.time < 6.25 && this.scene.userData && this.scene.userData.fgsLift) swordY *= this.scene.userData.fgsLift;
 				this.swordGroup.position.set(0, swordY, 0);
 				const scaleXZ = .68 + .32 * this._easeOutCubic(emergeProg);
 				this.swordGroup.rotation.set(0, 0, 0);

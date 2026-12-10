@@ -21,7 +21,8 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = {
-  quality: 'medium',
+  // Gary 12-10：「畫質似 144p，要將畫質預設校做高」→ 預設高畫質（像素比上限 1.75、SMAA、2048 陰影）
+  quality: 'high',
   sensitivity: 1,
   invertY: false,
   masterVolume: 0.8,
@@ -31,10 +32,12 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   cameraShake: 1,
   telegraphs: true,
   difficulty: 'normal',
-  dynamicResolution: true,
+  // Gary 12-10：飛遠／望到成個場景時幀率跌，動態解像度會將渲染比例降到 0.65 倍 → 成個畫面變糊。預設關閉，畫質優先
+  dynamicResolution: false,
 };
 
-const STORAGE_KEY = 'mzjy.settings.v1';
+// v2（12-10）：預設改高畫質＋關動態解像度；舊 v1 存檔可能鎖住「中」畫質，所以換新鍵令新預設生效
+const STORAGE_KEY = 'mzjy.settings.v2';
 
 /** 從 localStorage 讀取，逐欄位驗證型別，壞資料一律回退預設值 */
 export function loadSettings(): Settings {

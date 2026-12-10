@@ -24,7 +24,8 @@ import { AIM_MAX_DISTANCE, AimRaycaster } from './AimRaycaster';
 import { BasicAttackSystem, type BasicAttackHitInfo } from './BasicAttackSystem';
 import { CastJuice } from './CastJuice';
 import { createChargeTuning, getChargeDuration, type ChargeTuning } from './ChargeTuning';
-import { SkyStrikeSkill, type SkyStrikeConfig } from './SkyStrikeSkill';
+import { SkyStrikeSkill } from './SkyStrikeSkill';
+import { FIRE_GOD_SWORD, ULT_SWORD_IMPACT_SEC } from './fireGodSword';
 import { FireTornadoSkill } from './FireTornadoSkill';
 import { skillCallout } from '../ui/SkillCallout';
 import { EnergyBladeVisuals } from './EnergyBladeVisuals';
@@ -106,24 +107,9 @@ export type WorldHitCallback = (kind: 'basic' | 'skill', hitPos: Vector3, isBuil
  * - F 鍵大招落於準星命中點。
  */
 
-/** 火：火神劍墜落（fire-god-sword）。實測原速時間線：1.2 s 烏雲聚集、2.5–3.6 s 巨劍下墜、約 4.6 s 劈地、6 s 火柱、8.5 s 碎石熔岩 */
-// 快版（Gary 2026-12-10：約 1 秒打中、煙霧快散）：由巨劍將落嗰刻（3.4 s）開始，1 秒劈地，
-// 撞地後保留 0.8 s 爆炸，再快進收尾；特效縮細到 0.6，傷害範圍跟特效實際大細
-/** 火神劍快版：留俾 H4 大招用（Gary 揀咗火神劍做大招），火系技能已改巨型火球 */
-export const FIRE_GOD_SWORD: SkyStrikeConfig = {
-  element: 'fire', vfxId: 'standalone/fire-god-sword', vfxSize: 0.6, impactSec: 1.0,
-  // R2-4（第 2 次面試官評審：大招橙色大圓球遮六成畫面、0.7 s 後仍然遮住）：劈地後只留 0.55 s 爆炸就收，
-  // 之後剩衝擊波環（SkyStrikeSkill.triggerImpact）
-  // R3-3（第 3 次評審：命中時劍仲喺半空、包住劍嘅衝擊錐似一個大半球遮天）：時間軸改成命中嗰刻
-  // 劍啱啱插落地（特效 6.25 s），之後快速播完地面火柱同衝擊環；calm 收起大半球
-  timeline: [[0, 3.55], [1.0, 6.25], [1.3, 6.9], [1.6, 7.6]],
-  calm: true,
-  blastRadius: 7.0, centerDamage: 2600, edgeDamage: 1000, breakRadius: 7.0, breakForce: 12.0,
-  skyHeight: 34,
-  finisher: true,
-};
+// 火神劍大招參數搬咗去 ./fireGodSword（大招運鏡同技能共用同一份時間同高度）
 /** Gary 12-10：大招放招後主角留喺半空嘅秒數（火神劍約 1.2 s 命中）同落地秒數 */
-const ULT_HOVER_HOLD_SEC = 1.6;
+const ULT_HOVER_HOLD_SEC = ULT_SWORD_IMPACT_SEC + 0.6;
 const ULT_HOVER_DESCEND_SEC = 0.6;
 
 export class SkillManager {
@@ -821,6 +807,7 @@ export class SkillManager {
       onScreenFlash: (amt, kind) => this.juice.triggerScreenFlash(amt, kind),
       onSlowMo: (dur, scale) => this.juice.triggerSlowMo(dur, scale),
       onGroundRubble: (pos, count, speed) => this.rubbleHandler(pos, count, speed),
+      onImpactFrame: (hitPos) => { this.pipeline.playImpactStyle('ultimate', hitPos); },
     });
   }
 
