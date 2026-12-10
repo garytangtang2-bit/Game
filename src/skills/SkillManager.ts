@@ -17,6 +17,7 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { QualityLevel } from '../render/Quality';
 import type { RenderPipeline } from '../render/RenderPipeline';
 import type { UiState } from '../ui/UiState';
+import { BARRAGE_MAX_CIRCLES, BasicBarrageCircles } from '../vfx/BasicBarrageCircles';
 import { CastCharge } from '../vfx/CastCharge';
 import { CAST_CHARGE_SPECS, type CastChargeKind, type CastPhase } from '../vfx/CastChargeConfig';
 import type { VfxManager } from '../vfx/VfxManager';
@@ -45,8 +46,17 @@ export type { CastChargeKind, CastPhase };
 
 /** 左鍵按住幾耐（秒）就由「普攻」轉入「蓄力」 */
 const BASIC_HOLD_START_SEC = 0.28;
-/** 入咗蓄力之後，第 1／2／3 段分別要再按住幾耐（秒）；即總按住約 0.6／1.1／1.7 秒 */
-const BASIC_CHARGE_LEVEL_SEC: readonly number[] = [0.32, 0.8, 1.4];
+/**
+ * 法陣齊射（Gary 12-11：長按唔再係一粒大普攻，而係身邊展開好多個法陣，放手齊射）：
+ * 入蓄力即開第 1 個法陣，之後每 0.11 秒多開一個，最多 12 個（約 1.5 秒開滿）；
+ * 放手後按出現次序每 0.045 秒射一發普攻（12 發約 0.5 秒射完）。
+ */
+const BARRAGE_SPAWN_SEC = 0.11;
+const BARRAGE_FIRE_SEC = 0.045;
+/** 每發落點隨機散開半徑（m），等 12 發唔會全部撞落同一點 */
+const BARRAGE_AIM_JITTER = 0.45;
+/** 法陣排列中心＝腳底上幾高（m，大約心口） */
+const BARRAGE_CHEST_Y = 1.35;
 /** 普攻蓄力期間移動速度倍率 */
 const BASIC_CHARGE_MOVE_MUL = 0.6;
 
@@ -102,7 +112,7 @@ export type WorldHitCallback = (kind: 'basic' | 'skill', hitPos: Vector3, isBuil
 /**
  * 技能與普攻總管：
  * - 1–5 數字鍵、滑鼠滾輪、Q／E 選擇 5 個元素技能（每招獨立冷卻）；
- * - 左鍵按住連發普攻魔法彈（0.22 s 左右手交替、目前元素色）；
+ * - 左鍵短按出普攻（3 段連招）；撳住身邊逐個展開法陣（最多 12 個），放手齊射；
  * - 右鍵施放所選元素技能（全部沿螢幕正中準星射線發出，無距離上限與無吸附）；
  * - F 鍵大招落於準星命中點。
  */
@@ -159,11 +169,22 @@ export class SkillManager {
   private basicCharging = false;
   /** 入咗蓄力之後經過秒數 */
   private basicChargeSec = 0;
-  /** 已達蓄力段數（0..3）同連續值（畀光球同 HUD 用） */
-  private basicChargeLevel = 0;
+  /** 蓄力連續值（0..3，畀 HUD 用；12 個法陣開滿＝3） */
   private basicChargeLevelF = 0;
   /** 蓄力開始時鎖定嘅元素（中途轉技能唔影響呢一發） */
   private basicChargeElement: ElementId = 'fire';
+  /** 法陣齊射：身邊法陣（視覺）、已開法陣數、齊射進度 */
+  private readonly barrage = new BasicBarrageCircles();
+  private barrageOpened = 0;
+  private barrageSpawnTimer = 0;
+  /** 齊射中：要射幾多發、射到第幾發、下一發倒數 */
+  private barrageToFire = 0;
+  private barrageFireIdx = 0;
+  private barrageFireTimer = 0;
+  private barrageFireElement: ElementId = 'fire';
+  private readonly tmpBarragePos = new Vector3();
+  private readonly tmpBarrageAim = new Vector3();
+  private readonly tmpChest = new Vector3();
 
   selectedSkillIndex = 0;
   energy: number;
@@ -223,6 +244,7 @@ export class SkillManager {
     this.group.add(
       this.castCharge.group,
       this.basicAttack.group,
+      this.barrage.group,
       fire.group, ice.group, lightning.group, wind.group, earth.group, this.ultimate.group, this.ultSword.group,
     );
     // G12：右鍵能量刃（掛法杖頂）同符文盾（世界空間）
@@ -305,10 +327,10 @@ export class SkillManager {
       // 每幀取樣鏡頭螢幕中心 400 m 射線（無吸附）
       this.lastAim = this.samplePlayerAim(this.camera.camera);
 
-      // 左鍵：短按即刻出普攻（3 段連招）；按住超過 0.28 秒轉入蓄力，放手打出 1–3 段加強法彈
-      //（技能蓄力讀條期間唔接受普攻，唔會打斷大招前搖）
-      const lightDown = !this.isCharging && input.isDown('light');
-      if (input.consumePress('light', 0.12) && !this.isCharging) this.basicPressQueued = 0.2;
+      // 左鍵：短按即刻出普攻（3 段連招）；按住超過 0.28 秒轉入法陣齊射蓄力，放手每個法陣各射一發
+      //（技能蓄力讀條期間唔接受普攻，唔會打斷大招前搖；齊射未射完唔接新嘅左鍵）
+      const lightDown = !this.isCharging && this.barrageToFire === 0 && input.isDown('light');
+      if (input.consumePress('light', 0.12) && !this.isCharging && this.barrageToFire === 0) this.basicPressQueued = 0.2;
       this.basicPressQueued = Math.max(0, this.basicPressQueued - realDt);
       if (this.basicCharging) {
         if (lightDown) this.stepBasicCharge(realDt);
@@ -336,6 +358,7 @@ export class SkillManager {
     }
 
     this.stepCastCharge(realDt);
+    this.stepBarrage(realDt);
 
     this.basicAttack.update(
       gameDt,
@@ -409,80 +432,109 @@ export class SkillManager {
     return this.lastAim;
   }
 
-  /** 入蓄力：雙手推掌動作播到出手前定住，手心光球開始聚能 */
+  /** 入蓄力：雙手推掌動作定住，身邊即刻展開第 1 個法陣 */
   private beginBasicCharge(): void {
     this.basicCharging = true;
     this.basicChargeSec = 0;
-    this.basicChargeLevel = 0;
     this.basicChargeLevelF = 0;
     this.basicPressQueued = 0;
     this.basicChargeElement = this.selectedElement;
     this.avatar.beginChargeHold('basic3', 0.45);
-    this.avatar.getCastOriginWorldPosition('basic3', this.tmpHandPos);
-    this.castCharge.setAnchors(this.player.position, this.tmpHandPos);
-    this.castCharge.startBasicHold(ELEMENT_META[this.basicChargeElement].color, this.basicChargeElement);
+    this.barrage.setElement(this.basicChargeElement);
+    this.updateBarrageFrame();
+    this.barrageOpened = 0;
+    this.barrageSpawnTimer = 0;
+    this.openNextBarrageCircle();
   }
 
-  /** 蓄力中每幀：計段數、升段閃光＋手光＋輕震＋提示音、光球跟手、儲能音升調 */
+  /** 開下一個法陣：法陣閃現＋手光脈衝＋輕微震鏡＋細聲提示 */
+  private openNextBarrageCircle(): void {
+    if (this.barrageOpened >= BARRAGE_MAX_CIRCLES) return;
+    const i = this.barrageOpened++;
+    this.barrage.open(i);
+    const el = this.basicChargeElement;
+    this.avatar.pulseHandGlow(i % 2 === 0 ? 'right' : 'left', 1.1 + 0.05 * i);
+    this.camera.addTrauma(0.025);
+    this.barrage.slotPosition(i, this.tmpBarragePos);
+    gameAudio.play('basicCast', this.tmpBarragePos, 0.35 + 0.03 * i, elementIndex(el));
+  }
+
+  /** 蓄力中每幀：按時開新法陣、更新 HUD 進度、儲能音升調 */
   private stepBasicCharge(realDt: number): void {
     this.basicChargeSec += realDt;
-    const t = this.basicChargeSec;
-    let lvl = 0;
-    for (let i = 0; i < BASIC_CHARGE_LEVEL_SEC.length; i++) if (t >= BASIC_CHARGE_LEVEL_SEC[i]!) lvl = i + 1;
+    this.barrageSpawnTimer += realDt;
+    while (this.barrageSpawnTimer >= BARRAGE_SPAWN_SEC && this.barrageOpened < BARRAGE_MAX_CIRCLES) {
+      this.barrageSpawnTimer -= BARRAGE_SPAWN_SEC;
+      this.openNextBarrageCircle();
+    }
+    this.basicChargeLevelF = (3 * this.barrageOpened) / BARRAGE_MAX_CIRCLES;
     const el = this.basicChargeElement;
-    if (lvl > this.basicChargeLevel) {
-      this.basicChargeLevel = lvl;
-      this.castCharge.pulseBasicHold();
-      this.avatar.pulseHandGlow('left', 1.2 + 0.5 * lvl);
-      this.avatar.pulseHandGlow('right', 1.2 + 0.5 * lvl);
-      this.camera.addTrauma(0.04 + 0.03 * lvl);
-      gameAudio.play('basicCast', this.player.position, 0.5 + 0.2 * lvl, elementIndex(el));
-    }
-    // 連續值：已達段數＋往下一段嘅進度 × 0.6（光球逐漸變大，升段時再跳一下）
-    let frac = 0;
-    if (lvl < 3) {
-      const prev = lvl === 0 ? 0 : BASIC_CHARGE_LEVEL_SEC[lvl - 1]!;
-      const next = BASIC_CHARGE_LEVEL_SEC[lvl]!;
-      frac = Math.min(1, (t - prev) / Math.max(0.01, next - prev));
-    }
-    this.basicChargeLevelF = lvl + frac * 0.6;
-    this.castCharge.setBasicHoldLevel(this.basicChargeLevelF);
-    this.avatar.getCastOriginWorldPosition('basic3', this.tmpHandPos);
-    this.castCharge.setAnchors(this.player.position, this.tmpHandPos);
     gameAudio.onCastPhase(elementIndex(el), 'charge', Math.max(0.01, Math.min(1, this.basicChargeLevelF / 3)));
   }
 
-  /** 放手：夠 1 段就打出加強法彈（雙手推出、閃光、震鏡、釋放音）；未夠 1 段就收手 */
+  /** 放手：開咗幾多個法陣就排隊射幾多發（stepBarrage 逐發射出） */
   private releaseBasicCharge(): void {
-    const lvl = this.basicChargeLevel;
+    const n = this.barrageOpened;
     const el = this.basicChargeElement;
     this.basicCharging = false;
     this.basicHoldSec = 0;
     this.basicChargeLevelF = 0;
-    this.castCharge.endBasicHold();
-    if (lvl <= 0) {
+    if (n <= 0) {
       this.avatar.releaseChargeHold(1.0);
       return;
     }
-    this.lastAim = this.samplePlayerAim(this.camera.camera);
-    this.avatar.getCastOriginWorldPosition('basic3', this.tmpHandPos);
-    this.basicAttack.fire('player', this.tmpHandPos, this.lastAim.point, el, true, lvl);
+    this.barrageToFire = n;
+    this.barrageFireIdx = 0;
+    this.barrageFireTimer = 0;
+    this.barrageFireElement = el;
     this.avatar.releaseChargeHold(1.8);
-    this.avatar.pulseHandGlow('left', 1.6 + 0.5 * lvl);
-    this.avatar.pulseHandGlow('right', 1.6 + 0.5 * lvl);
-    this.castCharge.playBasicFlash(this.player.position, this.tmpHandPos, ELEMENT_META[el].color, 0.12 + 0.05 * lvl);
     gameAudio.onCastPhase(elementIndex(el), 'release', 1);
-    this.camera.addTrauma(0.1 + 0.08 * lvl);
+    this.camera.addTrauma(0.08 + 0.012 * n);
     this.emitCastPhase('basic', 'release', 1);
   }
 
-  /** 中斷普攻蓄力（放技能、大招、重置時），唔出招 */
+  /** 每幀：法陣跟主角同準星、齊射逐發出手（每發由對應法陣中心飛向準星，落點輕微散開） */
+  private stepBarrage(realDt: number): void {
+    this.updateBarrageFrame();
+    if (this.barrageToFire > 0) {
+      this.barrageFireTimer -= realDt;
+      while (this.barrageFireTimer <= 0 && this.barrageFireIdx < this.barrageToFire) {
+        const i = this.barrageFireIdx++;
+        this.barrage.slotPosition(i, this.tmpBarragePos);
+        this.tmpBarrageAim.copy(this.lastAim.point);
+        this.tmpBarrageAim.x += (Math.random() * 2 - 1) * BARRAGE_AIM_JITTER;
+        this.tmpBarrageAim.y += (Math.random() * 2 - 1) * BARRAGE_AIM_JITTER;
+        this.tmpBarrageAim.z += (Math.random() * 2 - 1) * BARRAGE_AIM_JITTER;
+        this.basicAttack.fire('player', this.tmpBarragePos, this.tmpBarrageAim, this.barrageFireElement, true, 0, true);
+        this.barrage.fire(i);
+        this.avatar.pulseHandGlow(i % 2 === 0 ? 'right' : 'left', 1.5);
+        this.camera.addTrauma(0.03);
+        this.barrageFireTimer += BARRAGE_FIRE_SEC;
+      }
+      if (this.barrageFireIdx >= this.barrageToFire) {
+        this.barrageToFire = 0;
+        this.barrageFireIdx = 0;
+        this.barrageOpened = 0;
+      }
+    }
+    this.barrage.update(realDt);
+  }
+
+  /** 法陣排列座標系：主角心口＋鏡頭準星方向 */
+  private updateBarrageFrame(): void {
+    const p = this.player.position;
+    this.tmpChest.set(p.x, p.y + BARRAGE_CHEST_Y, p.z);
+    this.barrage.setFrame(this.tmpChest, this.lastAim.direction);
+  }
+
+  /** 中斷普攻蓄力（放技能、大招、重置時），唔出招，法陣淡出 */
   private cancelBasicCharge(): void {
     if (!this.basicCharging) return;
     this.basicCharging = false;
     this.basicHoldSec = 0;
     this.basicChargeLevelF = 0;
-    this.castCharge.endBasicHold();
+    this.barrageOpened = 0;
+    this.barrage.cancelAll();
     this.avatar.releaseChargeHold(1.0);
   }
 
@@ -1127,8 +1179,11 @@ export class SkillManager {
     this.basicCharging = false;
     this.basicHoldSec = 0;
     this.basicPressQueued = 0;
-    this.basicChargeLevel = 0;
     this.basicChargeLevelF = 0;
+    this.barrageOpened = 0;
+    this.barrageToFire = 0;
+    this.barrageFireIdx = 0;
+    this.barrage.reset();
     this.castCharge.reset();
     this.energy = this.tuning.energyMax;
     for (const el of ELEMENT_ORDER) this.cooldowns[el] = 0;

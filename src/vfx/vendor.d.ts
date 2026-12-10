@@ -28,6 +28,8 @@ declare module './lib/standalone/flame-magic-bolt*' {
     state: 'idle' | 'cast' | 'flying' | 'impact' | 'done';
     progress: number;
     duration: number;
+    /** 起手次元裂隙環（L05）群組；齊射彈用嚟收埋起手漩渦 */
+    readonly _l05Group: Group;
     constructor(options?: { duration?: number; seed?: number; groundY?: number });
     launch(origin: Vector3, direction: Vector3, opts?: SoulFireballLaunchOptions): this;
     step(dt: number, cameraPos?: Vector3): string;

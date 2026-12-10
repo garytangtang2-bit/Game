@@ -174,6 +174,8 @@ export class BasicAttackSystem {
     element: ElementId,
     ignoreInterval = false,
     power = 0,
+    /** 法陣齊射彈：收埋彈體自帶嘅起手漩渦（法陣本身已經係起手） */
+    fromBarrage = false,
   ): HandSide | null {
     if (!ignoreInterval && this.fireCooldown > 0) return null;
     const hand = this.nextHand;
@@ -205,6 +207,10 @@ export class BasicAttackSystem {
       size: spec.size * lv.sizeMul,
       groundY: sampleIslandHeight(aimPoint.x, aimPoint.z),
     });
+    if (fromBarrage && b.vfx) {
+      const hide = b.vfx.group.userData['hideLaunchPortal'] as ((h: boolean) => void) | undefined;
+      hide?.(true);
+    }
     gameAudio.play('basicCast', handPos, 1 + b.power * 0.25, elementIndex(element));
     return hand;
   }

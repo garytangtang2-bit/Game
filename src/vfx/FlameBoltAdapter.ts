@@ -20,6 +20,8 @@ export function createFlameBoltHandle(initialOptions: Partial<VfxOptions> = {}):
   let elapsed = 0;
   let disposed = false;
   let launched = false;
+  /** 齊射彈：收埋起手紫紅漩渦（法陣齊射已經有自己嘅法陣做起手，再疊 12 個漩渦會變一團團粉紅） */
+  let hidePortal = false;
 
   const dir = DEFAULT_DIR.clone();
   const localCam = new Vector3(0, 3, 9.6);
@@ -94,6 +96,7 @@ export function createFlameBoltHandle(initialOptions: Partial<VfxOptions> = {}):
       }
       elapsed += dt * speedMul;
       const nextState = inner.step(dt * speedMul, localCam);
+      if (hidePortal) inner._l05Group.visible = false;
       if (nextState === 'done') group.visible = false;
     },
 
@@ -101,6 +104,7 @@ export function createFlameBoltHandle(initialOptions: Partial<VfxOptions> = {}):
       if (disposed) return;
       elapsed = 0;
       launched = false;
+      hidePortal = false;
       inner.cancel();
       group.visible = true;
     },
@@ -156,5 +160,9 @@ export function createFlameBoltHandle(initialOptions: Partial<VfxOptions> = {}):
 
   // 允許 VfxManager 在不擴張公開選項介面下同步地面高度
   group.userData['setGroundY'] = (y: number): void => { groundYWorld = y; };
+  group.userData['hideLaunchPortal'] = (hide: boolean): void => {
+    hidePortal = hide;
+    if (hide) inner._l05Group.visible = false;
+  };
   return handle;
 }
