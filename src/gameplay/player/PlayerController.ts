@@ -15,9 +15,16 @@ import {
 const UP = new Vector3(0, 1, 0);
 /** 離地寬容時間（秒） */
 const COYOTE_TIME = 0.1;
-/** 飛行參數：一般速度、Shift 2 倍加速、加減速慣性時間、自動降落離地門檻、高度上限 */
+/** 飛行參數：一般速度、加減速慣性時間、自動降落離地門檻、高度上限 */
 const FLIGHT_BASE_SPEED = 12.0;
-const FLIGHT_BOOST_MUL = 2.0;
+/**
+ * 飛行瞬移（Gary 12-10 F11：「撳實 Shift 加速好土炮，冇瞬移感」）：
+ * 撳一下＝0.12 s 內閃 9 m（75 m/s，有殘影）；撳住＝閃完停 0.35 s 再閃，一下一下咁閃。
+ * 位移照樣經 Rapier 角色控制器解算，唔會穿牆。
+ */
+const FLIGHT_BLINK_DIST = 9;
+const FLIGHT_BLINK_SEC = 0.12;
+const FLIGHT_BLINK_PAUSE = 0.35;
 const FLIGHT_ACCEL_SEC = 0.25;
 const FLIGHT_BRAKE_SEC = 0.35;
 const FLIGHT_HOLD_ENTER_SEC = 0.25;
@@ -103,6 +110,11 @@ export class PlayerController {
   private landLagTimer = 0;
   /** 今次衝刺（閃避）已經過秒數 */
   private dashAge = 0;
+  /** 飛行瞬移：剩餘時間、已閃時間、兩閃之間冷卻、方向 */
+  private blinkTimer = 0;
+  private blinkAge = 0;
+  private blinkCooldown = 0;
+  private readonly blinkDir = new Vector3();
   private forceDashNext = false;
 
   constructor(
@@ -239,7 +251,7 @@ export class PlayerController {
     if (this.kbTimer > 0) {
       this.stepKnockback(dt);
     } else if (this._isFlying) {
-      this.stepFlight(dt, ix, iy, holdJump, holdDescend, holdShift, cameraYaw, cameraLookDir, speedMul);
+      this.stepFlight(dt, ix, iy, holdJump, holdDescend, holdShift, wantDash, cameraYaw, cameraLookDir, speedMul);
     } else {
       this.stepGround(dt, moving, wantDash, wantJump, speedMul);
     }
@@ -304,13 +316,16 @@ export class PlayerController {
     holdAscend: boolean,
     holdDescend: boolean,
     holdShift: boolean,
+    pressShift: boolean,
     cameraYaw: number,
     cameraLookDir: Vector3 | undefined,
     speedMul: number,
   ): void {
     this.flightAge += dt;
-    this._isBoosting = holdShift && this.controlsEnabled;
-    const maxSpeed = FLIGHT_BASE_SPEED * (this._isBoosting ? FLIGHT_BOOST_MUL : 1.0) * speedMul;
+    this.blinkCooldown = Math.max(0, this.blinkCooldown - dt);
+    // 瞬移取代舊「撳住 2 倍加速」：只有閃緊嗰 0.12 s 算加速（速度線、鏡頭 FOV 用）
+    this._isBoosting = this.blinkTimer > 0;
+    const maxSpeed = FLIGHT_BASE_SPEED * speedMul;
 
     // W／S 沿鏡頭 3D 視線方向前進或後退（含 pitch，實現「望邊飛邊」）；A／D 沿鏡頭水平右側
     if (cameraLookDir && cameraLookDir.lengthSq() > 1e-4) {
@@ -326,6 +341,28 @@ export class PlayerController {
       .addScaledVector(this.tmpRight, ix);
     const inLen = this.tmpFlyInput.length();
     if (inLen > 1) this.tmpFlyInput.divideScalar(inLen);
+
+    // 開始瞬移：撳落嗰下，或者撳住而冷卻完
+    if (this.blinkTimer <= 0 && this.blinkCooldown <= 0 && this.controlsEnabled && (pressShift || holdShift)) {
+      if (inLen > 0.1) this.blinkDir.copy(this.tmpFlyInput).normalize();
+      else this.blinkDir.copy(this.tmpFwd);
+      this.blinkTimer = FLIGHT_BLINK_SEC;
+      this.blinkAge = 0;
+      this._isBoosting = true;
+    }
+    if (this.blinkTimer > 0) {
+      // 閃緊：等速直衝（唔行慣性），完咗以一般飛行速度順住方向滑出，冷卻 0.35 s
+      const v = (FLIGHT_BLINK_DIST / FLIGHT_BLINK_SEC) * speedMul;
+      this.blinkTimer -= dt;
+      this.blinkAge += dt;
+      const out = this.blinkTimer > 0 ? v : FLIGHT_BASE_SPEED * speedMul;
+      this.velocity.x = this.blinkDir.x * out;
+      this.verticalSpeed = this.blinkDir.y * out;
+      this.velocity.z = this.blinkDir.z * out;
+      if (this.blinkTimer <= 0) this.blinkCooldown = FLIGHT_BLINK_PAUSE;
+      if (this.body.translation().y >= FLIGHT_MAX_HEIGHT && this.verticalSpeed > 0) this.verticalSpeed = 0;
+      return;
+    }
 
     const tx = this.tmpFlyInput.x * maxSpeed;
     // 完全放手就慢慢降落，唔使識得撳 C 都落得返地
@@ -566,6 +603,9 @@ export class PlayerController {
 
   /** 今次閃避已經過秒數（未閃避時為 0） */
   get dashElapsed(): number { return this.dashing ? this.dashAge : 0; }
+  /** 飛行瞬移中（殘影用） */
+  get blinking(): boolean { return this._isFlying && this.blinkTimer > 0; }
+  get blinkElapsed(): number { return this.blinkTimer > 0 ? this.blinkAge : 0; }
   get knockbackRemaining(): number { return this.kbTimer; }
   get staggerRemaining(): number { return this.staggerTimer; }
   get landingLagRemaining(): number { return this.landLagTimer; }

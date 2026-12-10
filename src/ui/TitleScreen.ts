@@ -24,7 +24,7 @@ export class TitleScreen {
           'div',
           { class: 'title-controls' },
           h('span', {}, '滑鼠瞄準 · 左鍵普攻 · 右鍵技能 · 1–5／滾輪／Q E 揀元素'),
-          h('span', {}, 'WASD 移動 · Space 跳／空中起飛 · C 下降 · Shift 加速 · F 大招 · H 按鍵表'),
+          h('span', {}, 'WASD 移動 · Space 跳／空中起飛 · C 下降 · Shift 衝刺／瞬移 · F 大招 · H 按鍵表'),
         ),
         this.status,
       ),

@@ -245,7 +245,8 @@ export class PlayerFeel {
 
   private updateDodge(): void {
     const p = this.d.player;
-    const dashing = p.dashing && !p.isFlying;
+    // 地面閃避或飛行瞬移都出殘影（飛行瞬移無無敵幀，見 dodgeInvulnerable）
+    const dashing = (p.dashing && !p.isFlying) || p.blinking;
     if (dashing && !this.wasDashing) {
       // 閃避起步：腳下揚塵＋細風壓圈
       this.ghostIdx = 0;
@@ -258,7 +259,7 @@ export class PlayerFeel {
     }
     if (dashing) {
       const maxGhosts = this.afterimages.maxActive;
-      const t = p.dashElapsed;
+      const t = p.blinking ? p.blinkElapsed : p.dashElapsed;
       if (this.ghostIdx < maxGhosts && t >= (GHOST_TIMES[this.ghostIdx] ?? Infinity)) {
         this.d.avatar.modelRoot.updateMatrixWorld(true);
         // 第一個殘影最實，之後逐個淡啲

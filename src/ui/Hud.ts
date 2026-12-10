@@ -177,7 +177,7 @@ export class Hud {
         h('div', { class: 'hud-energy-frame' }, segWrap),
       ),
       h('div', { class: 'hud-bottom-right' }, this.ultRing),
-      h('div', { class: 'hud-hint-bar' }, '左鍵 普攻 ｜ 右鍵 劍／撳住擋 ｜ 1–5 放技能 ｜ Space 跳／飛 ｜ Shift 加速 ｜ F 大招 ｜ P 展示模式 ｜ H 按鍵表 ｜ Esc 暫停'),
+      h('div', { class: 'hud-hint-bar' }, '左鍵 普攻 ｜ 右鍵 劍／撳住擋 ｜ 1–5 放技能 ｜ Space 跳／飛 ｜ Shift 衝刺／瞬移 ｜ F 大招 ｜ P 展示模式 ｜ H 按鍵表 ｜ Esc 暫停'),
     );
     parent.append(this.el);
   }

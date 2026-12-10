@@ -11,7 +11,7 @@ const KEYBIND_ROWS: readonly (readonly [string, string])[] = [
   ['WASD', '移動／飛行方向'],
   ['Space', '跳躍／空中起飛／上升'],
   ['C', '飛行下降'],
-  ['Shift', '地面衝刺／飛行加速'],
+  ['Shift', '地面衝刺／飛行瞬移（撳住連閃）'],
   ['F', '施放大招（儲能 100%）'],
   ['P', '進入／退出展示模式（凍結畫面自由鏡頭）'],
   ['H', '顯示／隱藏按鍵表（展示模式切換介面）'],
@@ -48,7 +48,7 @@ export class HelpOverlay {
       { class: 'help-intro-toast', 'aria-hidden': 'true' },
       h('div', { class: 'help-intro-title' }, '快速操作'),
       h('div', { class: 'help-intro-line' }, '左鍵 普攻 · 右鍵 劍（撳住擋） · 1–5 放技能 · F 大招'),
-      h('div', { class: 'help-intro-line' }, 'Space 跳／空中起飛 · Shift 加速 · F 大招 · H 按鍵表'),
+      h('div', { class: 'help-intro-line' }, 'Space 跳／空中起飛 · Shift 衝刺／瞬移 · F 大招 · H 按鍵表'),
     );
     this.el = h('div', { class: 'help-root' }, this.modal, this.introCard);
     parent.append(this.el);
