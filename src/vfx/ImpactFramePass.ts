@@ -6,7 +6,7 @@ import {
 import createImpactFramePass, {
   defaultOptions, type ImpactFrameOptions, type RawImpactFramePass,
 } from './lib/standalone/impact-frame.js';
-import { IMPACT_STYLES, type ImpactBeat, type ImpactStyleId } from './impactStyles';
+import { IMPACT_STYLES, type ImpactBeat, type ImpactStyleId, type ImpactWash } from './impactStyles';
 
 /** 有優先權嘅風格：播緊其他衝擊幀都會打斷重播 */
 const PRIORITY_STYLES: ReadonlySet<ImpactStyleId> = new Set(['ultimate', 'finisher']);
@@ -50,6 +50,12 @@ export class ImpactFramePostPass extends Pass {
   private beatIdx = -1;
   /** 符文魔法陣：當前幀係咪顯示、中心（左下原點 UV）、第幾幀（用嚟轉角度） */
   readonly ring = { visible: false, x: 0.5, y: 0.5, beat: 0 };
+  /** 收尾洗白（參考片：衝擊幀之後暖色／米白洗白淡出，唔硬切）：UI 覆蓋層每格讀 */
+  readonly wash = { alpha: 0, color: '#ffffff', x: 0.5, y: 0.5 };
+  private washSpec: ImpactWash | null = null;
+  private washMs = -1;
+  /** 每次播嘅隨機種子：速度線／星爆每拍都唔同（參考片每 1–2 格換一次） */
+  private playSeed = 0;
 
   constructor(options?: Partial<ImpactFrameOptions>) {
     super('ImpactFramePostPass');
@@ -80,7 +86,12 @@ export class ImpactFramePostPass extends Pass {
       if (!PRIORITY_STYLES.has(style)) return false;
       this.reset();
     }
-    const beats = IMPACT_STYLES[style];
+    const spec = IMPACT_STYLES[style];
+    const beats = spec.beats;
+    this.washMs = -1;
+    this.wash.alpha = 0;
+    this.washSpec = spec.wash;
+    this.playSeed = Math.floor(Math.random() * 97);
     try {
       this.inner.setOptions({ sequence: beats.map((b) => b.stage) });
     } catch (err) {
@@ -115,8 +126,7 @@ export class ImpactFramePostPass extends Pass {
     const b = this.beats[idx]!;
     if (idx !== this.beatIdx) {
       this.beatIdx = idx;
-      const pal = b.palette;
-      inner.setPalette(pal.dark, pal.light, pal.sceneKeep, pal.streaks, pal.bwGain);
+      inner.setManga({ ...b.look, seed: this.playSeed + idx * 3.7 });
     }
     this.ring.visible = b.ring;
     this.ring.beat = idx;
@@ -183,6 +193,7 @@ export class ImpactFramePostPass extends Pass {
 
   /** 每幀以真實時間推進衝擊幀計時，並依鏡頭移動更新追蹤中心；播畢自動關閉 pass */
   step(realDt: number, camera?: Camera): void {
+    this.stepWash(realDt);
     if (this.failed || !this.inner || !this.inner.active) {
       this.enabled = false;
       this.tracking = false;
@@ -194,6 +205,14 @@ export class ImpactFramePostPass extends Pass {
         this.enabled = false;
         this.tracking = false;
         this.ring.visible = false;
+        // 播完：開始收尾洗白
+        if (this.washSpec) {
+          this.washMs = 0;
+          this.wash.color = this.washSpec.color;
+          this.wash.alpha = this.washSpec.alpha;
+          this.wash.x = this.ring.x;
+          this.wash.y = this.ring.y;
+        }
         return;
       }
       const cam = camera ?? this.hostCamera;
@@ -217,6 +236,8 @@ export class ImpactFramePostPass extends Pass {
     this.tracking = false;
     this.enabled = false;
     this.ring.visible = false;
+    this.washMs = -1;
+    this.wash.alpha = 0;
     this.beatIdx = -1;
     if (this.failed || !this.inner) return;
     try {
@@ -396,12 +417,27 @@ export class ImpactFramePostPass extends Pass {
     }
   }
 
+  /** 洗白按真實時間淡走（ease-out 二次方） */
+  private stepWash(realDt: number): void {
+    if (this.washMs < 0 || !this.washSpec) return;
+    this.washMs += realDt * 1000;
+    const t = this.washMs / this.washSpec.ms;
+    if (t >= 1) {
+      this.washMs = -1;
+      this.wash.alpha = 0;
+      return;
+    }
+    this.wash.alpha = this.washSpec.alpha * (1 - t) * (1 - t);
+  }
+
   /** 除錯 triggerCenter／舊入口：還原 vendor 預設黑白序列 */
   private useVendorDefault(): void {
     if (!this.inner || this.currentStyle === null) return;
     this.inner.setOptions({ sequence: defaultOptions.sequence });
     this.beats = null;
     this.currentStyle = null;
+    this.washSpec = null;
+    this.inner.setManga(null);
     this.inner.setPalette([0, 0, 0], [1, 1, 1]);
   }
 

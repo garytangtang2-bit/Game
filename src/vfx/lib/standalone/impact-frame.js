@@ -653,6 +653,29 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			sceneKeep: { value: 0 },
 			streaks: { value: 0 },
 			bwGain: { value: 1 },
+			// 漫畫路線（參考片逐格：白墨／黑金／橙金／紅黑／紫）：唔用 vendor pose，自己畫放射線、星爆、圓圈
+			manga: { value: 0 },
+			mPaper: { value: new T.Vector3(1, 1, 1) },
+			mPaper2: { value: new T.Vector3(1, 1, 1) },
+			mInk: { value: new T.Vector3(0, 0, 0) },
+			mRayA: { value: new T.Vector3(0, 0, 0) },
+			mRayB: { value: new T.Vector3(1, 1, 1) },
+			mBurst: { value: new T.Vector3(1, 1, 1) },
+			mRing: { value: new T.Vector3(0, 0, 0) },
+			mStreak: { value: new T.Vector3(1, 1, 1) },
+			mPosterize: { value: 0 },
+			mInkFill: { value: 0 },
+			mInkThr: { value: .2 },
+			mLine: { value: 0 },
+			mSil: { value: 1 },
+			mRayADen: { value: 0 },
+			mRayBDen: { value: 0 },
+			mRayIn: { value: .2 },
+			mRayThick: { value: 1 },
+			mBurstR: { value: 0 },
+			mRingR: { value: 0 },
+			mStreakAmt: { value: 0 },
+			mSeed: { value: 0 },
 			center: { value: new T.Vector2(.5, .5) },
 			attackDirection: { value: new T.Vector2() },
 			resolution: { value: new T.Vector2(1, 1) }
@@ -670,6 +693,8 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
       uniform float reverseStars[4];
       uniform vec3 darkColor,lightColor;
       uniform float sceneKeep,streaks,bwGain;
+      uniform vec3 mPaper,mPaper2,mInk,mRayA,mRayB,mBurst,mRing,mStreak;
+      uniform float manga,mPosterize,mInkFill,mInkThr,mLine,mSil,mRayADen,mRayBDen,mRayIn,mRayThick,mBurstR,mRingR,mStreakAmt,mSeed;
       float hash(float n){return fract(sin(n*127.1+311.7)*43758.5453);}
       // 斜向金色排線速度帶（參考片第 1 張）：一行行長短不一、兩頭收尖、帶細斜紋
       float streakMask(vec2 p){
@@ -839,9 +864,71 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
         ink=max(ink,smoothstep(.12,.65,environment)*(1.0-backgroundSuppression)*outer);
         return mix(base,ink,edgeBand);
       }
+      // 由命中點射出嘅漫畫速度線：84 條角度通道，每條隨機開唔開、起點、粗幼；近端收尖
+      float rayMask(vec2 p,float seed,float density){
+        float r=length(p),a=atan(p.y,p.x);
+        float u=(a/6.28318+.5)*84.0;
+        float lane=floor(u),f=fract(u);
+        float h1=hash(lane*1.7+seed*13.1),h2=hash(lane*3.3+seed*7.7+1.0),h3=hash(lane*5.9+seed*3.1+2.0);
+        if(h3>density)return 0.0;
+        float start=mRayIn*(.5+1.1*h1);
+        float grow=smoothstep(start,start+.25+.35*h2,r);
+        float w=(.2+.55*h2)*mRayThick*grow;
+        float aa=84.0/(6.28318*max(r,.001))/max(1.0,min(resolution.x,resolution.y));
+        float d=abs(f-.5);
+        return (1.0-smoothstep(w*.5-aa,w*.5+aa,d))*step(start,r);
+      }
+      // 鋸齒星爆：30 隻長短唔一嘅尖角
+      float burstMask(vec2 p,float R){
+        float r=length(p),a=atan(p.y,p.x);
+        float u=(a/6.28318+.5)*30.0;
+        float lane=floor(u),f=fract(u);
+        float h=hash(lane*2.3+mSeed*5.0);
+        float spike=1.0-abs(f-.5)*2.0;
+        float edge=R*(.78+(.1+.32*h)*spike);
+        float aa=1.5/max(1.0,min(resolution.x,resolution.y));
+        return 1.0-smoothstep(edge-aa,edge+aa,r);
+      }
+      // 模糊亮度（約 6 px 範圍）：草葉細紋平均走，淨返大塊明暗
+      float lumaB(vec2 uv,vec2 px){
+        return .25*(luma(uv+vec2(px.x,px.y))+luma(uv+vec2(-px.x,px.y))+luma(uv+vec2(px.x,-px.y))+luma(uv-px));
+      }
+      // 大輪廓線稿：喺模糊亮度上量梯度（相對亮度），只畫建築、角色、地平線呢啲大邊
+      float bigEdge(vec2 uv,vec2 px){
+        float c=lumaB(uv,px);
+        vec2 o=px*2.0;
+        float gx=lumaB(uv+vec2(o.x,0.0),px)-lumaB(uv-vec2(o.x,0.0),px);
+        float gy=lumaB(uv+vec2(0.0,o.y),px)-lumaB(uv-vec2(0.0,o.y),px);
+        return smoothstep(.22,.5,length(vec2(gx,gy))/(c+.08));
+      }
+      vec3 mangaFrame(vec3 src){
+        vec2 sc=resolution/max(1.0,min(resolution.x,resolution.y));
+        vec2 p=(vUv-center)*sc;
+        float r=length(p);
+        vec2 px=1.5*max(vec2(1.0),vec2(min(resolution.x,resolution.y)/540.0))/resolution;
+        float l=lumaB(vUv,px);
+        // 場景色階化：三級亮度 → paper 至 paper2（橙金樣用，睇到場景形狀）
+        float q=floor(clamp(l*1.5,0.0,.999)*3.0)*.5;
+        vec3 col=mix(mPaper,mPaper2,q*mPosterize);
+        float dark=1.0-smoothstep(mInkThr*.7,mInkThr*1.3,l);
+        float edge=mLine>0.0?bigEdge(vUv,px)*mLine:0.0;
+        float ink=clamp(max(subject(vUv)*mSil,max(dark*mInkFill,edge)),0.0,1.0);
+        col=mix(col,mInk,ink);
+        if(mStreakAmt>0.0)col=mix(col,mStreak,streakMask(vUv*sc)*mStreakAmt);
+        float bst=mBurstR>0.0?burstMask(p,mBurstR):0.0;
+        float outside=1.0-bst;
+        if(mRayADen>0.0)col=mix(col,mRayA,rayMask(p,mSeed,mRayADen)*outside);
+        if(mRayBDen>0.0)col=mix(col,mRayB,rayMask(p,mSeed+5.0,mRayBDen)*outside);
+        if(mRingR>0.0){
+          float aa=1.5/max(1.0,min(resolution.x,resolution.y));
+          col=mix(col,mRing,1.0-smoothstep(.0045-aa,.0045+aa,abs(r-mRingR)));
+        }
+        return mix(col,mBurst,bst);
+      }
       void main(){
         vec4 source=texture2D(tInput,vUv);
         if(intensity<=0.0){gl_FragColor=source;return;}
+        if(manga>.5){gl_FragColor=vec4(mix(source.rgb,mangaFrame(source.rgb),intensity),source.a);return;}
         vec2 scale=resolution/max(1.0,min(resolution.x,resolution.y));
         if(frame>6.5){
           // center is the projected gameplay hit, not a decorative star position.
@@ -1039,6 +1126,38 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				uniforms.sceneKeep.value = sceneKeep;
 				uniforms.streaks.value = streaks;
 				uniforms.bwGain.value = bwGain;
+				return this;
+			}
+			/** 本專案追加：設定漫畫路線參數（null = 關閉，返 vendor pose 路線） */
+			setManga(m) {
+				if (disposed) return this;
+				if (!m) {
+					uniforms.manga.value = 0;
+					return this;
+				}
+				uniforms.manga.value = 1;
+				const v3 = (u, c) => u.value.set(c[0], c[1], c[2]);
+				v3(uniforms.mPaper, m.paper);
+				v3(uniforms.mPaper2, m.paper2 ?? m.paper);
+				v3(uniforms.mInk, m.ink);
+				v3(uniforms.mRayA, m.rayA ?? [0, 0, 0]);
+				v3(uniforms.mRayB, m.rayB ?? [1, 1, 1]);
+				v3(uniforms.mBurst, m.burst ?? [1, 1, 1]);
+				v3(uniforms.mRing, m.ring ?? [0, 0, 0]);
+				v3(uniforms.mStreak, m.streak ?? [1, 1, 1]);
+				uniforms.mPosterize.value = m.posterize ?? 0;
+				uniforms.mInkFill.value = m.inkFill ?? 0;
+				uniforms.mInkThr.value = m.inkThreshold ?? .2;
+				uniforms.mLine.value = m.line ?? 0;
+				uniforms.mSil.value = m.silhouette ?? 1;
+				uniforms.mRayADen.value = m.rayADensity ?? 0;
+				uniforms.mRayBDen.value = m.rayBDensity ?? 0;
+				uniforms.mRayIn.value = m.rayInner ?? .2;
+				uniforms.mRayThick.value = m.rayThick ?? 1;
+				uniforms.mBurstR.value = m.burstRadius ?? 0;
+				uniforms.mRingR.value = m.ringRadius ?? 0;
+				uniforms.mStreakAmt.value = m.streaks ?? 0;
+				uniforms.mSeed.value = m.seed ?? 0;
 				return this;
 			}
 			setSubjectMask(texture) {

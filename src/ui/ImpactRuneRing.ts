@@ -127,3 +127,38 @@ export class ImpactRuneRing {
     }
   }
 }
+
+/**
+ * 衝擊幀收尾洗白（參考片：每次衝擊幀之後 2–13 格暖黃／米白洗白淡出，唔係硬切返正常畫面）。
+ * 全畫面 screen 混合，命中點最光、四邊略暗。
+ */
+export class ImpactWashOverlay {
+  private readonly root: HTMLDivElement;
+  private shown = false;
+
+  constructor(parent: HTMLElement) {
+    const div = document.createElement('div');
+    div.className = 'impact-wash';
+    div.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:39;display:none;mix-blend-mode:screen;';
+    this.root = div;
+    parent.append(div);
+  }
+
+  update(state: { readonly alpha: number; readonly color: string; readonly x: number; readonly y: number }): void {
+    if (state.alpha <= 0.004) {
+      if (this.shown) {
+        this.root.style.display = 'none';
+        this.shown = false;
+      }
+      return;
+    }
+    const cx = (state.x * 100).toFixed(1);
+    const cy = ((1 - state.y) * 100).toFixed(1);
+    this.root.style.background = `radial-gradient(circle at ${cx}% ${cy}%, ${state.color} 0%, ${state.color} 35%, rgba(0,0,0,0) 120%)`;
+    this.root.style.opacity = state.alpha.toFixed(3);
+    if (!this.shown) {
+      this.root.style.display = 'block';
+      this.shown = true;
+    }
+  }
+}

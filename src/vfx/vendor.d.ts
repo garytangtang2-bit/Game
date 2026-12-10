@@ -65,6 +65,37 @@ declare module './lib/standalone/impact-frame*' {
     sequence?: readonly ImpactFrameSequenceItem[];
   }
 
+  type Rgb3 = readonly [number, number, number];
+  /** 漫畫路線一格嘅樣（線性 HDR，喺 ToneMapping 之前） */
+  export interface MangaLook {
+    /** 底色；posterize > 0 時按場景三級亮度由 paper 漸變到 paper2 */
+    readonly paper: Rgb3;
+    readonly paper2?: Rgb3;
+    readonly posterize?: number;
+    /** 墨色：主體剪影、場景暗位、場景線稿都用呢隻色 */
+    readonly ink: Rgb3;
+    readonly inkFill?: number;
+    readonly inkThreshold?: number;
+    readonly line?: number;
+    readonly silhouette?: number;
+    /** 兩組由命中點射出嘅速度線 */
+    readonly rayA?: Rgb3;
+    readonly rayADensity?: number;
+    readonly rayB?: Rgb3;
+    readonly rayBDensity?: number;
+    readonly rayInner?: number;
+    readonly rayThick?: number;
+    /** 鋸齒星爆、細圓圈（半徑以畫面短邊為 1） */
+    readonly burst?: Rgb3;
+    readonly burstRadius?: number;
+    readonly ring?: Rgb3;
+    readonly ringRadius?: number;
+    /** 斜向排線 */
+    readonly streak?: Rgb3;
+    readonly streaks?: number;
+    readonly seed?: number;
+  }
+
   export interface RawImpactFramePass {
     enabled: boolean;
     needsSwap: boolean;
@@ -86,6 +117,8 @@ declare module './lib/standalone/impact-frame*' {
       streaks?: number,
       bwGain?: number,
     ): void;
+    /** 本專案追加：漫畫路線（null = 返 vendor pose 路線） */
+    setManga(look: MangaLook | null): void;
     update(dt: number): void;
     reset(): void;
     setOptions(options: Partial<ImpactFrameOptions>): void;

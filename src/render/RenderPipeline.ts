@@ -16,6 +16,7 @@ import type { BloomTuning, PostTuning } from '../arena/tuning';
 import { ImpactFramePostPass } from '../vfx/ImpactFramePass';
 import type { ImpactStyleId } from '../vfx/impactStyles';
 
+const HIDDEN_WASH = { alpha: 0, color: '#ffffff', x: 0.5, y: 0.5 } as const;
 const HIDDEN_RING = { visible: false, x: 0.5, y: 0.5, beat: 0 } as const;
 
 export interface RenderStats {
@@ -289,6 +290,11 @@ export class RenderPipeline {
   /** 符文魔法陣狀態（由 UI 覆蓋層每格讀取；冇衝擊幀時 visible = false） */
   get impactRing(): { readonly visible: boolean; readonly x: number; readonly y: number; readonly beat: number } {
     return this.impactFramePass?.ring ?? HIDDEN_RING;
+  }
+
+  /** 衝擊幀收尾洗白狀態（alpha 0 = 冇） */
+  get impactWash(): { readonly alpha: number; readonly color: string; readonly x: number; readonly y: number } {
+    return this.impactFramePass?.wash ?? HIDDEN_WASH;
   }
 
   /** 立即取消衝擊幀並關閉 Pass */

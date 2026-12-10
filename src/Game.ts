@@ -58,7 +58,7 @@ import { HelpOverlay } from './ui/HelpOverlay';
 import { Hud } from './ui/Hud';
 import { MatchOverlay } from './ui/MatchOverlay';
 import { StoryDialogue } from './ui/StoryDialogue';
-import { ImpactRuneRing } from './ui/ImpactRuneRing';
+import { ImpactRuneRing, ImpactWashOverlay } from './ui/ImpactRuneRing';
 import type { ImpactStyleId } from './vfx/impactStyles';
 import { ENDING_SCRIPT, INTRO_SCRIPT } from './story/storyScripts';
 import { PauseMenu } from './ui/PauseMenu';
@@ -225,6 +225,7 @@ export class Game {
   private storyStarting = false;
   /** 衝擊幀金色符文魔法陣覆蓋層 */
   private readonly impactRuneRing: ImpactRuneRing;
+  private readonly impactWash: ImpactWashOverlay;
   /** 上次非大招衝擊幀觸發時間（performance.now 毫秒）：技能多段命中唔會每段都閃 */
   private lastImpactStyleMs = -1e9;
   readonly debug: DebugPanel | null;
@@ -408,6 +409,7 @@ export class Game {
     this.matchOverlay = new MatchOverlay(ui);
     this.story = new StoryDialogue(ui);
     this.impactRuneRing = new ImpactRuneRing(ui);
+    this.impactWash = new ImpactWashOverlay(ui);
     this.debug = debugMode ? new DebugPanel(ui) : null;
     this.pause = new PauseMenu(ui, bus, settings);
     this.wireCombat();
@@ -934,9 +936,11 @@ export class Game {
         * (hitRes.isWeakPoint ? 1.35 : 1.0);
       this.camera.addTrauma(hitTrauma);
       if (ev.attackerId === 'player') this.applyHitStop(ev, dmg, hitRes.isWeakPoint);
-      // 衝擊幀（Gary 12-10 參考片）：技能重擊命中 → 1–2 幀紅黑剪影／黑白放射；雷、冰 → 紫金魔法陣
+      // 衝擊幀（Gary 12-10 參考片逐格分析）：火 → 火金三段；土／風 → 白墨＋紅黑碎塊；雷、冰 → 紫墨＋魔法陣
       if (ev.attackerId === 'player' && !ev.isBasic && ev.kind !== 'ultimate' && this.opponent.alive) {
-        this.playImpactStyle(ev.kind === 'lightning' || ev.kind === 'ice' ? 'arcane' : 'heavy', ev.hitPos, 1.4);
+        const style: ImpactStyleId = ev.kind === 'lightning' || ev.kind === 'ice' ? 'arcane'
+          : ev.kind === 'fire' ? 'fire' : 'heavy';
+        this.playImpactStyle(style, ev.hitPos, 1.4);
       }
       if (!this.opponent.alive) this.beginMatchEnd(true);
     } else {
@@ -1123,6 +1127,7 @@ export class Game {
     const simulating = this.state === 'playing' || this.state === 'bench';
     this.story.update(realDt);
     this.impactRuneRing.update(this.pipeline.impactRing);
+    this.impactWash.update(this.pipeline.impactWash);
 
     if (simulating) {
       // Boss 死咗之後都要繼續推進 AI 死亡狀態（崩塌進度由佢驅動）；以前結尾就停咗 think，
