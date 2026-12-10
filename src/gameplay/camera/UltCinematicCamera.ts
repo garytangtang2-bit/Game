@@ -362,7 +362,11 @@ export class UltCinematicCamera {
     const tip = ultSwordTipHeight(tau);
     // 實測（12-10 22:xx）：舊版「遠距離框晒成把劍」鏡頭離落點 70 m，劍得一條線 → 改低機位仰拍：
     // 鏡頭貼地（3 m）企喺落點前 34 m，仰角夾住「Boss 腳下 → 劍尖以上 21 m 劍身」，劍大、有壓迫感
-    const top = after < 0 ? Math.max(STRIKE_AFTER_FRAME_H, tip + STRIKE_BLADE_SHOW) : STRIKE_AFTER_FRAME_H;
+    // 12-11 最後調整（劍只佔畫面約三分一）：現形＋懸停（頭 1 s）框成把劍睇清楚點出現；
+    // 插落階段（1.0→1.6 s）逐步改為只框劍尖以上 55% 劍身，FOV 收窄 → 劍喺畫面變大、跟住劍尖推埋 Boss
+    const dive = Math.min(1, Math.max(0, (tau - 1.0) / 0.6));
+    const bladeShow = STRIKE_BLADE_SHOW + (ULT_SWORD_LENGTH * 0.55 - STRIKE_BLADE_SHOW) * dive * dive * (3 - 2 * dive);
+    const top = after < 0 ? Math.max(STRIKE_AFTER_FRAME_H, tip + bladeShow) : STRIKE_AFTER_FRAME_H;
     const aTop = Math.atan2(top - STRIKE_CAM_H, STRIKE_CAM_DIST);
     const bot = after < 0 ? Math.max(-1, tip - STRIKE_BELOW_TIP) : -1;
     const aBot = Math.atan2(bot - STRIKE_CAM_H, STRIKE_CAM_DIST);
