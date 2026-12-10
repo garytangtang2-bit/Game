@@ -47,6 +47,9 @@ export class MageAvatar {
   /** 世界空間飛行風痕拖尾（由 Game 加入 scene，避免跟隨角色旋轉） */
   readonly trailPool = new FlightTrailPool();
   private readonly modelHolder = new Group();
+  /** G20：施法身體前後傾（rad，負＝前傾）同下沉（m，負＝蹲低） */
+  private castLean = 0;
+  private castDip = 0;
   private readonly leftHandAnchor = new Object3D();
   private readonly rightHandAnchor = new Object3D();
   private readonly staffTipAnchor = new Object3D();
@@ -460,7 +463,10 @@ export class MageAvatar {
     });
     this.flightPitch = this.poseRig.pitchRad;
     this.flightBank = this.poseRig.bankRad;
-    this.modelHolder.rotation.set(this.flightPitch, 0, this.flightBank);
+    // G20（Gary：人物動作冇力量感）：施法身體重心——儲力時後仰下沉（蓄勢），出手一刻猛然前衝前傾，收招彈返
+    // （模型面向 -Z，rotation.x 負＝前傾；實測 +0.3 令頭向後移 0.51 m）
+    this.updateCastBody(dt, flying);
+    this.modelHolder.rotation.set(this.flightPitch + this.castLean, 0, this.flightBank);
     this.updateSquashAndBlink(dt);
 
     // 3) 高度對齊與解析式兩骨 IK：套用骨盆高度＋降落緩衝下沉後把高腳抬上坡面／石階
@@ -469,7 +475,7 @@ export class MageAvatar {
       : this.footIK.hipOffsetY + this.poseRig.hipCushionY;
     const targetY = this.ultFloatHeight > 0.01
       ? this.ultFloatHeight + Math.sin(this.phase * 1.4) * 0.07
-      : baseY;
+      : baseY + this.castDip;
     this.modelHolder.position.y += (targetY - this.modelHolder.position.y) * Math.min(1, dt * 12);
     this.footIK.solve(dt, this.root, this.root.position.y + this.modelHolder.position.y);
 
@@ -608,6 +614,39 @@ export class MageAvatar {
       this.blinkClock = 0;
       this.modelHolder.visible = true;
     }
+  }
+
+  /**
+   * G20 施法身體重心（純程序化，疊喺施法動畫上面）：
+   * - 預備／蓄力：後仰 0.05–0.09 rad、下沉 4–7 cm（儲力）
+   * - 出手 0.2 s：前傾 0.17 rad、再沉 9 cm（爆發，彈簧好快，約 30 ms 到位）
+   * - 收招：隨 releaseBurst 慢慢彈返直身
+   * 飛行時幅度減半（冇地面借力）；大招升空時唔用
+   */
+  private updateCastBody(dt: number, flying: boolean): void {
+    const info = this.anim?.getCastStageInfo();
+    let lean = 0;
+    let dip = 0;
+    if (info && !this.ultRaising && !this.dead) {
+      if (info.stage === 'anticipation' || info.stage === 'charge') {
+        lean = 0.05 + 0.04 * info.runeLevel;
+        dip = -0.04 - 0.03 * info.runeLevel;
+      } else if (info.stage === 'release') {
+        lean = -0.17;
+        dip = -0.09;
+      } else if (info.stage === 'followthrough') {
+        const k = info.releaseBurst / 0.65;
+        lean = -0.12 * k;
+        dip = -0.06 * k;
+      }
+    }
+    const amp = flying ? 0.5 : 1;
+    lean *= amp;
+    dip *= amp;
+    // 衝向前傾用快彈簧（爆發），其他方向用慢啲嘅彈簧（蓄勢／收招）
+    const kLean = lean < this.castLean ? 32 : 9;
+    this.castLean += (lean - this.castLean) * Math.min(1, dt * kLean);
+    this.castDip += (dip - this.castDip) * Math.min(1, dt * (dip < this.castDip ? 28 : 8));
   }
 
   dispose(): void {

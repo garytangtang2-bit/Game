@@ -249,6 +249,32 @@ export class CharacterAnimController {
     return { stage: 'followthrough', progress, runeLevel: fade * 0.75, releaseBurst: fade * 0.65, clothPulse: fade * 0.8 };
   }
 
+  /**
+   * G20 施法時間扭曲（真實經過秒數 → 動畫時間）：
+   * - 預備：頭 70% 時間只行到出手動作嘅 45%（慢慢儲力，尾段減速近乎停頓＝「儲滿」）
+   * - 爆發：之後 30% 時間由 45% 加速衝到出手幀（easeIn，最後一刻最快）
+   * - 定格：出手後 0.06 s 幾乎唔郁（衝擊定格）
+   * - 收招：餘下時間 easeOut（先快後慢收返）
+   * 出手幀對應嘅真實時間同原本一樣，技能發射時機唔受影響。
+   */
+  private warpCastClipTime(e: number, clipDur: number, releaseRatio: number): number {
+    const r = Math.max(0.05, this.castReleaseTime);
+    const d = Math.max(r + 0.01, this.castDuration);
+    const R = clipDur * releaseRatio;
+    if (e < r) {
+      const u = e / r;
+      if (u <= 0.7) return R * 0.45 * smoothstep01(0, 0.7, u);
+      const x = (u - 0.7) / 0.3;
+      return R * (0.45 + 0.55 * x * x);
+    }
+    const freeze = Math.min(0.06, (d - r) * 0.3);
+    const span = clipDur - R;
+    if (e < r + freeze) return R + span * 0.03 * ((e - r) / Math.max(1e-4, freeze));
+    const x = Math.min(1, (e - r - freeze) / Math.max(1e-4, d - r - freeze));
+    const easeOut = 1 - Math.pow(1 - x, 2.5);
+    return Math.min(clipDur - 1e-4, R + span * (0.03 + 0.97 * easeOut));
+  }
+
   /** 強制結束施法狀態（重置或新施法打斷時安全 resolve） */
   cancelCast(): void {
     if (this.pendingCast && !this.pendingCast.resolved) {
@@ -274,6 +300,15 @@ export class CharacterAnimController {
       if (elapsed + dt >= this.castReleaseTime * 0.9) {
         this.castHeld = true;
         this.applyCastTimeScale(0);
+      }
+    }
+    // G20（Gary：人物動作冇力量感）：施法時間扭曲——出手時刻（真實秒）唔變，只係重新分配動作節奏
+    if (this.castTimer > 0 && this.castKind && !this.castHeld) {
+      const act = this.castUpperOnly ? this.castOverlayAction : this.currentAction;
+      if (act) {
+        const eNext = this.castDuration - Math.max(0, this.castTimer - dt);
+        act.time = this.warpCastClipTime(eNext, act.getClip().duration, CAST_CLIP_SPECS[this.castKind].releaseRatio);
+        act.setEffectiveTimeScale(0);
       }
     }
     this.mixer.update(dt);
