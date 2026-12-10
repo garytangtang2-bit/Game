@@ -271,12 +271,15 @@ export class SkillManager {
         if (this.cooldowns[el] > 0) this.cooldowns[el] = Math.max(0, this.cooldowns[el] - gameDt);
       }
 
-      // 數字鍵 1–5 直接選擇技能
-      if (input.consumePress('slot1', 0.16)) this.selectSkill(0);
-      else if (input.consumePress('slot2', 0.16)) this.selectSkill(1);
-      else if (input.consumePress('slot3', 0.16)) this.selectSkill(2);
-      else if (input.consumePress('slot4', 0.16)) this.selectSkill(3);
-      else if (input.consumePress('slot5', 0.16)) this.selectSkill(4);
+      // G13（Gary 12-10）：數字鍵 1–5 撳落即刻施放對應技能（同時切換普攻元素），唔使再揀完撳右鍵
+      const slotKeys = ['slot1', 'slot2', 'slot3', 'slot4', 'slot5'] as const;
+      for (let i = 0; i < slotKeys.length; i++) {
+        if (input.consumePress(slotKeys[i]!, 0.16)) {
+          this.selectSkill(i);
+          if (!this.isCharging) this.tryCastElement(ELEMENT_ORDER[i]!, false);
+          break;
+        }
+      }
 
       // Q／滾輪上 與 E／滾輪下 循環切換
       if (input.consumePress('skillPrev', 0.16)) this.selectSkill(this.selectedSkillIndex - 1);

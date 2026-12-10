@@ -5,7 +5,8 @@ const KEYBIND_ROWS: readonly (readonly [string, string])[] = [
   ['滑鼠移動', '轉動鏡頭與瞄準'],
   ['左鍵（按住）', '連發普攻（目前元素）'],
   ['右鍵', '施放所選元素技能'],
-  ['1–5 ／ 滾輪 ／ Q E', '切換元素技能'],
+  ['1–5', '直接施放對應技能（火／冰／雷／風／土）'],
+  ['滾輪 ／ Q E', '切換普攻元素'],
   ['WASD', '移動／飛行方向'],
   ['Space', '跳躍／空中起飛／上升'],
   ['C', '飛行下降'],
@@ -45,7 +46,7 @@ export class HelpOverlay {
       'div',
       { class: 'help-intro-toast', 'aria-hidden': 'true' },
       h('div', { class: 'help-intro-title' }, '快速操作'),
-      h('div', { class: 'help-intro-line' }, '左鍵 普攻 · 右鍵 技能 · 1–5／滾輪 切元素'),
+      h('div', { class: 'help-intro-line' }, '左鍵 普攻 · 1–5 放技能 · F 大招'),
       h('div', { class: 'help-intro-line' }, 'Space 跳／空中起飛 · Shift 加速 · F 大招 · H 按鍵表'),
     );
     this.el = h('div', { class: 'help-root' }, this.modal, this.introCard);

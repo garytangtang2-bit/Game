@@ -856,8 +856,10 @@ export class Game {
       if (ev.attackerId === 'player') this.director.recordDealt(dmg, hitRes.isWeakPoint);
       if (hitRes.phaseNow !== 0) this.onBossPhase(hitRes.phaseNow);
       this.damageNumbers.spawn(ev.hitPos, dmg, ev.kind, false, hitRes.isWeakPoint);
-      const hitTrauma = (ev.kind === 'ultimate' ? 0.34 : ev.kind === 'earth' ? 0.42
-        : ev.kind === 'lightning' ? 0.30 : ev.kind === 'ice' ? 0.22 : ev.kind === 'wind' ? 0.18 : 0.1)
+      // G15（Gary：冇畫面震動）：火 0.1、風 0.18 震到睇唔到 → 全部提高，大招最勁
+      const hitTrauma = (ev.kind === 'ultimate' ? 0.6 : ev.kind === 'earth' ? 0.45
+        : ev.kind === 'lightning' ? 0.4 : ev.kind === 'ice' ? 0.32 : ev.kind === 'wind' ? 0.24
+        : ev.kind === 'fire' ? 0.34 : 0.12)
         * (hitRes.isWeakPoint ? 1.35 : 1.0);
       this.camera.addTrauma(hitTrauma);
       if (ev.attackerId === 'player') this.applyHitStop(ev, dmg, hitRes.isWeakPoint);
