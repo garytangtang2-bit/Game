@@ -1,6 +1,6 @@
 import { deflectables } from './gameplay/combat/Deflectables';
 import { bootMark, bootReport } from './core/BootTiming';
-import { Euler, HalfFloatType, InstancedMesh, Matrix4, Scene, Vector3, WebGLRenderTarget } from 'three';
+import { Euler, HalfFloatType, InstancedMesh, Matrix4, Scene, Vector3, WebGLRenderTarget, type Object3D } from 'three';
 import { ArenaLevel } from './arena/ArenaLevel';
 import {
   collectBuildingSurfaceReport, type BuildingSurfaceDebugReport,
@@ -41,6 +41,7 @@ import { Atmosphere } from './render/Atmosphere';
 import { LAYER_DETAIL, LAYER_PROP } from './render/Layers';
 import { disposeLoaders } from './render/Loaders';
 import { QUALITY_LABELS } from './render/Quality';
+import { ZeroScaleCull } from './render/ZeroScaleCull';
 import { RenderPipeline } from './render/RenderPipeline';
 import { UltSkyShift } from './render/UltSkyShift';
 import { bindChargeDebugGui, getChargeDuration } from './skills/ChargeTuning';
@@ -284,6 +285,9 @@ export class Game {
   private wasBlinking = false;
   private readonly tmpBlinkRot = new Euler();
   private readonly tmpUltTarget = new Vector3();
+  /** 閒置特效剔除（Gary 12-11：Mac 甩機；閒置特效佔每格 57% draw call） */
+  readonly idleCull = new ZeroScaleCull();
+  private idleCullRoots: Object3D[] | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -1088,6 +1092,16 @@ export class Game {
     });
   }
 
+  /** 技能同特效池嘅根節點（第一次用先搵，之後重用） */
+  private getIdleCullRoots(): readonly Object3D[] {
+    if (!this.idleCullRoots) {
+      this.idleCullRoots = ['skillManager', 'vfxManager']
+        .map((n) => this.scene.getObjectByName(n))
+        .filter((o): o is Object3D => o !== undefined);
+    }
+    return this.idleCullRoots;
+  }
+
   private applyQuality(): void {
     this.pipeline.applyQuality(this.settings.quality);
     this.pipeline.applyBloomTuning(this.tuning.bloom);
@@ -1305,6 +1319,7 @@ export class Game {
     if (!photo) this.updateScreenFlash(realDt);
     if (this.physicsDebug) this.physics.updateDebug();
     this.lightMonitor.record(this.scene, this.camera.camera, this.time.realElapsed);
+    this.idleCull.update(this.getIdleCullRoots());
     this.pipeline.render(photo ? 0 : realDt);
     if (simulating) this.pipeline.dynamicRes.update(realDt);
     this.updateDebugStats(realDt);
