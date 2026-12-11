@@ -536,4 +536,6 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 - 084bcd2 真實 CC0 音效層（14 個 ogg，Kenney＋Freesound，本機庫複製）疊喺合成音上；大招升調對準落地。⚠ 音色要 Gary 親耳驗；冰碎／雷劈／劍碰劍真錄音本機冇，要下載先問
 - Gary 批「Ok」：gh-pages 由 084bcd2 重建發佈；公開網址實測 index-BRWh_sp5.js、音效檔 200
 - 每週用量 78%：接近 80% 停止線，停自動工作- df613e5 衝擊幀（Gary「只有雷可接受、有少少太長」）：冰／風／土用返技能顏色、大招淨金橙；火冰土大招延遲 0.22–0.28 s 對準火柱／冰刺／落地爆炸／巨劍插入；每格 1.35 倍（火 150 ms、大招 400 ms）。對照圖 recordings/impact-timing-sheet(-after).jpg。未上 online 版- Gary 批「上 online 版」：gh-pages 由 df613e5 重建（504f9e1）；公開網址實測 index-JLl4gUb8.js，入面有新衝擊幀配色- 1b6509a 效能（Gary：MacBook Air 高畫質 22 FPS、低畫質都唔夠 50 → 保持高畫質、用其他方法）：量度發現唔係像素問題，係閒置特效佔 57% draw call（scale 0.0001 收起但照畫）；ZeroScaleCull 渲染前收埋，閒置 draw call 491 → 211，本機每格 24.6 → 8.1 ms。自動降畫質寫咗但 Gary 揀保持高畫質，已棄用（冇 commit）
-- Gary 批「上 online 版」：gh-pages 重建，公開網址實測 index-D_9rhDiQ.js。等 Gary 用 Mac 試 FPS；每週用量 82%，停自動工作
+- Gary 批「上 online 版」：gh-pages 重建，公開網址實測 index-D_9rhDiQ.js。等 Gary 用 Mac 試 FPS；每週用量 82%，停自動工作- ec6d1c3 劇情立繪：換上 Gary 用 Nano Banana 生成嘅三張（1400px JPG），開場同結局實測正常
+- da34848 ?perfprobe 效能測試模式：Mac 剔除閒置特效後冇分別 → 喺 Gary 部 Mac 逐項收起場景層量 FPS。gl.finish 同步計時喺 Chrome 唔準（基準 2.6ms 但實際 46 FPS），已棄用，只用真實 FPS
+- Gary 批「上 online 版」：公開網址實測 index-CpymtRzF.js，三張立繪 200。等 Gary 喺 Mac 跑 ?perfprobe 影結果表；每週用量過 80%，停自動工作
