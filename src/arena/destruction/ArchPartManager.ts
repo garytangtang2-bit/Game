@@ -40,6 +40,11 @@ export class ArchPartManager {
   private readonly meshes: Record<ArchPartKind, InstancedMesh>;
   private readonly activeIndices: number[] = [];
   private readonly dirty = new Set<ArchPartKind>();
+  /**
+   * Gary 12-11（穿模）：塔簷石雕排水嘴（stoneDetail）伸出牆外約 0.6 m，本身冇碰撞 → 人／技能會穿過。
+   * 完好時每個配一個固定長方體碰撞（PROP 組：擋人擋彈、唔擋鏡頭），打碎或彈脫時移除。
+   */
+  private readonly staticBodies = new Map<number, RigidBody>();
 
   private readonly tmpMat = new Matrix4();
   private readonly tmpPos = new Vector3();
@@ -114,6 +119,10 @@ export class ArchPartManager {
       if (p.body) { this.physics.world.removeRigidBody(p.body); p.body = null; }
     }
     this.activeIndices.length = 0;
+    this.clearStaticBodies();
+    for (let i = 0; i < this.parts.length; i++) {
+      if (this.parts[i]!.spec.kind === 'stoneDetail') this.addStaticBody(i);
+    }
 
     const col = new Color();
     for (const p of this.parts) {
@@ -156,9 +165,42 @@ export class ArchPartManager {
     this.dirty.add(p.spec.kind);
   }
 
+  /**
+   * 排水嘴固定碰撞：幾何本地範圍 x ±0.21、y −0.40～0.24、z −0.46～0.63（見 ArchGeometries buildStoneDetailGeo），
+   * 乘部件縮放後做一個貼身長方體
+   */
+  private addStaticBody(partIdx: number): void {
+    const s = this.parts[partIdx]!.spec;
+    const body = this.physics.world.createRigidBody(
+      this.physics.R.RigidBodyDesc.fixed()
+        .setTranslation(s.x, s.y, s.z)
+        .setRotation({ x: 0, y: Math.sin(s.yaw * 0.5), z: 0, w: Math.cos(s.yaw * 0.5) }),
+    );
+    this.physics.world.createCollider(
+      this.physics.R.ColliderDesc.cuboid(0.21 * s.sx, 0.32 * s.sy, 0.545 * s.sz)
+        .setTranslation(0, -0.08 * s.sy, 0.085 * s.sz)
+        .setCollisionGroups(CollisionGroups.prop),
+      body,
+    );
+    this.staticBodies.set(partIdx, body);
+  }
+
+  private removeStaticBody(partIdx: number): void {
+    const b = this.staticBodies.get(partIdx);
+    if (!b) return;
+    this.physics.world.removeRigidBody(b);
+    this.staticBodies.delete(partIdx);
+  }
+
+  private clearStaticBodies(): void {
+    for (const b of this.staticBodies.values()) this.physics.world.removeRigidBody(b);
+    this.staticBodies.clear();
+  }
+
   /** 將部件隱藏並標記為已回收 */
   hidePart(partIdx: number): void {
     const p = this.parts[partIdx]!;
+    this.removeStaticBody(partIdx);
     if (p.body) { this.physics.world.removeRigidBody(p.body); p.body = null; }
     p.state = 2;
     this.meshes[p.spec.kind].setMatrixAt(p.meshIdx, this.zeroMat);
@@ -203,6 +245,7 @@ export class ArchPartManager {
       this.shatterPartAt(partIdx, s.x, s.y, s.z, vel, false);
       return;
     }
+    this.removeStaticBody(partIdx);
     p.state = 1;
     p.age = 0;
     p.prevVy = vel.y;
@@ -397,6 +440,7 @@ export class ArchPartManager {
   }
 
   dispose(): void {
+    this.clearStaticBodies();
     for (const idx of this.activeIndices) {
       const p = this.parts[idx]!;
       if (p.body) { this.physics.world.removeRigidBody(p.body); p.body = null; }
