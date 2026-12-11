@@ -39,6 +39,9 @@ export interface AudioDebugReport {
   readonly flightWind: number;
   readonly muted: boolean;
   readonly volumes: { readonly master: number; readonly sfx: number; readonly music: number };
+  /** 真實錄音層：已載入樣本數、累計播放次數 */
+  readonly samplesLoaded: number;
+  readonly samplesPlayed: number;
 }
 
 const toDb = (x: number): number => (x > 1e-6 ? Math.round(20 * Math.log10(x) * 10) / 10 : -120);
@@ -73,5 +76,7 @@ export function buildAudioDebugReport(
     flightWind: Math.round((audio.wind?.level ?? 0) * 100) / 100,
     muted: settings.muted,
     volumes: { master: settings.master, sfx: settings.sfx, music: settings.music },
+    samplesLoaded: audio.samples?.loadedCount ?? 0,
+    samplesPlayed: audio.samples?.played ?? 0,
   };
 }

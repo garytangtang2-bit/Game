@@ -138,3 +138,22 @@
 - `src/vfx/lib/standalone/*.js`：獨立 runtime 的特效，原檔照搬。
 - 每個檔案頂部保留原授權文字。完整原始檔（141 個，含物件與 shader）只作開發參考，存於 `assets-src/vfx-ref/`，不隨遊戲發佈。
 - `src/objects/lib/*.js`（angular-rock、flower-clump、grass-clump、round-tree、wooden-barrel、wooden-crate、wooden-fence）：00GameDevs 物件原檔照搬（MIT），用於主浮島道具。
+
+## 音效錄音（CC0 1.0）
+
+由本機 CC0 音效庫（sound-effects skill 附帶，每個 Freesound 音效已逐個核實頁面標示 CC0；Kenney 各包 License.txt 標明 CC0）複製到 `public/assets/sfx/`，疊喺程序合成音效上面（`src/audio/SampleLayer.ts`）。原檔已切走頭尾靜音、峰值標準化到 −3 dBFS、轉 OGG Vorbis。
+
+| 遊戲內檔名 | 原素材 | 作者 | 用途 | 來源 |
+| --- | --- | --- | --- | --- |
+| whoosh_short.ogg | Freesound 393811 | deleted_user_6479820 | 普攻齊射、雷出手破風 | https://freesound.org/people/deleted_user_6479820/sounds/393811/ |
+| whoosh_chop.ogg | fast simple chop 5 | dave.des | 右鍵能量刃／風刃 | https://freesound.org/people/dave.des/sounds/127197/ |
+| whoosh_quick.ogg | quick woosh | florianreichelt | 火出手、Boss 橫掃 | https://freesound.org/people/florianreichelt/sounds/683101/ |
+| whoosh_mid.ogg | Freesound 810485 | CVLTIV8R | 冰／風出手 | https://freesound.org/people/CVLTIV8R/sounds/810485/ |
+| hit_cinematic.ogg | cinematic impact | deleted_user_3277771 | 隕石／大招巨劍落地 | https://freesound.org/people/deleted_user_3277771/sounds/177242/ |
+| hit_dramatic.ogg | dramatic hit | qubodup | 雷劈 | https://freesound.org/people/qubodup/sounds/222517/ |
+| hit_bay.ogg | micheal bay hit | Kinoton | 大招終結、Boss 倒下 | https://freesound.org/people/Kinoton/sounds/347561/ |
+| riser_long.ogg | scary hits risers 001 | Xinematix | 大招放招蓄勢 | https://freesound.org/people/Xinematix/sounds/396161/ |
+| riser_short.ogg | riser sound effect short | syntheffects | 天降攻擊落地前升調 | https://freesound.org/people/syntheffects/sounds/685256/ |
+| hit_punch0.ogg、hit_punch1.ogg | Impact Sounds：impactPunch_heavy_000／001 | Kenney | 技能命中、Boss 受擊、主角受傷 | https://kenney.nl/assets/impact-sounds |
+| hit_soft0.ogg | Impact Sounds：impactSoft_heavy_000 | Kenney | 普攻命中、擲石落地、建築破壞 | https://kenney.nl/assets/impact-sounds |
+| boom_low0.ogg、boom_low1.ogg | Sci-fi Sounds：lowFrequency_explosion_000／001 | Kenney | 爆炸、雷、Boss 砸地、崩塌低頻 | https://kenney.nl/assets/sci-fi-sounds |

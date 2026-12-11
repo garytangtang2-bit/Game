@@ -5,6 +5,7 @@ import { buildAudioDebugReport, type AudioDebugReport } from './AudioDebug';
 import { FlightWind } from './FlightWind';
 import { Music } from './Music';
 import { PlayerAudioTracker, type AudioPlayerState } from './PlayerAudioTracker';
+import { SampleLayer } from './SampleLayer';
 import { NODES_PER_FRAME, SfxQueue } from './SfxQueue';
 import { SFX_REGISTRY, type SfxId } from './SfxRegistry';
 import { VoicePool } from './VoicePool';
@@ -28,6 +29,8 @@ export class GameAudio {
   pool: VoicePool | null = null;
   music: Music | null = null;
   wind: FlightWind | null = null;
+  /** 真實 CC0 錄音層（疊喺合成音上面） */
+  samples: SampleLayer | null = null;
   private readonly lastPlayed = new Map<SfxId, number>();
   private settings = { master: 0.8, sfx: 0.8, music: 0.6, muted: false };
   private readonly player = new PlayerAudioTracker(this);
@@ -48,6 +51,8 @@ export class GameAudio {
       this.pool = new VoicePool(this.engine);
       this.music = new Music(this.engine);
       this.wind = new FlightWind(this.engine);
+      this.samples = new SampleLayer(this.engine);
+      this.samples.load();
       this.applyVolumes();
     }
     const ctx = this.engine.ctx;
@@ -83,6 +88,8 @@ export class GameAudio {
   play(id: SfxId, pos: Vector3 | null = null, amp = 1, param = 0): void {
     const engine = this.engine;
     if (!engine || engine.ctx.state !== 'running' || !this.admit(id, pos, engine.now)) return;
+    // 真實錄音層：樣本播放只係 3–5 個節點，唔經順延佇列，同合成音同一刻起
+    this.samples?.play(id, pos, amp, param);
     // 同一幀超出建立額度 → 順延到下一幀（見 SfxQueue）
     if (this.nodesThisFrame >= NODES_PER_FRAME) this.queue.push(id, pos, amp, param, engine.now);
     else this.spawn(id, pos, amp, param);
