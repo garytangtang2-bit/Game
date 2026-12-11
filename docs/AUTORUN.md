@@ -527,3 +527,9 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 - ④ 調查結果（物理射線逐個探）：磚牆／拱門／屋頂／木閘全部有碰撞；冇碰撞（會穿模、打唔爛）：木箱 24、木桶 27、石燈籠 12、木欄大部分、旗桿、arch_stoneDetail（建築裝飾）。DestructionSystem 已有 spawnWoodPropDebris(x,y,z,vx,vy,vz)。
   已做 fa35bda：新 PROP 碰撞組（擋人擋彈唔擋鏡頭）、29 個道具碰撞體、DestructionSystem.onExplode → IslandProps.breakNear 打碎（隱藏實例＋拎走碰撞體＋木碎）
 - ⑤ 錄片：stage 頁內腳本自動操作，2D canvas 合成畫面＋中文字幕，MediaRecorder 錄 webm → 本機 127.0.0.1:4180 接收器存 recordings/（git exclude，唔提交）→ ffmpeg 轉 mp4。已交：recordings/demo-2026-12-11.mp4（52.2 s、63 MB）＋手機版 demo-2026-12-11-phone.mp4，全部段落有出，擲石第一次就斬中
+
+### Gary 12-11 下午（完成）
+- 1f164ec 大招劍第二版打磨；fe1b2b5 主角披風同色法陣刺繡＋天鵝絨光澤＋修背後黑點（右後腰包頂穿披風）
+- 84e7354 大招劍由天上法陣慢慢穿出：法陣跟劍 ×1.6 升到約 60 m，法陣以上劍身裁走＋切口金光；法陣先開 0.3 s、劍 1.3 s 推出；命中 2.4 → 3.0 s
+- 錄片 recordings/demo-2026-12-11b.mp4（45.5 s；手機版 25.7 MB 已交）：主角近鏡 → 普攻 → 技能 1–5 → 右鍵 → 大招 → 起飛／瞬移／降落
+- Gary 批准「推高畫質上網」：gh-pages 已由 84e7354 重建發佈；公開網址實測載入 index-Dxu0yVt_.js、預設 quality high、新按鍵表文字
