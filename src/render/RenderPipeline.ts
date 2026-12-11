@@ -68,6 +68,10 @@ export class RenderPipeline {
   private readonly effects: Effect[] = [];
   /** 每幀額外的渲染（例如簡介頁低畫質模式）可覆寫像素比上限 */
   private pixelRatioOverride: number | null = null;
+  /** 抗鋸齒 pass（效能測試可暫時關閉） */
+  private aaPass: EffectPass | null = null;
+  /** 網址 ?prcap=1.75：手動指定像素比上限，同時停用高密度螢幕省電設定（A/B 對比用） */
+  private readonly urlPixelCap = readUrlPixelCap();
 
   readonly preserveDrawingBuffer: boolean;
 
@@ -103,8 +107,32 @@ export class RenderPipeline {
   }
 
   get pixelRatio(): number {
-    const cap = this.pixelRatioOverride ?? this.preset.pixelRatioCap;
+    const base = this.urlPixelCap
+      ?? (this.hiDpiSaver ? Math.min(this.preset.pixelRatioCap, HIDPI_PIXEL_RATIO_CAP) : this.preset.pixelRatioCap);
+    const cap = this.pixelRatioOverride ?? base;
     return Math.min(window.devicePixelRatio || 1, cap) * this.dynamicRes.scale;
+  }
+
+  /**
+   * 高密度螢幕（Retina，裝置像素比 ≥ 1.5）省像素（Gary 12-11 MacBook Air 實測：
+   * 高畫質 2317×1232 得 20 FPS，像素比減到 0.5 即升到 44 FPS，收起任何場景物件最多只升 17%
+   * → 瓶頸係每格像素量）。特效、陰影、後處理全部照開，只係：
+   *  - 渲染像素比上限 1.75 → 1.3（像素數量約減一半；Retina 細螢幕肉眼難分）
+   *  - 環境光遮蔽同 Bloom 用半解析度計（兩者本身都係柔和模糊，半解析度睇唔出）
+   * 網址加 ?prcap=1.75 可以還原舊設定做對比。
+   */
+  private get hiDpiSaver(): boolean {
+    return this.urlPixelCap === null && (window.devicePixelRatio || 1) >= 1.5;
+  }
+
+  /** 效能測試用：暫時開關環境光遮蔽 */
+  setAoEnabled(on: boolean): void {
+    if (this.aoPass) this.aoPass.enabled = on;
+  }
+
+  /** 效能測試用：暫時開關抗鋸齒 */
+  setAaEnabled(on: boolean): void {
+    if (this.aaPass) this.aaPass.enabled = on;
   }
 
   /** 簡介頁背景用：強制低像素比，避免機器發熱 */
@@ -145,7 +173,7 @@ export class RenderPipeline {
       // N8AO 內部會執行 convertSRGBToLinear，深邃冷藍紫色（線性約 0.064, 0.055, 0.275）強化立體陰影不泛灰白
       c.color = new Color(0.28, 0.26, 0.56);
       c.gammaCorrection = false;
-      c.halfRes = q.ssao === 'half';
+      c.halfRes = q.ssao === 'half' || this.hiDpiSaver;
       // 顯式關閉 transparencyAware：避免 N8AO 每幀遍歷全場景並額外二次重繪所有透明特效與瀑布
       c.transparencyAware = false;
       ao.setQualityMode(q.ssao === 'half' ? 'Low' : 'High');
@@ -195,7 +223,7 @@ export class RenderPipeline {
         luminanceSmoothing: 0.3,
         radius: b?.radius ?? 0.65,
         levels: q.bloomLevels,
-        resolutionScale: this.level === 'high' ? 1.0 : 0.5,
+        resolutionScale: this.level === 'high' && !this.hiDpiSaver ? 1.0 : 0.5,
       });
       this.bloomEffect = bloom;
       grade.push(bloom);
@@ -210,7 +238,8 @@ export class RenderPipeline {
 
     // 抗鋸齒屬卷積效果，須在色調映射後的獨立 pass
     const aa: Effect = q.antialias === 'smaa' ? new SMAAEffect({ preset: SMAAPreset.MEDIUM }) : new FXAAEffect();
-    this.composer.addPass(new EffectPass(this.camera, aa));
+    this.aaPass = new EffectPass(this.camera, aa);
+    this.composer.addPass(this.aaPass);
     this.effects.push(...grade, aa);
   }
 
@@ -381,4 +410,15 @@ export class RenderPipeline {
     this.composer.dispose();
     this.renderer.dispose();
   }
+}
+
+/** 高密度螢幕省像素：渲染像素比上限 */
+const HIDPI_PIXEL_RATIO_CAP = 1.3;
+
+/** 讀網址 ?prcap=數字（0.5–2），冇或者唔啱就回傳 null */
+function readUrlPixelCap(): number | null {
+  const raw = new URLSearchParams(window.location.search).get('prcap');
+  if (raw === null) return null;
+  const v = Number(raw);
+  return Number.isFinite(v) && v >= 0.5 && v <= 2 ? v : null;
 }

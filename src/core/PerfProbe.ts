@@ -18,6 +18,8 @@ export interface PerfProbeHost {
   setBossAi(on: boolean): void;
   aimAtBoss(): void;
   setPixelRatioOverride(v: number | null): void;
+  setAoEnabled(on: boolean): void;
+  setAaEnabled(on: boolean): void;
   /** 遊戲原本每格回呼（用嚟量 JS 時間） */
   frame(now: number): void;
 }
@@ -140,6 +142,16 @@ export class PerfProbe {
       apply: () => h.setPixelRatioOverride(0.5),
       revert: () => h.setPixelRatioOverride(null),
     });
+    tests.push({
+      label: '關閉環境光遮蔽（AO）',
+      apply: () => h.setAoEnabled(false),
+      revert: () => h.setAoEnabled(true),
+    });
+    tests.push({
+      label: '關閉抗鋸齒（AA）',
+      apply: () => h.setAaEnabled(false),
+      revert: () => h.setAaEnabled(true),
+    });
     const all = big.map((x) => x.o);
     tests.push({
       label: '上面全部場景層一齊收起',
@@ -193,7 +205,7 @@ export class PerfProbe {
     const lines = [
       '效能測試結果（影相傳畀 Claude）',
       `顯示卡：${gpu}`,
-      `畫質 ${this.host.getQuality()}・畫布 ${canvas.width}×${canvas.height}・裝置像素比 ${window.devicePixelRatio}`,
+      `畫質 ${this.host.getQuality()}・畫布 ${canvas.width}×${canvas.height}・裝置像素比 ${window.devicePixelRatio}・${navigator.userAgent.includes('Chrome') ? 'Chrome' : 'Safari／其他'}`,
       '',
       'FPS 越高越好；比基準 = 收起嗰樣嘢之後 FPS 升咗幾多（升得多 = 嗰樣嘢最食效能）',
       '  FPS  比基準   最慢   JS/格   DC   項目',

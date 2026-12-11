@@ -1013,6 +1013,8 @@ export class Game {
       setBossAi: (on) => { this.opponent.aiEnabled = on; },
       aimAtBoss: () => { this.camera.yaw = 0.01; this.camera.pitch = -0.1; },
       setPixelRatioOverride: (v) => this.pipeline.setPixelRatioOverride(v),
+      setAoEnabled: (on) => this.pipeline.setAoEnabled(on),
+      setAaEnabled: (on) => this.pipeline.setAaEnabled(on),
       frame: (now) => this.frame(now),
     }, this.ui);
     void probe.run().catch((err: unknown) => console.warn('[PerfProbe] 失敗', err));
