@@ -521,9 +521,9 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 - 已做 48e6425：施法出手衝勁彈簧，出手上身前壓火 10.6°／冰 10.4°／風 10.3°／土 13.4° 再回彈；連撳普攻最多 7.8° 唔累加
 - 下一步候選：主角材質（F7 塑膠感）；齊射音效（音效暫停中）
 
-### Gary 12-11 01:5x 第二批（進行中）
+### Gary 12-11 01:5x 第二批（完成，等 Gary 睇片覆核）
 要求：①右鍵劍斬破對方技能好醜 ②普攻法陣上限 8 ③任何技能打破 Boss 技能都出雷電唔合理 ④唔係全部建築物可破壞、有啲會穿模 ⑤做完錄片：普攻、技能、右鍵、起飛、大招運鏡全部
 - ①②③ 已做 e9b3a1d（thousand-slashes 青色交叉劍弧；上限 8；按元素破招特效）
 - ④ 調查結果（物理射線逐個探）：磚牆／拱門／屋頂／木閘全部有碰撞；冇碰撞（會穿模、打唔爛）：木箱 24、木桶 27、石燈籠 12、木欄大部分、旗桿、arch_stoneDetail（建築裝飾）。DestructionSystem 已有 spawnWoodPropDebris(x,y,z,vx,vy,vz)。
   已做 fa35bda：新 PROP 碰撞組（擋人擋彈唔擋鏡頭）、29 個道具碰撞體、DestructionSystem.onExplode → IslandProps.breakNear 打碎（隱藏實例＋拎走碰撞體＋木碎）
-- ⑤ 錄片：stage 頁內腳本自動操作，2D canvas 合成畫面＋中文字幕，MediaRecorder 錄 webm → 本機 127.0.0.1:4180 接收器存 recordings/（git exclude，唔提交）→ ffmpeg 轉 mp4
+- ⑤ 錄片：stage 頁內腳本自動操作，2D canvas 合成畫面＋中文字幕，MediaRecorder 錄 webm → 本機 127.0.0.1:4180 接收器存 recordings/（git exclude，唔提交）→ ffmpeg 轉 mp4。已交：recordings/demo-2026-12-11.mp4（52.2 s、63 MB）＋手機版 demo-2026-12-11-phone.mp4，全部段落有出，擲石第一次就斬中
