@@ -16,9 +16,9 @@ export interface StorySpeaker {
 }
 
 export const STORY_SPEAKERS: Readonly<Record<StorySpeakerId, StorySpeaker>> = {
-  hero: { id: 'hero', name: '紅袍魔法師', side: 'left', portrait: 'story/hero.png', color: '#ff7a3c' },
-  golem: { id: 'golem', name: '古岩守衛', side: 'right', portrait: 'story/golem.png', color: '#ffb347' },
-  mystery: { id: 'mystery', name: '？？？', side: 'right', portrait: 'story/mystery.png', color: '#b27cff' },
+  hero: { id: 'hero', name: '紅袍魔法師', side: 'left', portrait: 'story/hero.jpg', color: '#ff7a3c' },
+  golem: { id: 'golem', name: '古岩守衛', side: 'right', portrait: 'story/golem.jpg', color: '#ffb347' },
+  mystery: { id: 'mystery', name: '？？？', side: 'right', portrait: 'story/mystery.jpg', color: '#b27cff' },
 };
 
 /** 一句對白：講者、內容；shake = 講呢句時畫面震一下（石像怒吼等） */
