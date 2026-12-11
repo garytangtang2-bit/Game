@@ -1,6 +1,6 @@
 import {
   AdditiveBlending, BackSide, BufferGeometry, Color, CylinderGeometry, Float32BufferAttribute, Group, Mesh,
-  MeshBasicMaterial, MeshStandardMaterial, OctahedronGeometry, ShaderMaterial, TorusGeometry,
+  MeshBasicMaterial, MeshStandardMaterial, OctahedronGeometry, Points, ShaderMaterial, TorusGeometry,
 } from 'three';
 
 /**
@@ -82,32 +82,71 @@ export class UltRealSword {
     aura.renderOrder = 51;
     this.group.add(aura);
 
+    // 劍尖星芒（12-11 打磨）：劍尖一粒四角星，慢慢轉同閃，交代劍尖鋒利
+    const tipGeo = new BufferGeometry();
+    tipGeo.setAttribute('position', new Float32BufferAttribute([0, length * 0.01, 0], 3));
+    const tipMat = new ShaderMaterial({
+      uniforms: { uTime: this.bladeUniforms.uTime, uSize: { value: length * 0.22 }, uColor: { value: new Color('#fff4d6') } },
+      vertexShader: TIP_VERT, fragmentShader: TIP_FRAG,
+      transparent: true, depthWrite: false, blending: AdditiveBlending, fog: false,
+    });
+    const tip = new Points(tipGeo, tipMat);
+    tip.frustumCulled = false;
+    tip.renderOrder = 54;
+    this.group.add(tip);
+
     // 金屬件：暖色自發光底，喺暗天前面都係金色而唔係黑剪影
     const gold = new MeshStandardMaterial({
       color: '#d8a640', metalness: 0.85, roughness: 0.3, envMapIntensity: 1.2,
       emissive: new Color('#8a5410'), emissiveIntensity: 0.55, flatShading: true, fog: false,
     });
-    // 護手：橫檔（扁長八角柱）
+    // 護手（12-11 打磨）：中間粗、兩邊收幼嘅八角臂＋中央凸起金座；兩端彎鈎用同一個右邊鈎鏡像
+    // （舊版左鈎用另一個旋轉角，實測甩開咗浮喺護手外面）
     const guardLen = bladeW * 5.2;
-    const guard = new Mesh(new CylinderGeometry(bladeT * 1.6, bladeT * 1.6, guardLen, 8), gold);
-    guard.rotation.z = Math.PI / 2;
-    guard.position.y = bladeLen + bladeT * 1.2;
-    guard.castShadow = true;
-    this.group.add(guard);
-    // 護手兩端向劍刃方向彎（半圓環切一半）
+    const guardY = bladeLen + bladeT * 1.2;
+    const halfLen = guardLen * 0.5;
+    const hookR = bladeW * 0.55;
+    const armGeo = new CylinderGeometry(bladeT * 1.05, bladeT * 1.75, halfLen, 8);
+    const hookGeo = new TorusGeometry(hookR, bladeT * 0.95, 6, 12, Math.PI * 0.6);
     for (const side of [-1, 1]) {
-      const hook = new Mesh(new TorusGeometry(bladeW * 0.55, bladeT * 1.1, 6, 10, Math.PI * 0.6), gold);
-      hook.position.set(side * guardLen * 0.5, bladeLen + bladeT * 1.2 - bladeW * 0.55, 0);
-      hook.rotation.z = side > 0 ? -Math.PI * 0.1 : Math.PI * 1.1;
-      this.group.add(hook);
+      const wing = new Group();
+      wing.scale.x = side;
+      wing.position.y = guardY;
+      // 臂：粗端（radiusBottom）向中央
+      const arm = new Mesh(armGeo, gold);
+      arm.rotation.z = -Math.PI / 2;
+      arm.position.x = halfLen * 0.5;
+      arm.castShadow = true;
+      wing.add(arm);
+      // 鈎：接喺臂尾，向劍刃方向彎
+      const hook = new Mesh(hookGeo, gold);
+      hook.position.set(halfLen, -hookR, 0);
+      hook.rotation.z = -Math.PI * 0.1;
+      wing.add(hook);
+      // 鈎尾細金球收口
+      const knob = new Mesh(new OctahedronGeometry(bladeT * 1.25, 1), gold);
+      // 環弧由 -0.1π 開始（下端）到 0.5π（接臂）：金球放喺下端
+      knob.position.set(halfLen + Math.cos(-Math.PI * 0.1) * hookR, -hookR + Math.sin(-Math.PI * 0.1) * hookR, 0);
+      wing.add(knob);
+      this.group.add(wing);
     }
-    // 護手中央發光寶石（前後各一粒）
+    // 中央金座（包住劍根，托寶石）
+    const block = new Mesh(new CylinderGeometry(bladeW * 0.5, bladeW * 0.62, bladeT * 3.4, 6), gold);
+    block.rotation.x = Math.PI / 2;
+    block.position.y = guardY;
+    block.castShadow = true;
+    this.group.add(block);
+    // 護手中央發光寶石（前後各一粒）＋金框
     this.gemMat = new MeshBasicMaterial({ color: new Color('#ffcf6a').multiplyScalar(2.2), fog: false });
     for (const side of [-1, 1]) {
       const gem = new Mesh(new OctahedronGeometry(bladeT * 1.35, 0), this.gemMat);
-      gem.position.set(0, bladeLen + bladeT * 1.2, side * bladeT * 1.45);
+      gem.position.set(0, guardY, side * bladeT * 1.85);
       gem.scale.set(1, 1.5, 0.55);
       this.group.add(gem);
+      const bezel = new Mesh(new TorusGeometry(bladeT * 1.5, bladeT * 0.28, 5, 16), gold);
+      bezel.position.set(0, guardY, side * bladeT * 1.75);
+      bezel.scale.set(0.85, 1.25, 1);
+      this.group.add(bezel);
     }
     // 手柄：深啡皮革
     const gripLen = length * 0.17;
@@ -159,7 +198,7 @@ export class UltRealSword {
   dispose(): void {
     const seen = new Set<BufferGeometry>();
     this.group.traverse((o) => {
-      if (o instanceof Mesh) {
+      if (o instanceof Mesh || o instanceof Points) {
         if (!seen.has(o.geometry)) {
           seen.add(o.geometry);
           o.geometry.dispose();
@@ -208,15 +247,20 @@ varying float vSide;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
 // 符文：每格 3×4 小方格，隨機亮幾條橫／直筆劃
-float rune(vec2 uv, float cell) {
+// 回傳 x＝筆劃、y＝筆劃外柔光（12-11 打磨：唔再係硬像素，似刻入去發光）
+vec2 rune(vec2 uv, float cell) {
   vec2 g = floor(uv * vec2(3.0, 4.0));
   vec2 f = fract(uv * vec2(3.0, 4.0));
   float h = hash(g + cell * 7.13);
-  float horiz = step(0.55, h) * smoothstep(0.32, 0.18, abs(f.y - 0.5));
-  float vert = step(h, 0.35) * smoothstep(0.32, 0.18, abs(f.x - 0.5));
+  float dy = abs(f.y - 0.5);
+  float dx = abs(f.x - 0.5);
+  float isH = step(0.55, h);
+  float isV = step(h, 0.35);
+  float stroke = max(isH * smoothstep(0.26, 0.16, dy), isV * smoothstep(0.26, 0.16, dx));
+  float halo = max(isH * smoothstep(0.5, 0.15, dy), isV * smoothstep(0.5, 0.15, dx));
   // 外框留白：符文唔貼到格邊
-  float inside = step(0.12, uv.x) * step(uv.x, 0.88) * step(0.06, uv.y) * step(uv.y, 0.94);
-  return max(horiz, vert) * inside;
+  float inside = step(0.12, uv.x) * step(uv.x, 0.88) * step(0.08, uv.y) * step(uv.y, 0.92);
+  return vec2(stroke, halo) * inside;
 }
 
 void main() {
@@ -239,7 +283,8 @@ void main() {
 
   // ② 開刃發光線：vEdge 1＝刃口
   float edge = smoothstep(0.9, 1.0, vEdge);
-  col += uEdgeColor * edge * 2.6;
+  // 刃口近劍尖更亮（劍尖顯得更利），劍根稍收
+  col += uEdgeColor * edge * mix(3.4, 2.2, smoothstep(0.0, 0.6, vAlong));
 
   // ③ 血槽符文：中脊附近（vEdge < 0.3），劍根 8% 到劍尖 20% 之間
   float fuller = smoothstep(0.34, 0.2, vEdge);
@@ -250,11 +295,19 @@ void main() {
   // 符文橫向座標：中脊 0.5，向兩邊刃口展開到 0／1
   float ex = clamp(vEdge / 0.3, 0.0, 1.0) * 0.5;
   vec2 ruv = vec2(vSide > 0.0 ? 0.5 + ex : 0.5 - ex, fract(cy));
-  float r = rune(ruv, cell);
-  float breath = 0.55 + 0.45 * sin(uTime * 3.2 - cell * 0.7);
-  col += uRuneColor * r * fuller * span * breath * 3.6;
-  // 血槽底色微暖
-  col = mix(col, col * vec3(0.85, 0.8, 0.75), fuller * span * 0.5);
+  vec2 r = rune(ruv, cell);
+  // 光波由劍根向劍尖逐格行（同流光同方向），每格有底亮唔會全黑
+  float wave = 0.5 + 0.5 * sin(uTime * 4.0 + cell * 0.9);
+  float breath = 0.45 + 0.55 * wave;
+  // 血槽底色：凹入去嘅暗暖色
+  col = mix(col, col * vec3(0.62, 0.56, 0.5), fuller * span * 0.6);
+  col += uRuneColor * (r.x * 3.8 + r.y * 0.55) * fuller * span * breath;
+  // 血槽兩邊金色細框線（vEdge≈0.3）：似刻槽邊緣
+  float rim = smoothstep(0.035, 0.0, abs(vEdge - 0.3)) * span;
+  col += uRuneColor * rim * 1.6;
+  // 符文之間細菱形分隔點
+  float sep = smoothstep(0.06, 0.0, min(fract(cy), 1.0 - fract(cy)) + abs(ruv.x - 0.5) * 0.35) * fuller * span;
+  col += uRuneColor * sep * 2.2 * (0.6 + 0.4 * wave);
 
   // ④ 流光：亮帶由劍根掃向劍尖
   float sweep = fract(uTime / 1.6);
@@ -373,3 +426,36 @@ function buildBladeGeometry(len: number, halfW: number, halfT: number): BufferGe
   geo.computeVertexNormals();
   return geo;
 }
+
+const TIP_VERT = /* glsl */ `
+uniform float uTime;
+uniform float uSize;
+varying float vRot;
+varying float vPulse;
+void main() {
+  vRot = uTime * 0.8;
+  // 一閃一閃：慢呼吸＋偶爾一下強閃
+  vPulse = 0.65 + 0.35 * sin(uTime * 2.6) + 0.6 * pow(max(0.0, sin(uTime * 1.3)), 24.0);
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_PointSize = uSize * vPulse * 300.0 / max(1.0, -mv.z);
+  gl_Position = projectionMatrix * mv;
+}
+`;
+
+const TIP_FRAG = /* glsl */ `
+uniform vec3 uColor;
+varying float vRot;
+varying float vPulse;
+void main() {
+  vec2 c = gl_PointCoord - 0.5;
+  float cs = cos(vRot);
+  float sn = sin(vRot);
+  c = vec2(c.x * cs - c.y * sn, c.x * sn + c.y * cs);
+  // 四角星：兩條交叉細光芒＋中心圓光
+  float rays = max(smoothstep(0.035, 0.0, abs(c.x)) * smoothstep(0.5, 0.0, abs(c.y)),
+                   smoothstep(0.035, 0.0, abs(c.y)) * smoothstep(0.5, 0.0, abs(c.x)));
+  float core = smoothstep(0.16, 0.0, length(c));
+  float a = rays * 0.9 + core * 1.2;
+  gl_FragColor = vec4(uColor * a * vPulse * 1.6, 1.0);
+}
+`;
