@@ -1,6 +1,6 @@
 import {
   AdditiveBlending, BackSide, BufferGeometry, Color, CylinderGeometry, Float32BufferAttribute, Group, Mesh,
-  MeshBasicMaterial, MeshStandardMaterial, OctahedronGeometry, Points, ShaderMaterial, TorusGeometry,
+  MeshBasicMaterial, MeshStandardMaterial, OctahedronGeometry, Plane, Points, ShaderMaterial, TorusGeometry, Vector3,
 } from 'three';
 
 /**
@@ -32,7 +32,10 @@ export class UltRealSword {
     uRuneColor: { value: Color };
     uSteelDark: { value: Color };
     uSteelLight: { value: Color };
+    uClipY: { value: number };
   };
+  /** 金屬件／皮革／寶石用嘅裁切平面：保留 y ≤ 法陣高度（Gary 12-11：劍由法陣慢慢出現） */
+  private readonly clipPlane = new Plane(new Vector3(0, -1, 0), CLIP_OFF);
   private readonly auraMat: ShaderMaterial;
   private readonly gemMat: MeshBasicMaterial;
   private readonly t0 = performance.now();
@@ -52,6 +55,8 @@ export class UltRealSword {
       uRuneColor: { value: new Color('#ff9124') },
       uSteelDark: { value: new Color('#161b25') },
       uSteelLight: { value: new Color('#aeb8c8') },
+      // 天上法陣平面世界高度：以上嘅劍身仲未穿出法陣 → shader 丟棄；CLIP_OFF＝唔裁
+      uClipY: { value: CLIP_OFF },
     };
     const bladeGeo = buildBladeGeometry(bladeLen, bladeW, bladeT);
     const bladeMat = new ShaderMaterial({
@@ -68,7 +73,7 @@ export class UltRealSword {
 
     // 劍外光暈：同一劍刃幾何，闊同厚放大，背面加法混合
     this.auraMat = new ShaderMaterial({
-      uniforms: { uColor: { value: new Color('#ffd27a') }, uTime: this.bladeUniforms.uTime, uHeat: this.bladeUniforms.uHeat },
+      uniforms: { uColor: { value: new Color('#ffd27a') }, uTime: this.bladeUniforms.uTime, uHeat: this.bladeUniforms.uHeat, uClipY: this.bladeUniforms.uClipY },
       vertexShader: AURA_VERT,
       fragmentShader: AURA_FRAG,
       transparent: true,
@@ -86,7 +91,7 @@ export class UltRealSword {
     const tipGeo = new BufferGeometry();
     tipGeo.setAttribute('position', new Float32BufferAttribute([0, length * 0.01, 0], 3));
     const tipMat = new ShaderMaterial({
-      uniforms: { uTime: this.bladeUniforms.uTime, uSize: { value: length * 0.22 }, uColor: { value: new Color('#fff4d6') } },
+      uniforms: { uTime: this.bladeUniforms.uTime, uSize: { value: length * 0.22 }, uColor: { value: new Color('#fff4d6') }, uClipY: this.bladeUniforms.uClipY },
       vertexShader: TIP_VERT, fragmentShader: TIP_FRAG,
       transparent: true, depthWrite: false, blending: AdditiveBlending, fog: false,
     });
@@ -176,6 +181,8 @@ export class UltRealSword {
         if (m instanceof MeshStandardMaterial || m instanceof MeshBasicMaterial) {
           m.transparent = true;
           m.depthWrite = true;
+          // 護手／手柄／寶石用 three 內建裁切（RenderPipeline 開咗 localClippingEnabled）
+          m.clippingPlanes = [this.clipPlane];
         }
         o.renderOrder = 50;
       }
@@ -187,9 +194,13 @@ export class UltRealSword {
    * 每格跟特效劍位置。
    * @param visible 劍係咪應該見到（特效 swordVisible）
    * @param heat 0..1 劍尖燒紅程度（墜落後段同落地後）
+   * @param clipY 天上法陣平面世界高度：以上嘅部分未穿出法陣、唔畫（Infinity＝唔裁）
    */
-  setState(visible: boolean, heat: number): void {
+  setState(visible: boolean, heat: number, clipY = Infinity): void {
     this.group.visible = visible;
+    const c = Number.isFinite(clipY) ? clipY : CLIP_OFF;
+    this.bladeUniforms.uClipY.value = c;
+    this.clipPlane.constant = c;
     const h = Math.max(0, Math.min(1, heat));
     this.bladeUniforms.uHeat.value = h;
     this.bladeUniforms.uTime.value = (performance.now() - this.t0) / 1000;
@@ -210,6 +221,9 @@ export class UltRealSword {
     });
   }
 }
+
+/** 唔裁切時用嘅高度（GLSL uniform 唔用 Infinity） */
+const CLIP_OFF = 1e6;
 
 const BLADE_VERT = /* glsl */ `
 attribute vec3 color;
@@ -238,6 +252,7 @@ uniform vec3 uEdgeColor;
 uniform vec3 uRuneColor;
 uniform vec3 uSteelDark;
 uniform vec3 uSteelLight;
+uniform float uClipY;
 varying vec3 vWorldPos;
 varying float vTone;
 varying float vEdge;
@@ -264,6 +279,9 @@ vec2 rune(vec2 uv, float cell) {
 }
 
 void main() {
+  // 未穿出天上法陣嘅劍身唔畫
+  float below = uClipY - vWorldPos.y;
+  if (below < 0.0) discard;
   // 平面法線（刻面鋼）
   vec3 n = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
   vec3 v = normalize(cameraPosition - vWorldPos);
@@ -321,6 +339,10 @@ void main() {
   vec3 heatCol = mix(vec3(1.0, 0.32, 0.05), vec3(1.0, 0.86, 0.55), smoothstep(reach, 0.0, vAlong));
   col = mix(col, heatCol * 2.2, hot * 0.85);
 
+  // 穿出法陣嘅切口：貼住法陣面 2.5 m 內劍身發金白光，似由法陣入面鑄出嚟
+  float seam = smoothstep(2.5, 0.0, below);
+  col = mix(col, uEdgeColor * 2.6, seam * 0.75) + uEdgeColor * pow(seam, 3.0) * 2.0;
+
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -330,9 +352,11 @@ attribute float aAlong;
 varying vec3 vN;
 varying vec3 vV;
 varying float vAlong;
+varying float vWy;
 void main() {
   vAlong = aAlong;
   vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWy = wp.y;
   vN = normalize(mat3(modelMatrix) * normal);
   vV = normalize(cameraPosition - wp.xyz);
   gl_Position = projectionMatrix * viewMatrix * wp;
@@ -343,10 +367,13 @@ const AURA_FRAG = /* glsl */ `
 uniform vec3 uColor;
 uniform float uTime;
 uniform float uHeat;
+uniform float uClipY;
 varying vec3 vN;
 varying vec3 vV;
 varying float vAlong;
+varying float vWy;
 void main() {
+  if (vWy > uClipY) discard;
   // 背面殼：中間（正對鏡頭）透明、邊緣亮 → 劍身外一圈光
   float f = 1.0 - abs(dot(normalize(vN), normalize(vV)));
   float glow = pow(f, 2.6);
@@ -430,14 +457,17 @@ function buildBladeGeometry(len: number, halfW: number, halfT: number): BufferGe
 const TIP_VERT = /* glsl */ `
 uniform float uTime;
 uniform float uSize;
+uniform float uClipY;
 varying float vRot;
 varying float vPulse;
 void main() {
   vRot = uTime * 0.8;
+  // 劍尖仲喺法陣上面（未出）就唔畫星芒
+  float hidden = step(uClipY, (modelMatrix * vec4(position, 1.0)).y);
   // 一閃一閃：慢呼吸＋偶爾一下強閃
   vPulse = 0.65 + 0.35 * sin(uTime * 2.6) + 0.6 * pow(max(0.0, sin(uTime * 1.3)), 24.0);
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  gl_PointSize = uSize * vPulse * 300.0 / max(1.0, -mv.z);
+  gl_PointSize = uSize * vPulse * 300.0 / max(1.0, -mv.z) * (1.0 - hidden);
   gl_Position = projectionMatrix * mv;
 }
 `;

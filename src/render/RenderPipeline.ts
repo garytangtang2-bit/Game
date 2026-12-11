@@ -91,6 +91,8 @@ export class RenderPipeline {
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
     this.renderer.shadowMap.enabled = true;
+    // 大招劍由天上法陣穿出：劍嘅金屬件用材質裁切平面（只影響設咗 clippingPlanes 嘅材質）
+    this.renderer.localClippingEnabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     // 一幀內可能有多次 render（陰影、後處理），手動重置統計才能得到整幀總數
     this.renderer.info.autoReset = false;

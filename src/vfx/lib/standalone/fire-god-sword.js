@@ -2973,6 +2973,17 @@ three = __toESM(three, 1);
 			const gather = this._smoothstep(0, 2, this.time);
 			const cloudLit = this._smoothstep(1.8, 3, this.time) * (1 - this._smoothstep(10.45, 12.15, this.time));
 			const cloudFade = this._smoothstep(0, .55, this.time) * (1 - this._smoothstep(11.05, 12.45, this.time));
+			// 遊戲改動（Gary 12-11：大招劍要由魔法陣裏慢慢出現，唔好同法陣重疊）：
+			// 寫實劍模式下劍身高度乘咗 fgsLift，天上法陣／裂隙／雲層／光柱要一齊升高，劍尖先會啱啱喺法陣面出現
+			const ud0 = this.scene.userData;
+			const realSword = !!(ud0 && ud0.fgsRealSword);
+			const skyK = realSword && ud0.fgsLift ? ud0.fgsLift : 1;
+			this.cloudDisc.position.y = 54.5 * skyK;
+			this.skyRift.position.y = 49.8 * skyK;
+			this.celestialRingInner.position.y = 49 * skyK;
+			this.celestialRingOuter.position.y = 50.6 * skyK;
+			// 法陣平面（特效本地高度）：遊戲用嚟裁走仲未穿出法陣嘅劍身
+			if (ud0) ud0.fgsPortalY = 49.8 * skyK;
 			this.cloudDisc.material.uniforms.uTime.value = this.time;
 			this.cloudDisc.material.uniforms.uGather.value = gather;
 			this.cloudDisc.material.uniforms.uLit.value = cloudLit;
@@ -2990,7 +3001,7 @@ three = __toESM(three, 1);
 					const ang = d.baseAngle + this.time * d.speed;
 					const r = three.MathUtils.lerp(d.startRadius, d.endRadius, this._easeOutCubic(gather)) + blastPush;
 					const sc = (.52 + .48 * gather) * (1 - this._smoothstep(11.05, 12.45, this.time) * .4);
-					dummy.position.set(Math.cos(ang) * r, d.y + Math.sin(this.time * 1.1 + d.phase) * .85, Math.sin(ang) * r);
+					dummy.position.set(Math.cos(ang) * r, d.y * skyK + Math.sin(this.time * 1.1 + d.phase) * .85, Math.sin(ang) * r);
 					if (camQuat) dummy.quaternion.copy(camQuat);
 					else dummy.rotation.set(0, 0, 0);
 					dummy.scale.set(d.sx * sc, d.sy * sc, 1);
@@ -3011,7 +3022,7 @@ three = __toESM(three, 1);
 				for (let i = 0; i < this.rayCount; i++) {
 					const d = this.rayData[i];
 					const pulse = .8 + .22 * Math.sin(this.time * 3 + d.phase);
-					dummy.position.set(0, 52, 0);
+					dummy.position.set(0, 52 * skyK, 0);
 					dummy.rotation.set(0, d.angle + this.time * .08, 0);
 					dummy.rotateX(d.tilt);
 					dummy.scale.set(d.width * pulse, d.length * (.65 + .35 * this._smoothstep(2, 3.8, this.time)), 1);
@@ -3037,7 +3048,8 @@ three = __toESM(three, 1);
 				const embedProg = this._clamp01((this.time - 6.25) / 2);
 				const overloadProg = this._smoothstep(7.25, 8.25, this.time);
 				const dropDim = 1 - .34 * this._smoothstep(3.5, 4.05, this.time) * (1 - this._smoothstep(6.15, 6.6, this.time));
-				if (this.time < 3) swordY = three.MathUtils.lerp(50.5, 26.5, this._easeOutCubic(emergeProg));
+				// 寫實劍：由法陣慢慢推出（smoothstep：起步慢、中段推、尾段收住懸停），唔再一下衝出
+					if (this.time < 3) swordY = three.MathUtils.lerp(50.5, 26.5, realSword ? this._smoothstep(0, 1, emergeProg) : this._easeOutCubic(emergeProg));
 				else if (this.time < 3.5) swordY = 26.5;
 				else if (this.time < 6.25) swordY = 26.5 * (1 - (diveProg < .25 ? 2 * diveProg * diveProg : diveProg - .125) / .875);
 				else {
@@ -3449,8 +3461,10 @@ three = __toESM(three, 1);
 			this.embers.visible = emberInt > .01;
 			this.embers.material.uniforms.uTime.value = this.time;
 			this.embers.material.uniforms.uIntensity.value = emberInt;
-			const ringAlpha = this._smoothstep(1.85, 2.55, this.time) * (1 - this._smoothstep(5.25, 6, this.time));
-			const ringScale = .55 + .45 * this._easeOutCubic(this._clamp01((this.time - 1.85) / 1.1));
+			// 寫實劍：法陣早 0.3 s 開好先出劍；劍首約 5.6 s 先完全穿出 → 法陣留到 5.7 s 先淡走
+			const ringIn = realSword ? 1.6 : 1.85;
+			const ringAlpha = this._smoothstep(ringIn, realSword ? 2.0 : 2.55, this.time) * (1 - (realSword ? this._smoothstep(5.7, 6.3, this.time) : this._smoothstep(5.25, 6, this.time)));
+			const ringScale = .55 + .45 * this._easeOutCubic(this._clamp01((this.time - ringIn) / 1.1));
 			this.celestialRingInner.visible = ringAlpha > .01;
 			this.celestialRingOuter.visible = ringAlpha > .01;
 			if (ringAlpha > .01) {

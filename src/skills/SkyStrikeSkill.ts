@@ -143,8 +143,16 @@ export class SkyStrikeSkill implements SkillEffect {
     this.tmpSky.set(0, sy, 0);
     h.group.localToWorld(this.tmpSky);
     rs.group.position.copy(this.tmpSky);
+    // 天上法陣平面（世界高度）：劍身喺呢個高度以上嘅部分仲未穿出法陣 → 裁走（Gary 12-11：由法陣慢慢出現，唔好重疊）
+    const py = typeof ud['fgsPortalY'] === 'number' ? ud['fgsPortalY'] : null;
+    let clipY = Infinity;
+    if (py !== null) {
+      this.tmpRing.set(0, py, 0);
+      h.group.localToWorld(this.tmpRing);
+      clipY = this.tmpRing.y;
+    }
     const heat = (inst.age - (this.cfg.impactSec - 0.5)) / 0.5;
-    rs.setState(vis, heat);
+    rs.setState(vis, heat, clipY);
   }
 
   private triggerImpact(ctx: SkillCastContext, hit: Vector3): void {

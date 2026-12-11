@@ -10,16 +10,20 @@ import type { SkyStrikeConfig } from './SkyStrikeSkill';
  * 新版：
  * - size 0.75（劍身 52.5 m，比舊版大 25%）＋ 劍身高度倍率 swordLift 1.6（只影響落地前，落地點不變）；
  *   劍半透明現形到一半（特效 2.17 s）時劍尖約 46 m ≥ Boss 頭頂 15 m＋兩個 Boss 身高 30 m；
- * - 由劍現形嗰刻開始播：0–1.0 s 現形同緩降、1.0 s 懸停高空約 32 m、1.0–2.4 s 加速插落；
- * - 2.4 s 命中（傷害、衝擊幀、震鏡對齊），之後 1.5 s 餘韻（包括 8.25 s 劍身爆裂嘅二次爆）。
+ * - 12-11 改：0–0.3 s 天上法陣（升到約 60 m）先開；0.3–1.6 s 劍由法陣面慢慢推出（法陣以上嘅劍身裁走）、
+ *   1.6 s 懸停高空約 32 m、1.85–3.0 s 加速插落；
+ * - 3.0 s 命中（傷害、衝擊幀、震鏡對齊），之後 1.5 s 餘韻（包括 8.25 s 劍身爆裂嘅二次爆）。
  */
 export const FIRE_GOD_SWORD: SkyStrikeConfig = {
-  element: 'fire', vfxId: 'standalone/fire-god-sword', vfxSize: 0.75, impactSec: 2.4,
+  element: 'fire', vfxId: 'standalone/fire-god-sword', vfxSize: 0.75, impactSec: 3.0,
   swordLift: 1.6,
   // Gary 12-10：唔要元素火劍，要寫實質感嘅劍（UltRealSword；長度同原本特效劍一樣 70 × size）
   realSwordLength: 70 * 0.75,
   // [施放後真實秒數, 特效時間線秒數]
-  timeline: [[0, 1.95], [1.0, 3.0], [1.25, 3.5], [2.4, 6.25], [2.75, 6.9], [3.3, 7.7], [3.9, 8.6]],
+  // Gary 12-11「把劍應該要從魔法陣裏慢慢出現，而非重疊」：
+  // 0–0.3 s 天上法陣先開（特效 1.6→1.95）；0.3–1.6 s 劍由法陣面慢慢推出（舊版 1.0 s 一下衝出）；
+  // 之後懸停、插落、命中各段長度不變 → 命中由 2.4 s 延後到 3.0 s
+  timeline: [[0, 1.6], [0.3, 1.95], [1.6, 3.0], [1.85, 3.5], [3.0, 6.25], [3.35, 6.9], [3.9, 7.7], [4.5, 8.6]],
   calm: true,
   blastRadius: 8.0, centerDamage: 2600, edgeDamage: 1000, breakRadius: 8.0, breakForce: 12.0,
   skyHeight: 40,
@@ -44,6 +48,10 @@ function realTimeForEffect(effectSec: number): number {
 export const ULT_SWORD_DETONATE_SEC = realTimeForEffect(8.25);
 /** 劍身長度（m，已乘 size） */
 export const ULT_SWORD_LENGTH = 70 * FIRE_GOD_SWORD.vfxSize;
+/** 劍完全推出法陣、開始懸停嘅施放後真實秒數（特效 3.0 s） */
+export const ULT_SWORD_EMERGE_END_SEC = realTimeForEffect(3.0);
+/** 天上法陣離落點高度（m）：特效本地 49.8 × size × swordLift（同 fire-god-sword.js fgsPortalY 一致） */
+export const ULT_PORTAL_HEIGHT = 49.8 * FIRE_GOD_SWORD.vfxSize * (FIRE_GOD_SWORD.swordLift ?? 1);
 
 /** 真實秒數 → 特效時間線秒數（關鍵點之間線性插值） */
 export function remapStrikeTime(tl: ReadonlyArray<readonly [number, number]>, age: number): number {
@@ -68,7 +76,8 @@ export function ultSwordTipHeight(releaseAge: number): number {
   let y: number;
   if (t < 3) {
     const e = Math.min(1, Math.max(0, (t - 1.95) / 1.05));
-    const ease = 1 - Math.pow(1 - e, 3);
+    // 寫實劍模式用 smoothstep（同 fire-god-sword.js 第 3052 行一致）：由法陣慢慢推出
+    const ease = e * e * (3 - 2 * e);
     y = 50.5 + (26.5 - 50.5) * ease;
   } else if (t < 3.5) {
     y = 26.5;

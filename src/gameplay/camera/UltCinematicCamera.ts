@@ -1,7 +1,7 @@
 import { Matrix4, Quaternion, Vector3, type PerspectiveCamera } from 'three';
 import { sampleIslandHeight } from '../../arena/islandGeo';
 import {
-  ULT_SWORD_DETONATE_SEC, ULT_SWORD_IMPACT_SEC, ULT_SWORD_LENGTH, ultSwordTipHeight,
+  ULT_SWORD_DETONATE_SEC, ULT_SWORD_EMERGE_END_SEC, ULT_SWORD_IMPACT_SEC, ULT_SWORD_LENGTH, ULT_PORTAL_HEIGHT, ultSwordTipHeight,
 } from '../../skills/fireGodSword';
 
 /**
@@ -364,9 +364,10 @@ export class UltCinematicCamera {
     // 鏡頭貼地（3 m）企喺落點前 34 m，仰角夾住「Boss 腳下 → 劍尖以上 21 m 劍身」，劍大、有壓迫感
     // 12-11 最後調整（劍只佔畫面約三分一）：現形＋懸停（頭 1 s）框成把劍睇清楚點出現；
     // 插落階段（1.0→1.6 s）逐步改為只框劍尖以上 55% 劍身，FOV 收窄 → 劍喺畫面變大、跟住劍尖推埋 Boss
-    const dive = Math.min(1, Math.max(0, (tau - 1.0) / 0.6));
+    const dive = Math.min(1, Math.max(0, (tau - ULT_SWORD_EMERGE_END_SEC) / 0.6));
     const bladeShow = STRIKE_BLADE_SHOW + (ULT_SWORD_LENGTH * 0.55 - STRIKE_BLADE_SHOW) * dive * dive * (3 - 2 * dive);
-    const top = after < 0 ? Math.max(STRIKE_AFTER_FRAME_H, tip + bladeShow) : STRIKE_AFTER_FRAME_H;
+    // Gary 12-11：劍由天上法陣推出 → 法陣以上冇劍，頂部只框到法陣面再高 6 m（法陣喺畫面上緣、劍由佢度伸落嚟）
+    const top = after < 0 ? Math.max(STRIKE_AFTER_FRAME_H, Math.min(tip + bladeShow, ULT_PORTAL_HEIGHT + 6)) : STRIKE_AFTER_FRAME_H;
     const aTop = Math.atan2(top - STRIKE_CAM_H, STRIKE_CAM_DIST);
     const bot = after < 0 ? Math.max(-1, tip - STRIKE_BELOW_TIP) : -1;
     const aBot = Math.atan2(bot - STRIKE_CAM_H, STRIKE_CAM_DIST);
