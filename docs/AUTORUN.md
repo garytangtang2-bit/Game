@@ -535,4 +535,4 @@ Gary 2026-12-09 指示：「用一個超長任務做好晒全部，每次冇 usa
 - Gary 批准「推高畫質上網」：gh-pages 已由 84e7354 重建發佈；公開網址實測載入 index-Dxu0yVt_.js、預設 quality high、新按鍵表文字- bb837ab 塔簷石雕排水嘴（52 個）加固定碰撞，打碎時移除
 - 084bcd2 真實 CC0 音效層（14 個 ogg，Kenney＋Freesound，本機庫複製）疊喺合成音上；大招升調對準落地。⚠ 音色要 Gary 親耳驗；冰碎／雷劈／劍碰劍真錄音本機冇，要下載先問
 - Gary 批「Ok」：gh-pages 由 084bcd2 重建發佈；公開網址實測 index-BRWh_sp5.js、音效檔 200
-- 每週用量 78%：接近 80% 停止線，停自動工作- df613e5 衝擊幀（Gary「只有雷可接受、有少少太長」）：冰／風／土用返技能顏色、大招淨金橙；火冰土大招延遲 0.22–0.28 s 對準火柱／冰刺／落地爆炸／巨劍插入；每格 1.35 倍（火 150 ms、大招 400 ms）。對照圖 recordings/impact-timing-sheet(-after).jpg。未上 online 版
+- 每週用量 78%：接近 80% 停止線，停自動工作- df613e5 衝擊幀（Gary「只有雷可接受、有少少太長」）：冰／風／土用返技能顏色、大招淨金橙；火冰土大招延遲 0.22–0.28 s 對準火柱／冰刺／落地爆炸／巨劍插入；每格 1.35 倍（火 150 ms、大招 400 ms）。對照圖 recordings/impact-timing-sheet(-after).jpg。未上 online 版- Gary 批「上 online 版」：gh-pages 由 df613e5 重建（504f9e1）；公開網址實測 index-JLl4gUb8.js，入面有新衝擊幀配色
