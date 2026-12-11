@@ -289,7 +289,8 @@ vec3 mainCloth = cKind > 0.5 && cKind < 1.5 ? uSashCol : uBaseCol;
 vec3 botCloth = cKind > 0.5 && cKind < 1.5 ? uSashCol * 0.58 : uDarkCol * 0.94;
 float topToBot = smoothstep(0.06, 1.0, v);
 vec3 clothBase = mix(mainCloth * 1.06, botCloth, topToBot * 0.72);
-float pleatShade = sin(u * 18.85 + v * 2.2) * 0.13 * (0.35 + v * 0.65);
+// 12-11 打磨：布褶加深（主褶 3 條＋細褶），上窄下闊
+float pleatShade = (sin(u * 18.85 + v * 2.2) * 0.19 + sin(u * 41.0 - v * 3.1) * 0.05) * (0.35 + v * 0.65);
 vec3 cp = vClothLocal * 2.4;
 float lowDrape = (chNoise(vec3(u * 4.2, v * 1.35, vClothLocal.z * 2.0)) - 0.5) * 0.24;
 float weave = chClothWeave(cp) * 0.72;
@@ -297,6 +298,35 @@ float wash = (chNoise(cp * 2.0) - 0.5) * 0.12;
 clothBase *= 1.0 + pleatShade + lowDrape + weave + wash;
 clothBase = mix(clothBase, clothBase * vec3(0.94, 0.92, 1.06), topToBot * 0.45);
 clothBase = mix(clothBase, clothBase * 0.72, isSashSeam);
+
+// 12-11 打磨（Gary：主角要好睇啲）：披風背面同色刺繡（A7 規定金色只留幼邊 → 刺繡用深淺紅線，唔用金）
+// ① 上背大法陣：雙圓環＋六芒星＋環間符文刻度；② 其餘位置極淡菱形暗花，向下擺淡出
+float cEmbroid = 0.0;
+if (cKind < 0.5) {
+  // 實測：v 方向實際長度約係 u 嘅 2.45 倍（1.45 時法陣變直長橢圓）
+  vec2 q = vec2((u - 0.5) * 1.0, (v - 0.27) * 2.45);
+  float r = length(q);
+  float ang = atan(q.y, q.x);
+  float ring1 = smoothstep(0.022, 0.012, abs(r - 0.2));
+  float ring2 = smoothstep(0.014, 0.006, abs(r - 0.15));
+  // 六芒星：兩個三角形，邊距＝r·cos(角度落喺 60° 扇區內嘅偏差)
+  float sector = mod(ang + 3.14159 / 6.0, 3.14159 / 3.0) - 3.14159 / 6.0;
+  float star = smoothstep(0.016, 0.007, abs(r * cos(sector) - 0.105)) * step(r, 0.145);
+  // 環間符文刻度：24 格，隔格長短
+  float seg = floor((ang + 3.14159) / 6.28318 * 24.0);
+  float segF = fract((ang + 3.14159) / 6.28318 * 24.0);
+  float tick = step(0.35, segF) * step(segF, 0.65) * step(0.158, r) * step(r, 0.188) * (mod(seg, 2.0) < 1.0 ? 1.0 : step(0.17, r));
+  float centerDot = smoothstep(0.04, 0.03, r) * (1.0 - smoothstep(0.022, 0.014, r));
+  float sigil = clamp(ring1 + ring2 + star + tick * 0.85 + centerDot, 0.0, 1.0);
+  // 菱形暗花（低對比）
+  vec2 dq = vec2(u * 9.0, v * 11.0);
+  vec2 df = abs(fract(dq) - 0.5);
+  float diamond = smoothstep(0.05, 0.02, abs(df.x + df.y - 0.42)) * (1.0 - smoothstep(0.2, 0.75, v)) * step(0.26, r);
+  cEmbroid = sigil;
+  // 刺繡絲線：比底布亮 38%、略帶暖；暗花只亮 10%
+  clothBase = mix(clothBase, clothBase * vec3(1.55, 1.38, 1.26), sigil * (1.0 - trimMask));
+  clothBase *= 1.0 + diamond * 0.14;
+}
 
 vec3 trimCol = mix(uTrimCol, uTrimBrightCol, hiStripe * 0.65 + innerLine * 0.5);
 diffuseColor.rgb = mix(clothBase, trimCol, trimMask);
@@ -406,7 +436,7 @@ export class ShaderCloth {
             .replace('#include <begin_vertex>', `#include <begin_vertex>\n${CLOTH_VERT_CORE}\nvClothLocal = cp;\nvClothData = aClothData;\nvClothUv = uv;`)
             .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>\nvClothWorldV = cameraPosition - (modelMatrix * vec4(transformed, 1.0)).xyz;`);
         shader.fragmentShader =
-          `varying vec3 vClothLocal, vClothWorldN, vClothWorldV;\nvarying vec4 vClothData;\nvarying vec2 vClothUv;\nuniform vec3 uBaseCol, uDarkCol, uTrimCol, uTrimBrightCol, uSashCol, uRimCol, uFillCol, uSunDir;\nuniform float uFillStrength;\n${CHAR_NOISE_GLSL}\n` +
+          `varying vec3 vClothLocal, vClothWorldN, vClothWorldV;\nvarying vec4 vClothData;\nvarying vec2 vClothUv;\nuniform vec3 uBaseCol, uDarkCol, uTrimCol, uTrimBrightCol, uSashCol, uRimCol, uFillCol, uSunDir;\nuniform float uFillStrength, uCastPulse;\n${CHAR_NOISE_GLSL}\n` +
           shader.fragmentShader
             .replace('#include <color_fragment>', `#include <color_fragment>\n${colorInject}`)
             .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.36, trimMask);`)
@@ -426,9 +456,13 @@ export class ShaderCloth {
                 cGlow += diffuseColor.rgb * uFillCol * (fNdl * uFillStrength * 0.55);
               }
               ${sparkleBlock}
+              // 12-11 天鵝絨光澤：斜角位用布料本身紅色提亮（唔加橙色輪廓光，避免洗白）
+              cGlow += diffuseColor.rgb * pow(1.0 - cNdv, 2.2) * 0.32 * (1.0 - trimMask);
+              // 施法時背後法陣刺繡微微發光（暖金，跟施法脈衝）
+              cGlow += vec3(1.0, 0.55, 0.22) * cEmbroid * uCastPulse * 0.9;
               totalEmissiveRadiance += vec3(1.0) - exp(-cGlow);`);
       },
-      `char_shader_cloth_v6_${palette.id}`,
+      `char_shader_cloth_v9_${palette.id}`,
     );
 
     // 同步陰影深度材質：確保布料投影與飄動輪廓完全一致，無殘留靜止剪影

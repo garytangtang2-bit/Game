@@ -230,11 +230,11 @@ export function buildBodyAccessoriesMesh(
       g.box([0.015, 0.090, 0.024], [s * 0.052, -0.15, 0.332], 1, palette.trimMetal, [0, 0, 0], 0.003);
     }
     g.box([0.012, 0.068, 0.018], [0, -0.15, 0.340], 1, palette.trimBright, [0, 0, 0], 0.002);
-    // 3) 3 個皮革腰包（暗皮扣袢，不再使用搶眼金鈕扣）
+    // 3) 2 個皮革腰包（暗皮扣袢，不再使用搶眼金鈕扣）
+    // 12-11：拎走右後腰藥水袋——佢喺披風底，披風擺動時頂穿成背後一粒黑點（實測隱藏此網格黑點即消失）
     const pouches: readonly { pos: readonly [number, number, number]; rotY: number; scale: number }[] = [
       { pos: [0.33, -0.21, 0.09], rotY: Math.PI * 0.42, scale: 0.94 },
       { pos: [-0.33, -0.20, 0.06], rotY: -Math.PI * 0.45, scale: 0.88 },
-      { pos: [0.21, -0.22, -0.27], rotY: Math.PI * 0.82, scale: 0.82 },
     ];
     for (const p of pouches) {
       const c = Math.cos(p.rotY);
