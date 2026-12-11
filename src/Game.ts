@@ -943,8 +943,9 @@ export class Game {
       if (ev.attackerId === 'player') this.applyHitStop(ev, dmg, hitRes.isWeakPoint);
       // 衝擊幀（Gary 12-10 參考片逐格分析）：火 → 火金三段；土／風 → 白墨＋紅黑碎塊；雷、冰 → 紫墨＋魔法陣
       if (ev.attackerId === 'player' && !ev.isBasic && ev.kind !== 'ultimate' && this.opponent.alive) {
-        const style: ImpactStyleId = ev.kind === 'lightning' || ev.kind === 'ice' ? 'arcane'
-          : ev.kind === 'fire' ? 'fire' : 'heavy';
+        // Gary 12-11：冰／風／土改用自己顏色（以前冰用紫、風土用紅黑）；雷保持紫
+        const style: ImpactStyleId = ev.kind === 'lightning' ? 'arcane'
+          : ev.kind === 'fire' ? 'fire' : ev.kind === 'ice' ? 'ice' : ev.kind === 'wind' ? 'wind' : 'earth';
         this.playImpactStyle(style, ev.hitPos, 1.4);
       }
       if (!this.opponent.alive) this.beginMatchEnd(true);
@@ -997,7 +998,7 @@ export class Game {
     if (this.pipeline.playImpactStyle(style, worldPos)) this.lastImpactStyleMs = now;
   }
 
-  /** 除錯：?debug 下 window.__game.debugImpact('heavy') 喺畫面中央播指定衝擊幀 */
+  /** 除錯：?debug 下 window.__game.debugImpact('earth') 喺 Boss 核心播指定衝擊幀 */
   debugImpact(style: ImpactStyleId): boolean {
     if (!this.debugMode) return false;
     this.opponent.getCoreWorldPos(this.tmpCorePos);

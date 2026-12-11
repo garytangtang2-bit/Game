@@ -66,11 +66,6 @@ const RED_LINE: MangaLook = {
   paper: WHITE, ink: [0.95, 0.16, 0.02], line: 1, silhouette: 0.6,
   rayA: [0.85, 0.08, 0.02], rayADensity: 0.3, rayInner: 0.45, rayThick: 0.55,
 };
-/** 反相：黑底白剪影白線 */
-const INVERT: MangaLook = {
-  paper: BLACK, ink: WHITE, inkFill: 0.55, inkThreshold: 0.065, line: 0.8, silhouette: 1,
-  rayA: WHITE, rayADensity: 0.5, rayInner: 0.26, rayThick: 1.1,
-};
 /** 紫墨：靛紫底、米白線稿同剪影、白尖速度線 */
 const ARC_INDIGO: MangaLook = {
   paper: INDIGO, ink: CREAM, line: 1, silhouette: 1,
@@ -82,6 +77,45 @@ const ARC_BW: MangaLook = { ...INK_WHITE, paper: CREAM, ring: BLACK, ringRadius:
 const ARC_RUNE: MangaLook = {
   paper: [0.1, 0.06, 0.32], ink: CREAM, line: 0.55, silhouette: 0.8,
   streak: CREAM, streaks: 1, burst: WHITE, burstRadius: 0.12,
+};
+
+// ── Gary 12-11：「衝擊幀顏色同技能唔啱」→ 冰／風／土各自用返技能本身顏色（白墨第一拍之後轉色） ──
+const NAVY: Rgb = [0.008, 0.03, 0.12];
+const ICE_CYAN: Rgb = [0.32, 0.86, 1.3];
+const ICE_WHITE: Rgb = [0.95, 1.12, 1.42];
+const TEAL_DARK: Rgb = [0.006, 0.1, 0.085];
+const MINT: Rgb = [0.42, 1.18, 0.78];
+const EMBER: Rgb = [1.15, 0.36, 0.035];
+const SAND: Rgb = [1.15, 0.74, 0.3];
+const EARTH_INK: Rgb = [0.13, 0.045, 0.012];
+
+/** 冰深：深藍底、冰藍線稿、白速度線、白星爆（冰刺爆出嗰下） */
+const ICE_DEEP: MangaLook = {
+  paper: NAVY, ink: ICE_CYAN, line: 0.9, silhouette: 0.35,
+  rayA: ICE_WHITE, rayADensity: 0.55, rayInner: 0.22, rayThick: 1.0,
+  burst: ICE_WHITE, burstRadius: 0.18,
+};
+/** 冰白：場景色階化成冰藍至白、深藍線稿同剪影、深藍＋白雙色速度線 */
+const ICE_PALE: MangaLook = {
+  paper: ICE_CYAN, paper2: ICE_WHITE, posterize: 1, ink: NAVY, line: 0.85, silhouette: 0.85,
+  rayA: NAVY, rayADensity: 0.4, rayB: ICE_WHITE, rayBDensity: 0.34, rayInner: 0.24, rayThick: 1.1,
+};
+/** 風青：深青底、薄荷綠線稿同剪影、白斜排線（風刃方向感）、薄荷速度線 */
+const WIND_TEAL: MangaLook = {
+  paper: TEAL_DARK, ink: MINT, line: 1, silhouette: 1,
+  rayA: MINT, rayADensity: 0.5, rayInner: 0.24, rayThick: 0.9,
+  streak: ICE_WHITE, streaks: 1,
+};
+/** 土燼：深啡黑底、熔橙暗紋、橙速度線、白星爆（隕石落地嗰下） */
+const EARTH_EMBER: MangaLook = {
+  paper: BROWN_BLACK, paper2: BROWN, posterize: 1, ink: EMBER, line: 0.3, silhouette: 0,
+  rayA: EMBER, rayADensity: 0.62, rayInner: 0.22, rayThick: 1.1,
+  burst: CREAM, burstRadius: 0.22,
+};
+/** 土沙：場景色階化成熔橙至沙黃、深啡線稿同剪影、黑＋米白雙色速度線 */
+const EARTH_SAND: MangaLook = {
+  paper: EMBER, paper2: SAND, posterize: 1, ink: EARTH_INK, line: 0.9, silhouette: 0.9,
+  rayA: BLACK, rayADensity: 0.45, rayB: CREAM, rayBDensity: 0.3, rayInner: 0.24, rayThick: 1.2,
 };
 
 /** 一拍：撐幾多格（60 fps）、乜嘢樣、有冇符文魔法陣 */
@@ -101,6 +135,12 @@ export interface ImpactWash {
 export interface ImpactStyle {
   readonly beats: readonly ImpactBeat[];
   readonly wash: ImpactWash | null;
+  /**
+   * 傷害之後再等幾多毫秒（真實時間）先播。Gary 12-11 實測：火柱、冰刺、隕石落地爆炸、巨劍插入
+   * 都係同傷害同一格先生成，即刻播衝擊幀會遮住招式最勁嗰下，衝擊幀完咗先見到 → 似播早咗。
+   * 等特效衝起一瞬先凍結（已計埋命中停頓 60–120 ms）
+   */
+  readonly delayMs: number;
 }
 
 /** 60 fps 一格 */
@@ -110,53 +150,72 @@ const F = 1000 / 60;
  * 加上 hit-stop 同鏡頭震，1–2 格一閃就過；所以每拍撐 2.5 倍（火命中 7 格 → 約 0.29 s，大招 → 約 1.1 s）
  */
 // Gary 12-10 21:4x（改高畫質之後衝擊幀睇得清楚晒）：「停頓時間有少少太長」→ 2.5 減到 1.7（火命中約 0.20 s、大招約 0.74 s）
-const HOLD = 1.7;
+// Gary 12-11：「有少少太長，短多啲啲」→ 1.7 減到 1.35（每格 22.5 ms：火命中約 0.16 s）
+const HOLD = 1.35;
 
 /** 一拍（pose 只係俾 vendor 計時用；畫面由 manga 路線畫） */
 const b = (frames: number, look: MangaLook, ring = false): ImpactBeat => ({
   stage: { pose: 'clean', mode: 'monochrome', durationMs: frames * F * HOLD, intensity: 1 }, look, ring,
 });
 
-export type ImpactStyleId = 'ultimate' | 'finisher' | 'fire' | 'heavy' | 'arcane' | 'hurt';
+export type ImpactStyleId = 'ultimate' | 'finisher' | 'fire' | 'ice' | 'wind' | 'earth' | 'arcane' | 'hurt';
 
 const WARM_WASH: ImpactWash = { color: '#ffe7a0', alpha: 0.75, ms: 150 };
-const CREAM_WASH: ImpactWash = { color: '#fff1dc', alpha: 0.65, ms: 110 };
 
 /**
- * 各觸發點：
- * - ultimate 大招命中：26 格（0.43 s）白墨圈 → 黑金 → 橙金凍結 → 紅線稿 → 紫符文 → 黑白墨圈 → 黑金 → 橙金 → 反相 → 紅黑；暖色洗白 0.23 s
- * - finisher 最後一擊：15 格（0.25 s）白墨圈 → 黑金 → 橙金 → 紅線稿 → 紅黑；暖色洗白
- * - fire 火命中 Boss：7 格 白墨圈 → 黑金 → 橙金；暖色洗白
- * - heavy 土／風命中 Boss：5 格 白墨 → 紅黑碎塊；米白洗白
- * - arcane 雷／冰命中、Boss 轉階段：6 格 紫墨 → 黑白墨圈 → 紫符文＋魔法陣
+ * 各觸發點（Gary 12-11：只有雷可接受 → 其他招跟返技能顏色、對準最勁嗰下、縮短）：
+ * - ultimate 大招命中：18 格（約 0.41 s）白墨圈 → 黑金 → 橙金凍結 → 白墨一閃 → 黑金 → 橙金；
+ *   淨係火神劍嘅金橙（以前夾咗紫符文、反相、紅黑，同巨劍唔同色）；劍插入後 0.28 s 先播
+ * - finisher 最後一擊：15 格 白墨圈 → 黑金 → 橙金 → 紅線稿 → 紅黑；暖色洗白
+ * - fire 火命中：7 格 白墨圈 → 黑金 → 橙金；火柱衝起後 0.22 s 先播
+ * - ice 冰命中：6 格 白墨圈 → 深藍冰線 → 冰藍白；冰刺爆出後 0.22 s 先播
+ * - wind 風命中：5 格 白墨 → 深青薄荷；旋風撞到 Boss 即播（嗰下就係最勁）
+ * - earth 土命中：6 格 白墨圈 → 啡黑熔橙 → 熔橙沙黃；隕石落地爆炸後 0.26 s 先播
+ * - arcane 雷命中、Boss 轉階段：6 格 紫墨 → 黑白墨圈 → 紫符文＋魔法陣（Gary 接受，唔郁）
  * - hurt 主角食重招：3 格 白墨 → 紅底黑剪影
  */
 export const IMPACT_STYLES: Readonly<Record<ImpactStyleId, ImpactStyle>> = {
   ultimate: {
     beats: [
-      b(3, INK_WHITE_RING), b(2, DARK_GOLD), b(7, ORANGE_GOLD), b(2, RED_LINE),
-      b(3, ARC_RUNE, true), b(1, ARC_BW), b(2, DARK_GOLD), b(2, ORANGE_GOLD), b(2, INVERT), b(2, RED_SHARD),
+      b(3, INK_WHITE_RING), b(2, DARK_GOLD), b(6, ORANGE_GOLD),
+      b(1, INK_WHITE), b(2, DARK_GOLD), b(4, ORANGE_GOLD),
     ],
-    wash: { color: '#ffe3a0', alpha: 0.85, ms: 230 },
+    wash: { color: '#ffe3a0', alpha: 0.8, ms: 200 },
+    delayMs: 280,
   },
   finisher: {
     beats: [b(3, INK_WHITE_RING), b(2, DARK_GOLD), b(5, ORANGE_GOLD), b(2, RED_LINE), b(3, RED_SHARD)],
     wash: { color: '#ffe3a0', alpha: 0.8, ms: 200 },
+    delayMs: 0,
   },
   fire: {
     beats: [b(2, INK_WHITE_RING), b(2, DARK_GOLD), b(3, ORANGE_GOLD)],
     wash: WARM_WASH,
+    delayMs: 220,
   },
-  heavy: {
-    beats: [b(2, INK_WHITE), b(3, RED_SHARD)],
-    wash: CREAM_WASH,
+  ice: {
+    beats: [b(2, INK_WHITE_RING), b(2, ICE_DEEP), b(2, ICE_PALE)],
+    wash: { color: '#e2f6ff', alpha: 0.65, ms: 120 },
+    delayMs: 220,
+  },
+  wind: {
+    beats: [b(2, INK_WHITE), b(3, WIND_TEAL)],
+    wash: { color: '#e4fff2', alpha: 0.6, ms: 110 },
+    delayMs: 0,
+  },
+  earth: {
+    beats: [b(2, INK_WHITE_RING), b(2, EARTH_EMBER), b(2, EARTH_SAND)],
+    wash: { color: '#ffdcae', alpha: 0.7, ms: 130 },
+    delayMs: 260,
   },
   arcane: {
     beats: [b(2, ARC_INDIGO), b(1, ARC_BW), b(3, ARC_RUNE, true)],
     wash: { color: '#e9dcff', alpha: 0.6, ms: 110 },
+    delayMs: 0,
   },
   hurt: {
     beats: [b(1, INK_WHITE), b(2, RED_FIELD)],
     wash: null,
+    delayMs: 0,
   },
 };

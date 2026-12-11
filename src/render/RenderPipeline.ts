@@ -14,7 +14,7 @@ import { DynamicResolution } from './DynamicResolution';
 import { getPreset, type QualityLevel, type QualityPreset } from './Quality';
 import type { BloomTuning, PostTuning } from '../arena/tuning';
 import { ImpactFramePostPass } from '../vfx/ImpactFramePass';
-import type { ImpactStyleId } from '../vfx/impactStyles';
+import { IMPACT_STYLES, type ImpactStyleId } from '../vfx/impactStyles';
 
 const HIDDEN_WASH = { alpha: 0, color: '#ffffff', x: 0.5, y: 0.5 } as const;
 const HIDDEN_RING = { visible: false, x: 0.5, y: 0.5, beat: 0 } as const;
@@ -283,10 +283,43 @@ export class RenderPipeline {
     }
   }
 
-  /** 播風格化衝擊幀（紅黑／黑白反相／紫金線稿＋魔法陣，見 vfx/impactStyles.ts）；回傳係咪有播 */
+  /**
+   * 播風格化衝擊幀（見 vfx/impactStyles.ts）；回傳係咪有播（或已排隊）。
+   * 款式有 delayMs 就排隊，等特效衝起先播（Gary 12-11：火柱、冰刺、隕石、巨劍都俾衝擊幀遮住）；
+   * 同一時間只排一個，大招／最後一擊會蓋過排緊嘅普通招
+   */
   playImpactStyle(style: ImpactStyleId, worldHitPos?: Vector3): boolean {
     if (!this.impactFramePass || this.impactFramePass.disabled) return false;
-    return this.impactFramePass.play(style, worldHitPos, this.camera);
+    const delayMs = IMPACT_STYLES[style].delayMs;
+    if (delayMs <= 0) {
+      // 最後一擊即刻播，唔好俾之後排隊嘅大招衝擊幀再蓋過一次
+      if (style === 'finisher') this.pendingImpact.style = null;
+      return this.impactFramePass.play(style, worldHitPos, this.camera);
+    }
+    const p = this.pendingImpact;
+    if (p.style && p.style !== style && (p.style === 'ultimate' || p.style === 'finisher')) return false;
+    p.style = style;
+    p.hasPos = Boolean(worldHitPos);
+    if (worldHitPos) p.pos.copy(worldHitPos);
+    p.remainMs = delayMs;
+    return true;
+  }
+
+  /** 排緊隊嘅衝擊幀（真實時間倒數，展示模式 realDelta = 0 時唔郁） */
+  private readonly pendingImpact: { style: ImpactStyleId | null; pos: Vector3; hasPos: boolean; remainMs: number } = {
+    style: null, pos: new Vector3(), hasPos: false, remainMs: 0,
+  };
+
+  private stepPendingImpact(realDelta: number): void {
+    const p = this.pendingImpact;
+    if (!p.style) return;
+    p.remainMs -= realDelta * 1000;
+    if (p.remainMs > 0) return;
+    const style = p.style;
+    p.style = null;
+    if (this.impactFramePass && !this.impactFramePass.disabled) {
+      this.impactFramePass.play(style, p.hasPos ? p.pos : undefined, this.camera);
+    }
   }
 
   /** 符文魔法陣狀態（由 UI 覆蓋層每格讀取；冇衝擊幀時 visible = false） */
@@ -301,6 +334,7 @@ export class RenderPipeline {
 
   /** 立即取消衝擊幀並關閉 Pass */
   resetImpactFrame(): void {
+    this.pendingImpact.style = null;
     this.impactFramePass?.reset();
   }
 
@@ -328,6 +362,7 @@ export class RenderPipeline {
   onResize: (() => void) | null = null;
 
   render(realDelta: number): void {
+    this.stepPendingImpact(realDelta);
     this.impactFramePass?.step(realDelta, this.camera);
     this.sunGlowEffect?.updateSun(
       this.camera, this.sunDirRef, this.pendingPost.sunGlowEnabled, this.pendingPost.sunGlowIntensity,
