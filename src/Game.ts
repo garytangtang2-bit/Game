@@ -42,6 +42,7 @@ import { LAYER_DETAIL, LAYER_PROP } from './render/Layers';
 import { disposeLoaders } from './render/Loaders';
 import { QUALITY_LABELS } from './render/Quality';
 import { ZeroScaleCull } from './render/ZeroScaleCull';
+import { PerfProbe } from './core/PerfProbe';
 import { RenderPipeline } from './render/RenderPipeline';
 import { UltSkyShift } from './render/UltSkyShift';
 import { bindChargeDebugGui, getChargeDuration } from './skills/ChargeTuning';
@@ -1000,6 +1001,21 @@ export class Game {
     if (minGapSec > 0 && now - this.lastImpactStyleMs < minGapSec * 1000) return;
     if (style !== 'finisher' && this.ultCinematic.active) return;
     if (this.pipeline.playImpactStyle(style, worldPos)) this.lastImpactStyleMs = now;
+  }
+
+  /** 網址 ?perfprobe：撳開始遊戲後自動逐項量 FPS，喺畫面列結果表（Gary 12-11 Mac 甩機，要喺 Mac 度量） */
+  startPerfProbe(): void {
+    const probe = new PerfProbe({
+      renderer: this.pipeline.renderer,
+      scene: this.scene,
+      getState: () => this.state,
+      getQuality: () => this.settings.quality,
+      setBossAi: (on) => { this.opponent.aiEnabled = on; },
+      aimAtBoss: () => { this.camera.yaw = 0.01; this.camera.pitch = -0.1; },
+      setPixelRatioOverride: (v) => this.pipeline.setPixelRatioOverride(v),
+      frame: (now) => this.frame(now),
+    }, this.ui);
+    void probe.run().catch((err: unknown) => console.warn('[PerfProbe] 失敗', err));
   }
 
   /** 除錯：?debug 下 window.__game.debugImpact('earth') 喺 Boss 核心播指定衝擊幀 */

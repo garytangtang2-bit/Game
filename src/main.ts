@@ -61,6 +61,8 @@ async function boot(): Promise<void> {
   const game = new Game(canvas, ui, bus, settings, physics, title, debugMode, preserveBuffer);
   // 除錯／覆核用：掛載 window.__game（提供 debugSkillDemo、debugSampleColor 等驗證工具）
   window.__game = game;
+  // ?perfprobe：喺玩家部機自動量效能瓶頸（Gary 12-11 MacBook Air 甩機）
+  if (params.has('perfprobe')) game.startPerfProbe();
   bootMark('建立 Game（場景建置）');
   await game.init((p, label) => title.setProgress(p, label));
 
